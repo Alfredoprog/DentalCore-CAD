@@ -351,9 +351,12 @@ def separar_coincidentes(V, F, tol=SOLDADURA_FUSION_MM):
     """Una unión booleana deja, donde las dos superficies se tocan en un punto (pellizco), dos vértices DISTINTOS en el
     mismo lugar: la malla es correcta, pero la fusión del puente suelda todo lo que está a menos de `tol` y ahí arma
     aristas no-manifold (015 anatómico: 17 pares a 0 µm → 15 aristas no-manifold en la costura del conector 15-16, la
-    fusión cae a vóxeles; separados sólo 0,05 µm, el disco del conector —que suelda a 0,1 µm— no se podía abrir). Cada copia se corre 5·`tol` hacia el centro de su propio anillo de vecinos (se queda sobre su
-    hoja) hasta que ningún par quede a menos de `tol`. Devuelve las posiciones nuevas, cuántos vértices se corrieron y
-    lo máximo que se corrió uno (mm)."""
+    fusión cae a vóxeles; separados sólo 0,05 µm, el disco del conector —que suelda a 0,1 µm— no se podía abrir).
+    La soldadura agrupa por celdas de `tol`, así que dos puntos hasta √3·`tol` aparte pueden caer juntos: se separan
+    hasta que ningún par quede a menos de 3·`tol`. Cada copia de un par se corre alejándose de la otra, en la dirección
+    que va del centro del anillo de vecinos de la otra al de la suya (cada una sobre su hoja; corriendo cada una hacia
+    su propio anillo, 015 quedaba con una arista de 4 caras). Devuelve las posiciones nuevas, cuántos vértices se
+    corrieron, lo máximo que se corrió uno (mm) y cuántos pares quedan."""
     from scipy.spatial import cKDTree
     V = np.array(V, float)
     F = np.asarray(F, np.int64)
@@ -361,23 +364,28 @@ def separar_coincidentes(V, F, tol=SOLDADURA_FUSION_MM):
     for a_, b_ in np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]):
         nb[a_].append(b_); nb[b_].append(a_)
     original = V.copy()
+    lejos = 3 * tol
     corridos = set()
-    for vuelta in range(4):
-        pares = cKDTree(V).query_pairs(tol, output_type="ndarray")
+    for _ in range(6):
+        pares = cKDTree(V).query_pairs(lejos, output_type="ndarray")
         if not len(pares):
             break
-        for i in np.unique(pares):
-            d = V[nb[i]].mean(0) - V[i]
+        for i, j in pares:
+            d = V[nb[i]].mean(0) - V[nb[j]].mean(0)
             n = np.linalg.norm(d)
-            if n > 1e-12:
-                V[i] += d / n * tol * 5 * (vuelta + 1)
-                corridos.add(int(i))
-    quedan = len(cKDTree(V).query_pairs(tol, output_type="ndarray"))
+            if n < 1e-12:
+                d = V[i] - V[j]; n = np.linalg.norm(d)
+            if n < 1e-12:
+                continue
+            V[i] += d / n * lejos
+            V[j] -= d / n * lejos
+            corridos.update((int(i), int(j)))
+    quedan = len(cKDTree(V).query_pairs(lejos, output_type="ndarray"))
     movido = float(np.linalg.norm(V - original, axis=1).max()) if corridos else 0.0
     return V, len(corridos), movido, quedan
 
 
-def unir_pilares(Va, Fa, Ea, Vb, Fb, Eb) -> dict:
+def unir_pilares(Va, Fa, Ea, Vb, Fb, Eb, fresa_mm=None) -> dict:
     """Une dos pilares contiguos que se meten uno en el otro (unión booleana exacta, `manifold3d`, Apache-2.0).
 
     Por qué: cuando los márgenes de dos pilares contiguos quedan más cerca que dos espesores del material, sus cáscaras
@@ -430,6 +438,27 @@ def unir_pilares(Va, Fa, Ea, Vb, Fb, Eb) -> dict:
     F = np.asarray(u.tri_verts, np.int64).reshape(-1, 3)
     V, separados, separado_mm, quedan = separar_coincidentes(V, F)
     unida = trimesh.Trimesh(V, F, process=False)
+    # migas: donde las dos superficies casi se tocan la booleana deja sólidos sueltos de milésimas de mm³ (015 anatómico:
+    # 404 mm³ + cuatro ≤ 0,003). Ninguna fresa talla algo más chico que su propia punta: con la fresa declarada (su
+    # diámetro viene con la fuente del material) se descarta todo sólido suelto de menos volumen que la esfera de ese
+    # diámetro, y se informa. Sin fresa no se descarta nada (y más de un pedazo se niega abajo).
+    descartado = []
+    if fresa_mm:
+        etiqueta = trimesh.graph.connected_component_labels(unida.face_adjacency, node_count=len(F))
+        minimo = np.pi / 6 * float(fresa_mm) ** 3
+        principal = None
+        vol = {}
+        for k in np.unique(etiqueta):
+            vol[k] = float(trimesh.Trimesh(V, F[etiqueta == k], process=False).volume)
+        principal = max(vol, key=vol.get)
+        tirar = [k for k, v in vol.items() if 0 < v < minimo and k != principal]
+        if tirar:
+            descartado = sorted((vol[k] for k in tirar), reverse=True)
+            F = F[~np.isin(etiqueta, tirar)]
+            usados = np.unique(F)
+            nuevo = -np.ones(len(V), np.int64); nuevo[usados] = np.arange(len(usados))
+            V, F = V[usados], nuevo[F]
+            unida = trimesh.Trimesh(V, F, process=False)
     arbol = cKDTree(V)
     intrados, avisos = [], []
     externos = np.ones(len(V), bool)
@@ -446,15 +475,23 @@ def unir_pilares(Va, Fa, Ea, Vb, Fb, Eb) -> dict:
                           f"midió «Sólido» ya no vale. No unir: revisar los dos pilares.")
     if not unida.is_watertight:
         avisos.append("la unión no quedó estanca: no se puede fabricar.")
+    # pedazos = superficies cerradas con volumen positivo; una con volumen negativo es un hueco adentro de otra (la
+    # cáscara analítica: esfera + cavidad), no un pedazo suelto
+    piezas = [x for x in unida.split(only_watertight=False) if float(x.volume) > 0]
+    if len(piezas) > 1:
+        vols = sorted((float(x.volume) for x in piezas), reverse=True)
+        avisos.append(f"la unión quedó en {len(piezas)} pedazos ({', '.join(f'{v:.3f}' for v in vols[:4])} mm³): el puente "
+                      f"saldría con piezas sueltas.")
     if quedan:
-        avisos.append(f"quedan {quedan} pares de vértices de la unión a menos de {SOLDADURA_FUSION_MM * 1000:.2f} µm: la "
+        avisos.append(f"quedan {quedan} pares de vértices de la unión a menos de {3 * SOLDADURA_FUSION_MM * 1000:.2f} µm: la "
                       f"fusión del puente los soldaría y armaría aristas no-manifold.")
     vi = np.asarray(inter.to_mesh().vert_properties, float)[:, :3]
     ca, cb = trimesh.Trimesh(Va, Fa, process=False).center_mass, trimesh.Trimesh(Vb, Fb, process=False).center_mass
     eje = (cb - ca) / (np.linalg.norm(cb - ca) + 1e-12)
     return {"aprueba": not avisos, "avisos": avisos, "posiciones": V.ravel().tolist(), "indices": F.ravel().tolist(),
             "externos": externos.astype(int).tolist(), "estanca": bool(unida.is_watertight), "solape_mm3": solape,
-            "recortado_mm3": recortado, "separados": {"vertices": separados, "max_mm": separado_mm},
+            "recortado_mm3": recortado, "pedazos": len(piezas),
+            "migas": {"descartadas": len(descartado), "mm3": descartado[:6], "fresa_mm": fresa_mm}, "separados": {"vertices": separados, "max_mm": separado_mm},
             "intrados": intrados, "conector": {"centro": vi.mean(0).tolist(), "eje": eje.tolist()},
             "procedencia": {"modulo": "Motor/puente.py · unir_pilares", "union": "manifold3d (Apache-2.0)",
                             "intrados_quieto_mm": INTRADOS_QUIETO_MM}}

@@ -2261,7 +2261,17 @@ pub fn fuse_bridge_watertight(
             || au.flipped_winding_edges > 0
             || open_loops_after != prev_a_loops + prev_b_loops
         {
-            motivo(format!("{}-{}: la costura del tubo deja {} aristas no-manifold, {} con giro invertido, {} lazos abiertos de más", fa, fb, au.non_manifold_edges, au.flipped_winding_edges, open_loops_after as i64 - (prev_a_loops + prev_b_loops) as i64));
+            // dónde: las aristas con más de dos caras (punto medio y cuántas caras), para saber si es el tubo o la unidad
+            let mut cuenta: HashMap<(u32, u32), u32> = HashMap::new();
+            for &[x, y, z] in &test_merged.indices {
+                for (p, q) in [(x, y), (y, z), (z, x)] { *cuenta.entry((p.min(q), p.max(q))).or_insert(0) += 1; }
+            }
+            let donde: Vec<String> = cuenta.iter().filter(|(_, &c)| c > 2).take(4).map(|(&(p, q), &c)| {
+                let m = 0.5 * (test_merged.positions[p as usize] + test_merged.positions[q as usize]);
+                format!("({:.2}, {:.2}, {:.2}) {} caras, a {:.2} mm del centro del tubo", m.x, m.y, m.z, c, m.distance(0.5 * (ctr_a + ctr_b)))
+            }).collect();
+            motivo(format!("{}-{}: la costura del tubo deja {} aristas no-manifold, {} con giro invertido, {} lazos abiertos de más{}", fa, fb, au.non_manifold_edges, au.flipped_winding_edges, open_loops_after as i64 - (prev_a_loops + prev_b_loops) as i64,
+                if donde.is_empty() { String::new() } else { format!(" — en {}", donde.join("; ")) }));
             topo_ok = false;
             break;
         }

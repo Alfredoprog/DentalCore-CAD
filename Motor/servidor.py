@@ -1279,7 +1279,7 @@ def _unir_pilares(estado, a):
 
     def m(p):
         return _plana(p["posiciones"]), np.asarray(p["indices"], np.int64).reshape(-1, 3), np.asarray(p["externos"], bool)
-    return unir_pilares(*m(a["a"]), *m(a["b"]))
+    return unir_pilares(*m(a["a"]), *m(a["b"]), fresa_mm=a.get("fresa_mm"))
 
 
 @operacion("contacto_pilares", "entre dos pilares contiguos del puente: el segundo llevado a contacto con el primero, sin tocar su intradós; medido")

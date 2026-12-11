@@ -290,6 +290,29 @@ ok(n == 4 and quedan == 0 and _no_manifold(Vs, Fp, SOLDADURA_FUSION_MM) == 0 and
    "separar_coincidentes corre las 4 copias (< 1 µm), ningún par queda bajo la tolerancia y la soldadura ya no arma no-manifold",
    f"{n} corridos, máx {mov * 1000:.3f} µm, quedan {quedan}")
 ok(np.allclose(Vs[[2, 3, 6, 7]], Vt[[2, 3, 6, 7]]), "los vértices sin copia no se mueven")
+_d = np.linalg.norm(Vs[[0, 1]] - Vs[[4, 5]], axis=1)
+ok((_d >= 3 * SOLDADURA_FUSION_MM).all() and (Vs[[0, 1], 1] > Vs[[4, 5], 1]).all(),
+   "cada copia se aleja de la otra hacia su propia hoja (T1 hacia +y, T2 hacia −y), a ≥ 3 veces la soldadura",
+   f"separadas {np.round(_d * 1000, 3).tolist()} µm")
+
+# pedazos: la cáscara analítica (esfera + cavidad) es UN sólido aunque sean dos superficies; un sólido suelto al lado
+# (B = la cáscara que se solapa + una esfera a 30 mm) deja la unión en dos pedazos y se niega
+ok(up["pedazos"] == 1, "la cáscara con su cavidad cuenta como un pedazo (la cavidad tiene volumen negativo)", f"{up['pedazos']}")
+_suelta = trimesh.creation.icosphere(subdivisions=2, radius=1.0); _suelta.apply_translation([40, 0, 0])
+_B2 = (np.r_[B_[0], _suelta.vertices], np.r_[B_[1], _suelta.faces + len(B_[0])], np.r_[B_[2], np.ones(len(_suelta.vertices), bool)])
+u2 = unir_pilares(*A_, *_B2)
+ok(not u2["aprueba"] and u2["pedazos"] == 2 and any("pedazos" in x for x in u2["avisos"]),
+   "contraprueba: con un sólido suelto la unión queda en dos pedazos y se niega", " · ".join(u2["avisos"])[:90])
+
+# migas: con la fresa declarada, un sólido suelto más chico que la esfera de su diámetro se descarta (ninguna fresa lo
+# talla) y se informa; uno más grande sigue negando. Esfera suelta de r 0,2 mm (0,034 mm³) con fresa de 0,6 (0,113 mm³)
+_miga = trimesh.creation.icosphere(subdivisions=2, radius=0.2); _miga.apply_translation([40, 0, 0])
+_B3 = (np.r_[B_[0], _miga.vertices], np.r_[B_[1], _miga.faces + len(B_[0])], np.r_[B_[2], np.ones(len(_miga.vertices), bool)])
+u3 = unir_pilares(*A_, *_B3, fresa_mm=0.6)
+ok(u3["aprueba"] and u3["pedazos"] == 1 and u3["migas"]["descartadas"] == 1 and abs(u3["migas"]["mm3"][0] - _miga.volume) < 1e-6,
+   "una miga más chica que la punta de la fresa se descarta y se informa su volumen", f"{u3['migas']}")
+ok(not unir_pilares(*A_, *_B3)["aprueba"], "contraprueba: sin fresa declarada la misma miga no se descarta y se niega")
+ok(not unir_pilares(*A_, *_B2, fresa_mm=0.6)["aprueba"], "contraprueba: un sólido suelto más grande que la punta de la fresa sigue negando")
 
 print(f"\n{fallos} fallos")
 sys.exit(1 if fallos else 0)

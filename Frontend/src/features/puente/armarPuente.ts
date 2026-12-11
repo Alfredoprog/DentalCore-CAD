@@ -255,11 +255,11 @@ async function armarConEje(rs: Rs, p: PedidoPuente, anota: (x: PasoPuente) => bo
             const ini = inicioGrupo(k), g = grupos.get(ini);
             const plano = (m: { posiciones: Float32Array; indices: Uint32Array; externos: Uint8Array }) => ({ posiciones: Array.from(m.posiciones), indices: Array.from(m.indices), externos: Array.from(m.externos) });
             const ru = await pedir<PilaresUnidos>('unir_pilares', {
-                a: g ? { posiciones: Array.from(g.pos), indices: Array.from(g.ind), externos: Array.from(g.ext) } : plano(a), b: plano(b),
+                a: g ? { posiciones: Array.from(g.pos), indices: Array.from(g.ind), externos: Array.from(g.ext) } : plano(a), b: plano(b), fresa_mm: p.cotas.fresa_mm,
             });
             const u = ru.ok ? ru.resultado : null;
             if (!anota({ titulo: `Pilares ${pilares[ini].fdi}${ini < k ? `–${pilares[k].fdi}` : ''} y ${x.fdi} unidos (siguen metidos ${um(c!.solape_despues_mm)} dentro de la rampa)`, ok: !!u?.aprueba,
-                detalle: u ? `solape ${u.solape_mm3.toFixed(2)} mm³ · recortado del hueco del muñón vecino ${u.recortado_mm3?.toFixed(2) ?? '—'} mm³ · vértices coincidentes separados ${u.separados?.vertices ?? '—'} (hasta ${um(u.separados?.max_mm)}) · intradós movido ${(u.intrados ?? []).map((i) => um(i.movido_max_mm)).join(' / ')} · estanca ${u.estanca ? 'sí' : 'no'}${u.avisos.length ? ' · ' + u.avisos.join(' ') : ''}` : (ru as { ok: false; error: string }).error })) { liberar(); return null; }
+                detalle: u ? `solape ${u.solape_mm3.toFixed(2)} mm³ · recortado del hueco del muñón vecino ${u.recortado_mm3?.toFixed(2) ?? '—'} mm³ · pedazos ${u.pedazos ?? '—'}${u.migas?.descartadas ? ` (descartadas ${u.migas.descartadas} migas más chicas que la fresa de ${u.migas.fresa_mm} mm: ${u.migas.mm3.map((v) => v.toFixed(4)).join(', ')} mm³)` : ''} · vértices coincidentes separados ${u.separados?.vertices ?? '—'} (hasta ${um(u.separados?.max_mm)}) · intradós movido ${(u.intrados ?? []).map((i) => um(i.movido_max_mm)).join(' / ')} · estanca ${u.estanca ? 'sí' : 'no'}${u.avisos.length ? ' · ' + u.avisos.join(' ') : ''}` : (ru as { ok: false; error: string }).error })) { liberar(); return null; }
             grupos.set(ini, { pos: new Float32Array(u!.posiciones!), ind: new Uint32Array(u!.indices!), ext: new Uint8Array(u!.externos!),
                 conectores: [...(g?.conectores ?? []), [pilares[k].fdi, x.fdi, ...u!.conector!.centro, ...u!.conector!.eje, conector.area_mm2]] });
             unidoConAnterior[k + 1] = true;

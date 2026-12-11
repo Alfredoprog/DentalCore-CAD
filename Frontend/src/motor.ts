@@ -363,6 +363,10 @@ export interface PilaresUnidos {
     solape_mm3: number;
     /** Lo de la pared de cada uno que entraba en el hueco del muñón del otro (recortado). */
     recortado_mm3?: number;
+    /** Sólidos sueltos de la unión (1 = una sola pieza). */
+    pedazos?: number;
+    /** Sólidos sueltos más chicos que la punta de la fresa declarada: descartados, con su volumen. */
+    migas?: { descartadas: number; mm3: number[]; fresa_mm: number | null };
     /** Vértices de la unión que estaban en el mismo lugar que otro (pellizco) y se corrieron para que la fusión no los suelde. */
     separados?: { vertices: number; max_mm: number };
     intrados?: { pilar: string; movido_max_mm?: number; conservado_pct?: number; no_corre?: string }[];
