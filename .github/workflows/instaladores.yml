@@ -67,6 +67,12 @@ jobs:
           mkdir -p salida-prueba
           echo '{"id":1,"op":"capacidades","args":{}}' | "$exe" --salida salida-prueba | head -c 400
           echo
+          # y con una malla de verdad: una esfera de 5 mm (área conocida), abierta por el Motor congelado
+          ${{ matrix.venv_py }} -c "import trimesh; trimesh.creation.icosphere(subdivisions=4, radius=5.0).export('salida-prueba/esfera.stl')"
+          dir=$(cd salida-prueba && (pwd -W 2>/dev/null || pwd))     # en Windows, D:/a/… (el Motor no entiende /d/a/…)
+          r=$(printf '{"id":2,"op":"abrir_malla","args":{"ruta":"%s"}}\n' "$dir/esfera.stl" | "$exe" --salida salida-prueba)
+          echo "$r" | head -c 600; echo
+          echo "$r" | grep -q '"ok": *true' || { echo "el Motor congelado no abrió la esfera"; exit 1; }
 
       # ── el front, con el núcleo Rust en WebAssembly ──
       - name: Front
@@ -98,6 +104,40 @@ jobs:
             Desktop/src-tauri/target/release/bundle/msi/*.msi
             Desktop/src-tauri/target/release/bundle/dmg/*.dmg
           if-no-files-found: error
+
+      # ── la prueba de punta a punta en la máquina de GitHub: se instala (o se abre) la app empaquetada, la pantalla le
+      #    pide `capacidades` al Motor por el protocolo motor:// y el registro de la app tiene que decir que volvió bien ──
+      - name: La app instalada arranca el Motor (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem Desktop/src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $app = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter dentalcore-cad.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $app) { Write-Error 'el instalador no dejó dentalcore-cad.exe'; exit 1 }
+          Write-Host "instalada en $($app.FullName)"
+          Get-ChildItem $app.DirectoryName | Format-Table Name, Length
+          $p = Start-Process $app.FullName -PassThru
+          $log = Join-Path $env:LOCALAPPDATA 'app.dentalcore.cad\logs\registro.txt'
+          for ($i = 0; $i -lt 90; $i++) {
+            if ((Test-Path $log) -and (Select-String -Path $log -Pattern 'pedido 1 ok' -Quiet)) { break }
+            Start-Sleep -Seconds 2
+          }
+          if (Test-Path $log) { Get-Content $log -Encoding utf8 } else { Write-Host 'sin registro' }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not ((Test-Path $log) -and (Select-String -Path $log -Pattern 'pedido 1 ok' -Quiet))) { exit 1 }
+
+      - name: La app arranca el Motor (Mac)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          app="Desktop/src-tauri/target/release/bundle/macos/DentalCore CAD.app/Contents/MacOS/dentalcore-cad"
+          "$app" & pid=$!
+          log=~/Library/Logs/app.dentalcore.cad/registro.txt
+          for i in $(seq 1 90); do grep -q 'pedido 1 ok' "$log" 2>/dev/null && break; sleep 2; done
+          cat "$log" || echo "sin registro"
+          kill $pid 2>/dev/null || true
+          grep -q 'pedido 1 ok' "$log"
 
       - name: Release borrador
         if: startsWith(github.ref, 'refs/tags/v')
