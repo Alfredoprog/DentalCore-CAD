@@ -46,11 +46,18 @@ Hecha en `Desktop/`:
 |---|---|---|
 | Ventana | `Desktop/src-tauri/src/main.rs` | Tauri v2. Arranca el Motor como proceso hijo y atiende el protocolo `motor://` (en Windows `http://motor.localhost`) con las mismas rutas que el plugin de Vite: `/motor`, `/motor/subir`, `/motor/archivos/…`, más `/motor/mostrar` (abre la carpeta del caso). Sin puertos abiertos. Si el Motor muere, los pedidos pendientes reciben las últimas líneas de stderr y el siguiente pedido levanta uno nuevo |
 | Motor congelado | `Desktop/motor.spec` | PyInstaller en carpeta (arranca en un segundo). ~150 MB. Lleva las fuentes `.py` porque `caso.procedencia` guarda su sha256 |
-| Biblioteca | recurso `coronas/` | El Motor la busca en `DENTALCORE_BIBLIOTECA` (`colocar_corona.BIBLIOTECA`) |
+| Biblioteca | recurso `coronas/` | El Motor la busca en `DENTALCORE_BIBLIOTECA` (`colocar_corona.BIBLIOTECA`). Los instaladores de GitHub salen **sin** biblioteca (el repo público no la trae): el Motor se niega diciendo que falta y la pantalla lo avisa junto al selector de pieza |
 | Registro | `~/Library/Logs/app.dentalcore.cad/registro.txt` (Windows: `%LOCALAPPDATA%\app.dentalcore.cad\logs`) | Cada pedido al Motor y cómo terminó, sin datos del caso: es lo que se pide cuando alguien reporta un error |
 | Salida | `Documentos/DentalCore CAD` | Carpeta del usuario, no temporal: ahí quedan los casos para el laboratorio |
 | Front | `Frontend/src/motor.ts` | `EN_ESCRITORIO` elige la base; botón «Abrir la carpeta del caso» sólo en escritorio |
 | Instaladores | `.github/workflows/instaladores.yml` | GitHub Actions: Windows (`.exe` NSIS y `.msi`) y Mac Apple Silicon (`.dmg`), sin firmar. A mano o con una etiqueta `v*` (release borrador) |
+
+**Medido (12/12):** en Mac, la app empaquetada arranca el Motor, el pedido `capacidades` va y vuelve y al cerrarla el
+Motor muere. En GitHub, Windows salió en la primera corrida (Motor congelado y probado con `capacidades` en el runner):
+`DentalCore CAD_0.9.0_x64-setup.exe` 68 MB y `.msi` 97 MB (es-ES y en-US); por dentro trae `dentalcore-cad.exe`,
+`motor/motor.exe` y el desinstalador. Mac salió en la segunda (`macos-latest`): `.dmg` 82 MB, y el armado en GitHub, abierto en esta Mac, arranca el Motor y `capacidades` vuelve bien (sin biblioteca). Copia local de los tres en `Desktop/SAAS/instaladores-cad/`. **Falta probarlo en una PC con
+Windows de verdad** (no hay una acá): instalar, abrir un STL, ver «Motor conectado» y el registro en
+`%LOCALAPPDATA%\app.dentalcore.cad\logs`.
 
 Para armar en local (Mac):
 

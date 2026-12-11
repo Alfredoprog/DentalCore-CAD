@@ -524,6 +524,17 @@ try:
 except ValueError as e:
     ok("no es la misma pieza" in str(e), "contraprueba: el mismo sitio con un central (rango medido) se niega")
 
+# sin biblioteca (el repo público y sus instaladores): se niega diciendo qué falta, no con un error de archivo suelto
+import tempfile  # noqa: E402
+with tempfile.TemporaryDirectory() as vacia:
+    for nombre, f in (("piezas_disponibles", lambda: piezas_disponibles(vacia)), ("cargar", lambda: cargar(16, vacia))):
+        try:
+            f()
+            ok(False, f"sin biblioteca, {nombre} tendría que negarse")
+        except FileNotFoundError as e:
+            ok("no trae biblioteca de coronas" in str(e), f"sin biblioteca, {nombre} dice que falta la biblioteca", str(e)[:60])
+ok(len(piezas_disponibles()) > 0, "contraprueba: con la biblioteca local, la lista no está vacía")
+
 print()
 print("Todo OK" if not fallos else f"{fallos} FALLAS")
 sys.exit(1 if fallos else 0)

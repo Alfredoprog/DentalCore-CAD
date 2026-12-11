@@ -98,7 +98,12 @@ def ejes_biblioteca(fdi: int, carpeta: str = BIBLIOTECA) -> tuple[np.ndarray, np
 
 
 def piezas_disponibles(carpeta: str = BIBLIOTECA) -> list[int]:
-    man = json.load(open(os.path.join(carpeta, "coronas.json"), encoding="utf-8"))
+    manifiesto = os.path.join(carpeta, "coronas.json")
+    if not os.path.exists(manifiesto):
+        # el repo público y sus instaladores no traen biblioteca (las coronas de laboratorio no se publican)
+        raise FileNotFoundError(f"Esta instalación no trae biblioteca de coronas (falta {manifiesto}): copiar ahí "
+                                f"corona_<FDI>.drc y coronas.json, o apuntar DENTALCORE_BIBLIOTECA a una carpeta que las tenga.")
+    man = json.load(open(manifiesto, encoding="utf-8"))
     return sorted(int(c["fdi"]) for c in man["coronas"])
 
 
