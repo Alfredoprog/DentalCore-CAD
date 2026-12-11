@@ -24,7 +24,7 @@ jobs:
           - os: windows-latest
             venv_py: .venv/Scripts/python.exe
             paquetes: nsis,msi
-          - os: macos-14
+          - os: macos-latest
             venv_py: .venv/bin/python
             paquetes: dmg
     runs-on: ${{ matrix.os }}

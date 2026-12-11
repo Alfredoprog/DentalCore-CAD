@@ -675,7 +675,9 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     useEffect(() => {
         // El manifiesto de la biblioteca sale del MISMO archivo que lee el Motor, así que la
         // lista de piezas no puede divergir de lo que `colocar` acepta.
-        fetch('/coronas/coronas.json').then((r) => r.json()).then(setBiblioteca);
+        // el repo público no trae biblioteca (las coronas de laboratorio no se publican): lista vacía y se dice abajo
+        fetch('/coronas/coronas.json').then((r) => (r.ok ? r.json() : Promise.reject()))
+            .then(setBiblioteca, () => setBiblioteca({ origen: '', convencion: '', coronas: [] }));
         pedir<Capacidades>('capacidades').then((r) => {
             if (r.ok) setCapacidades(r.resultado);
             else setMotorCaido(r.error);
@@ -1799,6 +1801,11 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                     <option key={c.fdi} value={c.fdi}>Pieza {c.fdi}</option>
                                 ))}
                             </select>
+                            {biblioteca && !biblioteca.coronas.length && (
+                                <span className="text-[11px] text-aviso" title="Copiá las coronas (corona_<FDI>.drc + coronas.json) en la carpeta «coronas» de la instalación, o usá la versión de desarrollo con tu biblioteca.">
+                                    Esta instalación no trae biblioteca de coronas
+                                </span>
+                            )}
                             <span className="w-px h-4 bg-line" />
                             <span className="text-[11px] text-muted">Giro</span>
                             <input

@@ -49,6 +49,18 @@ La hoja de ruta pública está en [ROADMAP.md](ROADMAP.md) y lo que falta resolv
 | `Desktop/` | La app de escritorio (Tauri) y el empaquetado del Motor. Ver [docs/general-lanzamiento.md](docs/general-lanzamiento.md). |
 | `docs/` | Protocolo del Motor, arquitectura, deuda técnica. |
 
+## Instalarlo (odontólogos y técnicos)
+
+Los instaladores están en [Releases](https://github.com/Alfredoditullio/DentalCore-CAD/releases): `.exe` (o `.msi`)
+para Windows 10/11 y `.dmg` para Mac. Todavía **no están firmados**:
+
+- **Windows**: SmartScreen avisa «Windows protegió su PC» → «Más información» → «Ejecutar de todos modos». Se instala
+  en tu usuario, sin permisos de administrador. Si falta WebView2, el instalador lo baja.
+- **Mac**: la primera vez, clic derecho sobre la app → «Abrir» → «Abrir». Si dice que está dañada:
+  `xattr -cr "/Applications/DentalCore CAD.app"`.
+
+Los casos se guardan en `Documentos/DentalCore CAD`. Si algo falla, el botón **Reportar / sugerir** arma el reporte.
+
 ## Probarlo (desarrolladores)
 
 Requisitos: Python 3.12+, Node 20+, Rust con el target `wasm32-unknown-unknown` y `wasm-bindgen-cli`.
