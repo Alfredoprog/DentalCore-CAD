@@ -133,7 +133,9 @@ jobs:
         run: |
           # tauri borra el .app después de armar el .dmg: se instala como un usuario (montar, copiar, abrir)
           dmg=$(ls Desktop/src-tauri/target/release/bundle/dmg/*.dmg | head -1)
-          vol=$(hdiutil attach -nobrowse -readonly "$dmg" | awk -F'\t' '/\/Volumes\//{print $NF}' | tail -1)
+          vol="$RUNNER_TEMP/dmg"
+          # sin terminal, hdiutil cancela el montaje en la pregunta de la licencia: se le responde por la tubería
+          { yes || true; } | hdiutil attach -nobrowse -readonly -noverify -mountpoint "$vol" "$dmg" > /dev/null
           cp -R "$vol/DentalCore CAD.app" "$RUNNER_TEMP/"
           hdiutil detach "$vol"
           echo "instalada en $RUNNER_TEMP/DentalCore CAD.app"

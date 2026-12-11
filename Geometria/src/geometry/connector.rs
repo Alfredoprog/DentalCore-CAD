@@ -1987,12 +1987,16 @@ pub static PLEGADAS_ANILLO_FIJO: std::sync::atomic::AtomicUsize = std::sync::ato
 /// DentalCore CAD: si la última fusión terminó en la unión por vóxeles (`fuse_bridge_boolean_union_preserving_intaglios`)
 /// en vez de la topológica. La por vóxeles remalla toda la superficie externa: quien muestra el puente lo tiene que decir.
 pub static ULTIMA_FUSION_POR_VOXELES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// DentalCore CAD: por qué la última fusión cayó a vóxeles (qué condición de la topológica no se cumplió, y en qué par).
+pub static MOTIVO_VOXELES: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+fn motivo(m: String) { if let Ok(mut g) = MOTIVO_VOXELES.lock() { *g = m; } }
 
 pub fn fuse_bridge_watertight(
     units: &[(i32, TriMeshData, bool)],
     connectors: &[(&BridgeConnectorConfig, Vec3)],
 ) -> TriMeshData {
     ULTIMA_FUSION_POR_VOXELES.store(false, std::sync::atomic::Ordering::Relaxed);
+    motivo(String::new());
     let mut unit_map: BTreeMap<i32, (TriMeshData, bool)> = BTreeMap::new();
     for (fdi, mesh, is_pontic) in units {
         if !mesh.is_empty() {
@@ -2071,6 +2075,7 @@ pub fn fuse_bridge_watertight(
             continue;
         };
         let (Some(&(mn_a, mx_a)), Some(&(mn_b, mx_b))) = (unit_bounds.get(&fa), unit_bounds.get(&fb)) else {
+            motivo(format!("{}-{}: sin caja de la unidad", fa, fb));
             topo_ok = false;
             break;
         };
@@ -2150,6 +2155,7 @@ pub fn fuse_bridge_watertight(
         let (Some((pa_mesh, mut loop_a, prev_a_loops)), Some((pb_mesh, mut loop_b, prev_b_loops))) =
             (hole_a, hole_b)
         else {
+            motivo(format!("{}-{}: no se pudo abrir el disco del contacto/conector en alguna de las dos unidades", fa, fb));
             topo_ok = false;
             break;
         };
@@ -2157,6 +2163,7 @@ pub fn fuse_bridge_watertight(
         let ctr_a: Vec3 = loop_a.iter().map(|&v| pa_mesh.positions[v as usize]).sum::<Vec3>() / loop_a.len() as f32;
         let ctr_b: Vec3 = loop_b.iter().map(|&v| pb_mesh.positions[v as usize]).sum::<Vec3>() / loop_b.len() as f32;
         if (ctr_b - ctr_a).dot(t_axis) < 0.04 {
+            motivo(format!("{}-{}: los centros de los dos discos quedan a menos de 0,04 mm por el eje del conector (las unidades se meten una en la otra)", fa, fb));
             topo_ok = false;
             break;
         }
@@ -2185,6 +2192,7 @@ pub fn fuse_bridge_watertight(
         );
         let sides = 48usize;
         if tube.positions.len() < sides * 2 {
+            motivo(format!("{}-{}: el tubo del conector salió vacío", fa, fb));
             topo_ok = false;
             break;
         }
@@ -2253,6 +2261,7 @@ pub fn fuse_bridge_watertight(
             || au.flipped_winding_edges > 0
             || open_loops_after != prev_a_loops + prev_b_loops
         {
+            motivo(format!("{}-{}: la costura del tubo deja {} aristas no-manifold, {} con giro invertido, {} lazos abiertos de más", fa, fb, au.non_manifold_edges, au.flipped_winding_edges, open_loops_after as i64 - (prev_a_loops + prev_b_loops) as i64));
             topo_ok = false;
             break;
         }
@@ -2386,6 +2395,8 @@ pub fn fuse_bridge_watertight(
         {
             return assembled;
         }
+        motivo(format!("ensamblado: estanco {}, {} aristas abiertas, {} no-manifold, {} con giro invertido, {}", audit.watertight,
+            audit.open_edges, audit.non_manifold_edges, audit.flipped_winding_edges, if single_cc { "una pieza" } else { "más de una pieza" }));
     }
 
     ULTIMA_FUSION_POR_VOXELES.store(true, std::sync::atomic::Ordering::Relaxed);

@@ -98,3 +98,5 @@ commit `b8018bd`; desde el 09/12/2026 `core/case_manager.rs`, `core/library_mana
   - `web.rs` (12/12): `Puente.pilar_unido` (dos o más pilares contiguos que el Motor ya unió con `unir_pilares` entran
     como una sola unidad, con su `externos`) y `fusionar` acepta un puente que es sólo ese grupo (la unión es el puente).
     El código de Apex de la fusión no cambia.
+  - `connector.rs` (12/12): `MOTIVO_VOXELES` guarda qué condición de la fusión topológica no se cumplió (y en qué par)
+    antes de caer a la unión por vóxeles; `web.rs` lo expone como `PuenteFusionado.motivo_voxeles`. La lógica no cambia.

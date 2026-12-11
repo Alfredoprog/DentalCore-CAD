@@ -343,6 +343,40 @@ def cavidad_del_pilar(V, F, E):
     return P, Fi
 
 
+SOLDADURA_FUSION_MM = 1e-4   # la fusión del puente suelda vértices más cerca que esto: 1e-4 al abrir el disco del conector,
+                             # 1e-5 en la costura (`weld_vertices_preserve_watertight` en connector.rs)
+
+
+def separar_coincidentes(V, F, tol=SOLDADURA_FUSION_MM):
+    """Una unión booleana deja, donde las dos superficies se tocan en un punto (pellizco), dos vértices DISTINTOS en el
+    mismo lugar: la malla es correcta, pero la fusión del puente suelda todo lo que está a menos de `tol` y ahí arma
+    aristas no-manifold (015 anatómico: 17 pares a 0 µm → 15 aristas no-manifold en la costura del conector 15-16, la
+    fusión cae a vóxeles; separados sólo 0,05 µm, el disco del conector —que suelda a 0,1 µm— no se podía abrir). Cada copia se corre 5·`tol` hacia el centro de su propio anillo de vecinos (se queda sobre su
+    hoja) hasta que ningún par quede a menos de `tol`. Devuelve las posiciones nuevas, cuántos vértices se corrieron y
+    lo máximo que se corrió uno (mm)."""
+    from scipy.spatial import cKDTree
+    V = np.array(V, float)
+    F = np.asarray(F, np.int64)
+    nb = [[] for _ in range(len(V))]
+    for a_, b_ in np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]):
+        nb[a_].append(b_); nb[b_].append(a_)
+    original = V.copy()
+    corridos = set()
+    for vuelta in range(4):
+        pares = cKDTree(V).query_pairs(tol, output_type="ndarray")
+        if not len(pares):
+            break
+        for i in np.unique(pares):
+            d = V[nb[i]].mean(0) - V[i]
+            n = np.linalg.norm(d)
+            if n > 1e-12:
+                V[i] += d / n * tol * 5 * (vuelta + 1)
+                corridos.add(int(i))
+    quedan = len(cKDTree(V).query_pairs(tol, output_type="ndarray"))
+    movido = float(np.linalg.norm(V - original, axis=1).max()) if corridos else 0.0
+    return V, len(corridos), movido, quedan
+
+
 def unir_pilares(Va, Fa, Ea, Vb, Fb, Eb) -> dict:
     """Une dos pilares contiguos que se meten uno en el otro (unión booleana exacta, `manifold3d`, Apache-2.0).
 
@@ -394,6 +428,7 @@ def unir_pilares(Va, Fa, Ea, Vb, Fb, Eb) -> dict:
     u = union.to_mesh()
     V = np.asarray(u.vert_properties, float)[:, :3]
     F = np.asarray(u.tri_verts, np.int64).reshape(-1, 3)
+    V, separados, separado_mm, quedan = separar_coincidentes(V, F)
     unida = trimesh.Trimesh(V, F, process=False)
     arbol = cKDTree(V)
     intrados, avisos = [], []
@@ -404,19 +439,22 @@ def unir_pilares(Va, Fa, Ea, Vb, Fb, Eb) -> dict:
             intrados.append({"pilar": cual, "no_corre": "llegó sin intradós marcado"}); avisos.append(
                 f"el pilar {cual} llegó sin intradós marcado: no se puede verificar que la unión no lo toque."); continue
         d, i = arbol.query(Q)
-        externos[i[d < 1e-5]] = False
+        externos[i[d <= INTRADOS_QUIETO_MM]] = False
         intrados.append({"pilar": cual, "movido_max_mm": float(d.max()), "conservado_pct": float(100 * (d < 1e-5).mean())})
         if d.max() > INTRADOS_QUIETO_MM:
             avisos.append(f"la unión movió el intradós del pilar {cual} hasta {1000 * d.max():.0f} µm: el cemento que "
                           f"midió «Sólido» ya no vale. No unir: revisar los dos pilares.")
     if not unida.is_watertight:
         avisos.append("la unión no quedó estanca: no se puede fabricar.")
+    if quedan:
+        avisos.append(f"quedan {quedan} pares de vértices de la unión a menos de {SOLDADURA_FUSION_MM * 1000:.2f} µm: la "
+                      f"fusión del puente los soldaría y armaría aristas no-manifold.")
     vi = np.asarray(inter.to_mesh().vert_properties, float)[:, :3]
     ca, cb = trimesh.Trimesh(Va, Fa, process=False).center_mass, trimesh.Trimesh(Vb, Fb, process=False).center_mass
     eje = (cb - ca) / (np.linalg.norm(cb - ca) + 1e-12)
     return {"aprueba": not avisos, "avisos": avisos, "posiciones": V.ravel().tolist(), "indices": F.ravel().tolist(),
             "externos": externos.astype(int).tolist(), "estanca": bool(unida.is_watertight), "solape_mm3": solape,
-            "recortado_mm3": recortado,
+            "recortado_mm3": recortado, "separados": {"vertices": separados, "max_mm": separado_mm},
             "intrados": intrados, "conector": {"centro": vi.mean(0).tolist(), "eje": eje.tolist()},
             "procedencia": {"modulo": "Motor/puente.py · unir_pilares", "union": "manifold3d (Apache-2.0)",
                             "intrados_quieto_mm": INTRADOS_QUIETO_MM}}

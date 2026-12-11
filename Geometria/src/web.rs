@@ -808,12 +808,15 @@ pub struct PuenteFusionado {
     estanco: bool,
     plegadas: usize,
     por_voxeles: bool,
+    motivo_voxeles: String,
 }
 
 #[wasm_bindgen]
 impl PuenteFusionado {
     /// La fusión topológica no cerró y Apex cayó a la unión por vóxeles: la superficie externa entera está remallada.
     #[wasm_bindgen(getter)] pub fn por_voxeles(&self) -> bool { self.por_voxeles }
+    /// Qué condición de la topológica no se cumplió (vacío si no cayó a vóxeles).
+    #[wasm_bindgen(getter)] pub fn motivo_voxeles(&self) -> String { self.motivo_voxeles.clone() }
     /// Diagnóstico de la relajación de costuras: [plegadas que quedaron, cuántas tocan el intradós].
     #[wasm_bindgen(getter)] pub fn plegadas_tras_relajar(&self) -> Vec<u32> {
         use std::sync::atomic::Ordering::Relaxed;
@@ -845,7 +848,7 @@ impl PuenteFusionado {
         }
         m.compute_normals();
         Ok(PuenteFusionado { malla: m, conectores: self.conectores.clone(), estanco: self.estanco, plegadas: self.plegadas,
-                             por_voxeles: self.por_voxeles })
+                             por_voxeles: self.por_voxeles, motivo_voxeles: self.motivo_voxeles.clone() })
     }
 
     /// Suma al sólido para esculpir (`para_esculpir`) un pilar más (puentes de más de dos pilares): su margen entra en la
@@ -937,14 +940,15 @@ impl Puente {
         if self.unidades.len() == 1 && self.unidos == 1 {
             let m = self.unidades[0].1.clone();
             let cam = m.inspect_cam();
-            return Ok(PuenteFusionado { malla: m, conectores: vec![], estanco: cam.watertight, plegadas: cam.folded_edges, por_voxeles: false });
+            return Ok(PuenteFusionado { malla: m, conectores: vec![], estanco: cam.watertight, plegadas: cam.folded_edges, por_voxeles: false, motivo_voxeles: String::new() });
         }
         let (m, cs) = crate::puente::fusionar(&self.unidades, &areas_mm2, &bajar_mm, Vec3::new(eje[0], eje[1], eje[2]))
             .map_err(|e| JsError::new(&e))?;
         let cam = m.inspect_cam();
         let conectores = cs.iter().flat_map(|c| [c.par.0 as f32, c.par.1 as f32, c.centro.x, c.centro.y, c.centro.z, c.eje.x, c.eje.y, c.eje.z, c.area_declarada_mm2]).collect();
         let por_voxeles = crate::geometry::connector::ULTIMA_FUSION_POR_VOXELES.load(std::sync::atomic::Ordering::Relaxed);
-        Ok(PuenteFusionado { malla: m, conectores, estanco: cam.watertight, plegadas: cam.folded_edges, por_voxeles })
+        let motivo_voxeles = if por_voxeles { crate::geometry::connector::MOTIVO_VOXELES.lock().map(|g| g.clone()).unwrap_or_default() } else { String::new() };
+        Ok(PuenteFusionado { malla: m, conectores, estanco: cam.watertight, plegadas: cam.folded_edges, por_voxeles, motivo_voxeles })
     }
 }
 

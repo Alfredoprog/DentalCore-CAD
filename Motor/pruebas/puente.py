@@ -11,7 +11,7 @@ import numpy as np
 import trimesh
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from puente import BARRIDO_MM as BARRIDO, agrandar_conector, area_conector, base_sobre_encia, espesor_del_puente, medir_conectores, rendijas_por_conector, unir_pilares  # noqa: E402
+from puente import separar_coincidentes, SOLDADURA_FUSION_MM, BARRIDO_MM as BARRIDO, agrandar_conector, area_conector, base_sobre_encia, espesor_del_puente, medir_conectores, rendijas_por_conector, unir_pilares  # noqa: E402
 
 fallos = 0
 
@@ -270,6 +270,26 @@ try:
     ok(False, "una malla abierta tendría que negarse")
 except ValueError as e:
     ok("no es un sólido cerrado" in str(e), "una malla abierta se niega antes de unir")
+
+
+
+# ── separar_coincidentes: dos tetraedros que comparten una arista con vértices DISTINTOS en el mismo lugar (lo que deja
+# la unión booleana en un pellizco). Soldados a la tolerancia de la fusión, esa arista queda con 4 caras (no-manifold).
+def _no_manifold(V, F, tol):
+    m = trimesh.Trimesh(np.asarray(V), np.asarray(F), process=False)
+    m.merge_vertices(digits_vertex=int(round(-np.log10(tol))))
+    _, c = np.unique(np.sort(m.edges, 1), axis=0, return_counts=True)
+    return int((c > 2).sum())
+T1 = np.array([[0, 0, 0], [1, 0, 0], [0.3, 1, 0], [0.3, 0.3, 1]], float)
+T2 = np.array([[0, 0, 0], [1, 0, 0], [0.7, -1, 0], [0.7, -0.3, -1]], float)
+Ft = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]])
+Vt, Fp = np.r_[T1, T2], np.r_[Ft, Ft + 4]
+ok(_no_manifold(Vt, Fp, SOLDADURA_FUSION_MM) == 1, "contraprueba: soldados a la tolerancia de la fusión, la arista compartida queda no-manifold")
+Vs, n, mov, quedan = separar_coincidentes(Vt, Fp)
+ok(n == 4 and quedan == 0 and _no_manifold(Vs, Fp, SOLDADURA_FUSION_MM) == 0 and mov < 10 * SOLDADURA_FUSION_MM,
+   "separar_coincidentes corre las 4 copias (< 1 µm), ningún par queda bajo la tolerancia y la soldadura ya no arma no-manifold",
+   f"{n} corridos, máx {mov * 1000:.3f} µm, quedan {quedan}")
+ok(np.allclose(Vs[[2, 3, 6, 7]], Vt[[2, 3, 6, 7]]), "los vértices sin copia no se mueven")
 
 print(f"\n{fallos} fallos")
 sys.exit(1 if fallos else 0)
