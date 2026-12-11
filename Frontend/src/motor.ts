@@ -352,7 +352,21 @@ export interface ContactoPilares {
     posiciones?: number[];
 }
 
-/** El puente fusionado medido por el Motor (`medir_puente`). */
+/** Dos pilares contiguos que se solapan, unidos por el Motor (`unir_pilares`). */
+export interface PilaresUnidos {
+    aprueba: boolean;
+    avisos: string[];
+    posiciones?: number[];
+    indices?: number[];
+    externos?: number[];
+    estanca?: boolean;
+    solape_mm3: number;
+    /** Lo de la pared de cada uno que entraba en el hueco del muñón del otro (recortado). */
+    recortado_mm3?: number;
+    intrados?: { pilar: string; movido_max_mm?: number; conservado_pct?: number; no_corre?: string }[];
+    conector?: { centro: number[]; eje: number[] };
+}
+
 /** El modelo imprimible de la arcada (`modelo`), medido: estanco, una pieza, y de dónde salió «arriba». */
 export interface ModeloImprimible {
     aprueba: boolean;

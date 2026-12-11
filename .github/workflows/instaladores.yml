@@ -131,8 +131,13 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          app="Desktop/src-tauri/target/release/bundle/macos/DentalCore CAD.app/Contents/MacOS/dentalcore-cad"
-          "$app" & pid=$!
+          # tauri borra el .app después de armar el .dmg: se instala como un usuario (montar, copiar, abrir)
+          dmg=$(ls Desktop/src-tauri/target/release/bundle/dmg/*.dmg | head -1)
+          vol=$(hdiutil attach -nobrowse -readonly "$dmg" | awk -F'\t' '/\/Volumes\//{print $NF}' | tail -1)
+          cp -R "$vol/DentalCore CAD.app" "$RUNNER_TEMP/"
+          hdiutil detach "$vol"
+          echo "instalada en $RUNNER_TEMP/DentalCore CAD.app"
+          "$RUNNER_TEMP/DentalCore CAD.app/Contents/MacOS/dentalcore-cad" & pid=$!
           log=~/Library/Logs/app.dentalcore.cad/registro.txt
           for i in $(seq 1 90); do grep -q 'pedido 1 ok' "$log" 2>/dev/null && break; sleep 2; done
           cat "$log" || echo "sin registro"

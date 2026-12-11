@@ -1271,6 +1271,17 @@ def _oclusion_pontico(estado, a):
     }
 
 
+@operacion("unir_pilares", "une dos pilares contiguos que se solapan (unión booleana) sin mover su intradós; medido")
+def _unir_pilares(estado, a):
+    """`puente.unir_pilares`: lo que el contacto no pudo separar (el solape cae en la rampa, zona protegida) se une antes
+    de fusionar los pónticos. `a`, `b`: {posiciones, indices, externos} (el sólido de cada pilar, como lo dejó Apex)."""
+    from puente import unir_pilares
+
+    def m(p):
+        return _plana(p["posiciones"]), np.asarray(p["indices"], np.int64).reshape(-1, 3), np.asarray(p["externos"], bool)
+    return unir_pilares(*m(a["a"]), *m(a["b"]))
+
+
 @operacion("contacto_pilares", "entre dos pilares contiguos del puente: el segundo llevado a contacto con el primero, sin tocar su intradós; medido")
 def _contacto_pilares(estado, a):
     """Dos pilares vecinos del puente (coronas ferulizadas) se diseñaron cada uno contra el ESCANEO: su vecino era el

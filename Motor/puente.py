@@ -309,3 +309,114 @@ def espesor_del_puente(V: np.ndarray, pilares: list, espesor_minimo_mm: float, r
               f"junto al pilar {nombre(int(k))}, por debajo del mínimo del material: se rompe o no se puede fresar ahí."
               for k in np.unique(k_de) if bajo[k_de == k].any()]
     return cotas, avisos
+
+
+INTRADOS_QUIETO_MM = 0.005   # lo mismo que `medir_puente` le exige a la fusión: el cemento que midió «Sólido» sigue valiendo
+
+
+def cavidad_del_pilar(V, F, E):
+    """El hueco del muñón de un pilar: su intradós (las caras con los tres vértices en el intradós, `E` = 0) dado vuelta
+    (las normales miran al material) y cerrado en el borde con un abanico por cada lazo. Es el lugar del diente tallado:
+    ninguna corona vecina puede ocuparlo."""
+    E = np.asarray(E, bool)
+    Fi = np.asarray(F, np.int64)[~E[F].any(1)][:, ::-1]
+    if not len(Fi):
+        return None
+    dirigidas = np.concatenate([Fi[:, [0, 1]], Fi[:, [1, 2]], Fi[:, [2, 0]]])
+    ordenadas = np.sort(dirigidas, 1)
+    _, inv, cuenta = np.unique(ordenadas, axis=0, return_inverse=True, return_counts=True)
+    borde = dirigidas[cuenta[inv.ravel()] == 1]
+    usados = np.unique(np.r_[Fi.ravel(), borde.ravel()])
+    nuevo = -np.ones(len(V), np.int64); nuevo[usados] = np.arange(len(usados))
+    P, Fi, borde = np.asarray(V, float)[usados], nuevo[Fi], nuevo[borde]
+    if len(borde):
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        n = len(P)
+        _, lazo = connected_components(coo_matrix((np.ones(len(borde)), (borde[:, 0], borde[:, 1])), shape=(n, n)), directed=False)
+        tapas, centros = [], []
+        for k, l in enumerate(np.unique(lazo[borde[:, 0]])):
+            e = borde[lazo[borde[:, 0]] == l]
+            centros.append(P[np.unique(e)].mean(0))
+            tapas.append(np.c_[e[:, 1], e[:, 0], np.full(len(e), n + k)])
+        P, Fi = np.r_[P, np.asarray(centros)], np.r_[Fi, np.concatenate(tapas)]
+    return P, Fi
+
+
+def unir_pilares(Va, Fa, Ea, Vb, Fb, Eb) -> dict:
+    """Une dos pilares contiguos que se meten uno en el otro (unión booleana exacta, `manifold3d`, Apache-2.0).
+
+    Por qué: cuando los márgenes de dos pilares contiguos quedan más cerca que dos espesores del material, sus cáscaras
+    se solapan DENTRO de la rampa (013 virtual, 14-16-17 con 1,0 mm: 577 µm en 16,5 mm²). Separarlas ahí movería el
+    cierre, y la fusión de puente no une volúmenes metidos uno en otro (cae a vóxeles y mueve el intradós 153–490 µm).
+    La unión booleana sí: lo que no toca la intersección queda con sus mismos vértices.
+
+    Con los márgenes tan cerca, la rampa de uno puede entrar en el hueco del muñón del otro (013 virtual: el 17 en el 16,
+    319 µm): ahí está el diente tallado, así que a la unión se le restan los dos huecos (`cavidad_del_pilar`) y la pared
+    del vecino queda recortada justo donde chocaba (`recortado_mm3`). Si los dos huecos se tocan (dos muñones en el
+    mismo lugar) se niega.
+
+    Se mide, no se cree: cada vértice del intradós de los dos (`E` = 0) se busca en la unión; si alguno se movió más de
+    INTRADOS_QUIETO_MM se niega. Sin solape no hay nada que unir: es el camino del conector. Devuelve la unión con sus `externos` (0 = vértice de un intradós), estanca, el
+    volumen del solape y el conector entre los dos para medirlo como cualquier otro (`medir_conectores`): centro = el de
+    la intersección, eje = de un centroide al otro.
+    """
+    import manifold3d as mf
+    from scipy.spatial import cKDTree
+
+    def solido(V, F, cual):
+        try:
+            return mf.Manifold(mf.Mesh(vert_properties=np.ascontiguousarray(V, np.float32),
+                                       tri_verts=np.ascontiguousarray(F, np.uint32)))
+        except mf.ManifoldError as e:
+            raise ValueError(f"el pilar {cual} no es un sólido cerrado y orientado ({e}): no se puede unir.") from None
+
+    A, B = solido(Va, Fa, "de un lado"), solido(Vb, Fb, "del otro")
+    inter = A ^ B
+    solape = float(inter.volume())
+    if inter.is_empty() or solape < 1e-6:
+        return {"aprueba": False, "solape_mm3": 0.0,
+                "avisos": ["los dos pilares no se solapan: no hay nada que unir, va el conector entre ellos."]}
+    huecos = []
+    for cual, (V_, F_, E_) in (("primero", (Va, Fa, Ea)), ("segundo", (Vb, Fb, Eb))):
+        c = cavidad_del_pilar(V_, F_, E_)
+        if c is not None:
+            huecos.append(solido(*c, f"(el hueco del muñón del {cual})"))
+    if len(huecos) == 2 and (huecos[0] ^ huecos[1]).volume() > 1e-6:
+        return {"aprueba": False, "solape_mm3": solape,
+                "avisos": ["los huecos de los dos muñones se tocan: los dos dientes tallados ocupan el mismo lugar; "
+                           "revisar los márgenes y el escaneo, no se puede unir."]}
+    juntos = A + B
+    union = juntos
+    for h in huecos:
+        union = union - h
+    recortado = float(juntos.volume() - union.volume())
+    u = union.to_mesh()
+    V = np.asarray(u.vert_properties, float)[:, :3]
+    F = np.asarray(u.tri_verts, np.int64).reshape(-1, 3)
+    unida = trimesh.Trimesh(V, F, process=False)
+    arbol = cKDTree(V)
+    intrados, avisos = [], []
+    externos = np.ones(len(V), bool)
+    for cual, (P, E) in (("primero", (Va, Ea)), ("segundo", (Vb, Eb))):
+        Q = np.asarray(P, float)[~np.asarray(E, bool)]
+        if not len(Q):
+            intrados.append({"pilar": cual, "no_corre": "llegó sin intradós marcado"}); avisos.append(
+                f"el pilar {cual} llegó sin intradós marcado: no se puede verificar que la unión no lo toque."); continue
+        d, i = arbol.query(Q)
+        externos[i[d < 1e-5]] = False
+        intrados.append({"pilar": cual, "movido_max_mm": float(d.max()), "conservado_pct": float(100 * (d < 1e-5).mean())})
+        if d.max() > INTRADOS_QUIETO_MM:
+            avisos.append(f"la unión movió el intradós del pilar {cual} hasta {1000 * d.max():.0f} µm: el cemento que "
+                          f"midió «Sólido» ya no vale. No unir: revisar los dos pilares.")
+    if not unida.is_watertight:
+        avisos.append("la unión no quedó estanca: no se puede fabricar.")
+    vi = np.asarray(inter.to_mesh().vert_properties, float)[:, :3]
+    ca, cb = trimesh.Trimesh(Va, Fa, process=False).center_mass, trimesh.Trimesh(Vb, Fb, process=False).center_mass
+    eje = (cb - ca) / (np.linalg.norm(cb - ca) + 1e-12)
+    return {"aprueba": not avisos, "avisos": avisos, "posiciones": V.ravel().tolist(), "indices": F.ravel().tolist(),
+            "externos": externos.astype(int).tolist(), "estanca": bool(unida.is_watertight), "solape_mm3": solape,
+            "recortado_mm3": recortado,
+            "intrados": intrados, "conector": {"centro": vi.mean(0).tolist(), "eje": eje.tolist()},
+            "procedencia": {"modulo": "Motor/puente.py · unir_pilares", "union": "manifold3d (Apache-2.0)",
+                            "intrados_quieto_mm": INTRADOS_QUIETO_MM}}

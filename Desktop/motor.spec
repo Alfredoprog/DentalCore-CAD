@@ -19,7 +19,7 @@ propios = [m for m in propios if m != 'servidor' and 'modal' not in m]  # las de
 datos = [(os.path.join(MOTOR, m + '.py'), '.') for m in propios + ['servidor']]
 binarios = []
 ocultos = list(propios)
-for paquete in ('trimesh', 'skimage', 'potpourri3d', 'DracoPy', 'fast_simplification', 'rtree'):
+for paquete in ('trimesh', 'skimage', 'potpourri3d', 'DracoPy', 'fast_simplification', 'rtree', 'manifold3d'):
     d, b, h = collect_all(paquete)
     datos += d
     binarios += b

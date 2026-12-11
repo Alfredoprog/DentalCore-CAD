@@ -18,7 +18,7 @@
  * Lo que aprueba lo dice el Motor; acá sólo se encadena y se anota.
  */
 import { pedir } from '../../motor';
-import type { ContactoPilares, EnciaPontico, OclusionPontico, PuenteMedido, RetencionPilar, SolidoMedido } from '../../motor';
+import type { ContactoPilares, EnciaPontico, OclusionPontico, PilaresUnidos, PuenteMedido, RetencionPilar, SolidoMedido } from '../../motor';
 import type { ControladorMargen, PuenteFusionado, Solido } from '../../geometria/pkg/dentalcore_cad_geometria.js';
 
 /** Hueco entre dos pilares contiguos antes de fusionar (ver el paso 1b). */
@@ -219,6 +219,13 @@ async function armarConEje(rs: Rs, p: PedidoPuente, anota: (x: PasoPuente) => bo
     // clínica, y sale de lo medido en 013 (pilares 14-16-17, conector 16-17) con la relajación de costuras de la fusión:
     // a 0 mm quedan 5 rendijas con 24 pasadas y 4 con 64 (no converge), a 0,1 mm 2, a 0,3 mm ninguna y el conector
     // mide 10,8 mm² (declarado 9). Un solo caso: docs/general-deuda.md.
+    // 1c. lo que el contacto no pudo separar (el solape cae en la rampa, que no se toca: 013 virtual con 1,0 mm, 16-17
+    // siguen 390 µm metidos) se UNE en el Motor (`unir_pilares`, unión booleana): la fusión de Apex no une volúmenes
+    // metidos uno en otro (cae a vóxeles y movía los tres intradós 158–612 µm). El grupo entra a la fusión como una sola
+    // unidad y su conector se mide aparte, como cualquier otro.
+    type Grupo = { pos: Float32Array; ind: Uint32Array; ext: Uint8Array; conectores: number[][] };
+    const grupos = new Map<number, Grupo>(), unidoConAnterior: boolean[] = [];
+    const inicioGrupo = (k: number) => { while (unidoConAnterior[k]) k--; return k; };
     for (let k = 0; k < pilares.length - 1; k++) {
         if (tramos[k].length) continue;
         const a = solidos[k], b = solidos[k + 1], x = pilares[k + 1];
@@ -241,6 +248,23 @@ async function armarConEje(rs: Rs, p: PedidoPuente, anota: (x: PasoPuente) => bo
         }
         if (!anota({ titulo: `Contacto entre los pilares ${pilares[k].fdi} y ${x.fdi} (el ${x.fdi} contra el ${pilares[k].fdi}, intradós fijo)`, ok: !!c?.aprueba && !!nuevo,
             detalle: c ? `se metían ${um(c.solape_antes_mm)} → ${um(c.solape_despues_mm)} · movido hasta ${um(c.medidas?.desplazamiento_max_mm)} en ${c.medidas?.area_movida_mm2 ?? '?'} mm² · intradós ${um(c.medidas?.intrados_movido_max_mm)}${c.avisos.length ? ' · ' + c.avisos.join(' ') : ''}` : (rc as { ok: false; error: string }).error })) { nuevo?.free(); liberar(); return null; }
+        if ((c!.solape_despues_mm ?? 0) > 0.01) {
+            // siguen metidos: el corrimiento no sirvió (013 virtual: 390 → 390 µm moviendo 2 mm en 43 mm², y esos
+            // pliegues tiraban la fusión a vóxeles). Se descarta y se une el pilar TAL COMO SE MIDIÓ en el paso 1.
+            nuevo!.free();
+            const ini = inicioGrupo(k), g = grupos.get(ini);
+            const plano = (m: { posiciones: Float32Array; indices: Uint32Array; externos: Uint8Array }) => ({ posiciones: Array.from(m.posiciones), indices: Array.from(m.indices), externos: Array.from(m.externos) });
+            const ru = await pedir<PilaresUnidos>('unir_pilares', {
+                a: g ? { posiciones: Array.from(g.pos), indices: Array.from(g.ind), externos: Array.from(g.ext) } : plano(a), b: plano(b),
+            });
+            const u = ru.ok ? ru.resultado : null;
+            if (!anota({ titulo: `Pilares ${pilares[ini].fdi}${ini < k ? `–${pilares[k].fdi}` : ''} y ${x.fdi} unidos (siguen metidos ${um(c!.solape_despues_mm)} dentro de la rampa)`, ok: !!u?.aprueba,
+                detalle: u ? `solape ${u.solape_mm3.toFixed(2)} mm³ · recortado del hueco del muñón vecino ${u.recortado_mm3?.toFixed(2) ?? '—'} mm³ · intradós movido ${(u.intrados ?? []).map((i) => um(i.movido_max_mm)).join(' / ')} · estanca ${u.estanca ? 'sí' : 'no'}${u.avisos.length ? ' · ' + u.avisos.join(' ') : ''}` : (ru as { ok: false; error: string }).error })) { liberar(); return null; }
+            grupos.set(ini, { pos: new Float32Array(u!.posiciones!), ind: new Uint32Array(u!.indices!), ext: new Uint8Array(u!.externos!),
+                conectores: [...(g?.conectores ?? []), [pilares[k].fdi, x.fdi, ...u!.conector!.centro, ...u!.conector!.eje, conector.area_mm2]] });
+            unidoConAnterior[k + 1] = true;
+            continue;
+        }
         b.free();
         solidos[k + 1] = nuevo!;
         // la pared que se corrió mira al vecino y queda dentro del conector al fusionar: su espesor se mide en el puente
@@ -249,10 +273,12 @@ async function armarConEje(rs: Rs, p: PedidoPuente, anota: (x: PasoPuente) => bo
     }
 
     // 2. los pónticos, hueco por hueco; las unidades del puente en orden de la arcada
-    type Unidad = { fdi: number; pilar: Solido | null; pos: Float32Array; ind: Uint32Array; anillo: Float32Array | null };
+    type Unidad = { fdi: number; pilar: Solido | null; unido?: Grupo; pos: Float32Array; ind: Uint32Array; anillo: Float32Array | null };
     const unidades: Unidad[] = [];
     for (let k = 0; k < pilares.length; k++) {
-        unidades.push({ fdi: pilares[k].fdi, pilar: solidos[k], pos: solidos[k].posiciones, ind: solidos[k].indices, anillo: null });
+        const g = grupos.get(k);
+        if (g) unidades.push({ fdi: pilares[k].fdi, pilar: null, unido: g, pos: g.pos, ind: g.ind, anillo: null });
+        else if (!unidoConAnterior[k]) unidades.push({ fdi: pilares[k].fdi, pilar: solidos[k], pos: solidos[k].posiciones, ind: solidos[k].indices, anillo: null });
         if (k === pilares.length - 1 || !tramos[k].length) continue;
         let pons;
         try {
@@ -304,9 +330,12 @@ async function armarConEje(rs: Rs, p: PedidoPuente, anota: (x: PasoPuente) => bo
     // 3. fusión y medida
     const pu = new rs.Puente();
     for (const u of unidades) {
-        if (u.pilar) pu.pilar(u.fdi, u.pilar);
+        if (u.unido) pu.pilar_unido(u.fdi, u.unido.pos, u.unido.ind, u.unido.ext);
+        else if (u.pilar) pu.pilar(u.fdi, u.pilar);
         else pu.pontico(u.fdi, u.pos, u.ind);
     }
+    // los conectores de los pilares unidos: no los arma la fusión (ya están unidos), se miden igual que los otros
+    const conectoresUnidos = [...grupos.values()].flatMap((g) => g.conectores.flat());
     const nc = unidades.length - 1;
     const areas = new Float32Array(nc).fill(conector.area_mm2);
     const bajar = new Float32Array(nc);
@@ -329,22 +358,24 @@ async function armarConEje(rs: Rs, p: PedidoPuente, anota: (x: PasoPuente) => bo
             pu.free(); liberar();
             return null;
         }
-        conectores = Array.from(f.conectores).map((x, i) => (i % 9 === 8 ? conector.area_mm2 : x));
+        conectores = [...Array.from(f.conectores).map((x, i) => (i % 9 === 8 ? conector.area_mm2 : x)), ...conectoresUnidos];
         const rmp = await medir(f, conectores);
         g = rmp.ok ? rmp.resultado : null;
         if (!g) { anota({ titulo: 'Medida del puente', ok: false, detalle: (rmp as { ok: false; error: string }).error }); f.free(); pu.free(); liberar(); return null; }
         const intactos = (g.intrados ?? []).every((x) => (x.movido_max_mm ?? 1) <= 0.005);
-        const altos = (g.conectores ?? []).map((c) => c.antagonista_mm ?? 0);
+        // las vueltas sólo mueven los conectores que arma la fusión (los primeros nc); los de pilares unidos, el agrandado
+        const propios = (g.conectores ?? []).slice(0, nc);
+        const altos = propios.map((c) => c.antagonista_mm ?? 0);
         anota({ titulo: `Fusión ${vuelta} (apuntando ${Array.from(areas).map((a) => a.toFixed(2)).join(' / ')} mm², bajando ${Array.from(bajar).map((b) => b.toFixed(2)).join(' / ')} mm) y medida`,
             ok: !!g.estanco && intactos && (g.conectores ?? []).every((c) => !c.cortado),
             detalle: `${f.indices.length / 3} triángulos${f.por_voxeles ? ' · FUSIÓN POR VÓXELES (la topológica no cerró: superficie externa remallada)' : ` · fusión topológica (tras relajar quedan ${f.plegadas_tras_relajar[0]} plegadas, ${f.plegadas_tras_relajar[1]} tocan el intradós, ${f.plegadas_tras_relajar[2]} vecinos fijos)`} · estanco ${g.estanco ? 'sí' : 'no'} · conectores ${(g.conectores ?? []).map((c) => `${c.par.join('-')} ${c.minima_mm2?.toFixed(1)} mm² (declarado ${c.declarada_mm2}), antagonista ${um(c.antagonista_mm)}, rendijas ${c.rendijas?.nuevas ?? '?'} de la fusión + ${c.rendijas?.de_pilares ?? '?'} de los pilares`).join(' · ')} · intradós movido ${(g.intrados ?? []).map((x) => um(x.movido_max_mm)).join(' / ')} · antagonista total ${um(g.antagonista?.penetracion_max_mm)} · espesor ${g.espesor?.min_mm == null ? '—' : `mín ${um(g.espesor.min_mm)} (${g.espesor.bajo_minimo} bajo ${um(cotas.espesor_mm)})`} · ${g.aprueba ? 'aprueba' : 'NO aprueba: ' + g.avisos.join(' ')}` });
-        const angostos = (g.conectores ?? []).map((c) => (c.minima_mm2 ?? 0) < c.declarada_mm2);
+        const angostos = propios.map((c) => (c.minima_mm2 ?? 0) < c.declarada_mm2);
         // sobrado y con rendija nueva: la fusión se pasó; se vuelve hacia el declarado
-        const sobrados = (g.conectores ?? []).map((c, i) => !angostos[i] && !!c.rendijas?.nuevas && areas[i] > c.declarada_mm2 * 1.02);
+        const sobrados = propios.map((c, i) => !angostos[i] && !!c.rendijas?.nuevas && areas[i] > c.declarada_mm2 * 1.02);
         if (!altos.some((x) => x > 0.02) && !angostos.some(Boolean) && !sobrados.some(Boolean)) break;
         altos.forEach((x, i) => { if (x > 0.02) bajar[i] = Math.min(2, bajar[i] + x + 0.05); });
         // el área medida responde menos que proporcional a la apuntada: con dos vueltas, secante; con una, proporción
-        (g.conectores ?? []).forEach((c, i) => {
+        propios.forEach((c, i) => {
             if (!(angostos[i] || sobrados[i]) || !c.minima_mm2) return;
             const meta = c.declarada_mm2 * 1.02, previo = historia[i];
             const pendiente = previo && areas[i] !== previo.apuntada && (c.minima_mm2 - previo.medida) / (areas[i] - previo.apuntada) > 0

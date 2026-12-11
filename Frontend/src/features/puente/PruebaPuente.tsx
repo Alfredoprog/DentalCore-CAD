@@ -57,6 +57,9 @@ export const PruebaPuente: React.FC = () => {
     const [conEncia, setConEncia] = useState(false);
     // el refuerzo por zona (mm más en el tercio oclusal de cada pilar), para medirlo: 0 = un solo mínimo
     const [incremento, setIncremento] = useState(0);
+    // el espesor mínimo y el conector, para reproducir lo de la pantalla de diseño (ZirCAD 1,0 mm, 12 mm²; deuda 09/12)
+    const [espesor, setEspesor] = useState(COTAS.espesor_mm);
+    const [areaConector, setAreaConector] = useState(CONECTOR.area_mm2);
     // vueltas de la fusión: con 1 el conector suele quedar angosto y se ve el agrandado del Motor
     const [vueltas, setVueltas] = useState(6);
     // la carpeta del caso: el tramo y, si los pilares no son el primero y el último, `_p` y cuáles (puente_virtual.py --pilares)
@@ -127,7 +130,7 @@ export const PruebaPuente: React.FC = () => {
             const pp: PilarPuente[] = pilares.map((x) => ({ fdi: x.fdi, ctl: x.ctl, malla: x.arc.malla, oclusal: new Float32Array(x.cor.oclusal!), corona: x.bytes }));
             const encia = virtual && conEncia ? { ctl: new rs.ControladorMargen(new Uint8Array(await (await fetch(archivoDelMotor(pilares[0].arc.stl!))).arrayBuffer())),
                 malla: pilares[0].arc.malla, separacion_mm: SEPARACION.mm, fuente: SEPARACION.fuente } : undefined;
-            const armado = await armarPuente(rs, { pilares: pp, tramos, cotas: { ...COTAS, incremento_oclusal_mm: incremento }, conector: CONECTOR, vueltas,
+            const armado = await armarPuente(rs, { pilares: pp, tramos, cotas: { ...COTAS, espesor_mm: espesor, incremento_oclusal_mm: incremento }, conector: { ...CONECTOR, area_mm2: areaConector }, vueltas,
                 distancias: DISTANCIAS, antagonista: ant.malla, encia }, anota);
             encia?.ctl.free();
             if (!armado) return;
@@ -198,6 +201,8 @@ export const PruebaPuente: React.FC = () => {
                     <option value="virtual">virtual: una arcada con reborde</option>
                 </select>
                 <label className="text-[13px] flex items-center gap-1">vueltas<input id="vueltas" type="number" min={1} max={6} value={vueltas} onChange={(e) => setVueltas(Number(e.target.value))} className="w-12 border rounded px-1" /></label>
+                <label className="text-[13px] flex items-center gap-1">espesor (mm)<input id="espesor" type="number" step={0.1} min={0.3} value={espesor} onChange={(e) => setEspesor(Number(e.target.value))} className="w-14 border rounded px-1" /></label>
+                <label className="text-[13px] flex items-center gap-1">conector (mm²)<input id="conector" type="number" step={1} min={5} max={28} value={areaConector} onChange={(e) => setAreaConector(Number(e.target.value))} className="w-14 border rounded px-1" /></label>
                 <label className="text-[13px] flex items-center gap-1">+ oclusal (mm)<input id="incremento" type="number" step={0.1} min={0} value={incremento} onChange={(e) => setIncremento(Number(e.target.value))} className="w-14 border rounded px-1" /></label>
                 <label className="text-[13px] flex items-center gap-1"><input id="con-encia" type="checkbox" checked={conEncia} onChange={(e) => setConEncia(e.target.checked)} />póntico sobre el reborde</label>
                 <input id="paciente-puente" value={pac} onChange={(e) => setPac(e.target.value)} className="h-8 w-16 rounded-md bg-surface border border-line px-2 text-[13px]" />

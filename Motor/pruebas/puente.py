@@ -11,7 +11,7 @@ import numpy as np
 import trimesh
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from puente import BARRIDO_MM as BARRIDO, agrandar_conector, area_conector, base_sobre_encia, espesor_del_puente, medir_conectores, rendijas_por_conector  # noqa: E402
+from puente import BARRIDO_MM as BARRIDO, agrandar_conector, area_conector, base_sobre_encia, espesor_del_puente, medir_conectores, rendijas_por_conector, unir_pilares  # noqa: E402
 
 fallos = 0
 
@@ -217,6 +217,59 @@ lejos = np.abs(cb.vertices[:, 0]) > 1.9 + 1e-6
 ok(ab["llega"] and float(np.abs(ab["vertices"][lejos] - cb.vertices[lejos]).max()) < 1e-9 and ab["plegadas"] <= ab["plegadas_antes"],
    "dos cuerpos unidos por una barra de Ø1,8: la barra llega a 4 mm² y nada pasado el tramo y su caída se mueve",
    f"{ab['antes_mm2']:.3f} → {ab['despues_mm2']:.3f} mm², movió {ab['movido_max_mm']:.3f}")
+
+# ── unir_pilares: dos «coronas» analíticas (esfera de 5 mm con una cavidad de 3 mm, la cavidad = el intradós) ──
+def cascara(c, r_cav=3.0):
+    ext = trimesh.creation.icosphere(subdivisions=4, radius=5.0); ext.apply_translation(c)
+    cav = trimesh.creation.icosphere(subdivisions=3, radius=r_cav); cav.apply_translation(c); cav.invert()
+    m = trimesh.util.concatenate([ext, cav])
+    return m.vertices, m.faces, np.r_[np.ones(len(ext.vertices), bool), np.zeros(len(cav.vertices), bool)]
+
+
+A_, B_ = cascara([0, 0, 0]), cascara([9.4, 0, 0])                  # las paredes externas se meten 0,6 mm una en la otra
+up = unir_pilares(*A_, *B_)
+lente = 2 * np.pi * 0.3 ** 2 * (3 * 5.0 - 0.3) / 3                   # dos casquetes esféricos de 0,3 mm de alto
+ok(up["aprueba"] and up["estanca"] and all(x["movido_max_mm"] < 1e-5 for x in up["intrados"]),
+   "dos pilares solapados 0,6 mm: la unión es estanca y ningún vértice del intradós se mueve",
+   f"intradós {[round(x['movido_max_mm'] * 1000, 4) for x in up['intrados']]} µm")
+ok(abs(up["solape_mm3"] - lente) / lente < 0.05, "el solape medido es el de la lente analítica (±5 %, la esfera es poliédrica)",
+   f"{up['solape_mm3']:.3f} vs {lente:.3f} mm³")
+ok(int(np.sum(np.asarray(up["externos"]) == 0)) == int((~A_[2]).sum() + (~B_[2]).sum()),
+   "los vértices del intradós de los dos siguen marcados como intradós en la unión")
+ok(abs(up["conector"]["centro"][0] - 4.7) < 0.05 and abs(up["conector"]["eje"][0] - 1) < 1e-6,
+   "el conector queda en el medio del solape y su eje va de un pilar al otro", f"centro x {up['conector']['centro'][0]:.3f}")
+# la pared de cada uno entra 1 mm en el hueco del muñón del otro (márgenes más cerca que dos espesores): se recorta
+# justo eso y los dos intradós quedan exactos; adentro de los huecos no queda material
+C_ = cascara([7.0, 0, 0])
+uc = unir_pilares(*A_, *C_)
+rc = trimesh.Trimesh(np.asarray(uc["posiciones"]).reshape(-1, 3), np.asarray(uc["indices"]).reshape(-1, 3), process=False)
+adentro = rc.contains([[2.5, 0, 0], [4.5, 0, 0]])
+# lo de cada pared que cae en el hueco del otro: la lente entre la esfera externa (5) y el hueco (3) a 7 mm (las dos
+# cavidades no se tocan), Weisstein, MathWorld «Sphere-Sphere Intersection»; una por pilar
+r1, r2, d_ = 3.0, 5.0, 7.0
+casquete = 2 * np.pi * (r1 + r2 - d_) ** 2 * (d_ ** 2 + 2 * d_ * r2 - 3 * r2 ** 2 + 2 * d_ * r1 + 6 * r1 * r2 - 3 * r1 ** 2) / (12 * d_)
+ok(uc["aprueba"] and all(x["movido_max_mm"] < 1e-5 for x in uc["intrados"]) and not adentro.any(),
+   "las paredes que entran en el hueco del muñón vecino se recortan: intradós exactos y nada adentro de los huecos",
+   f"intradós {[round(x['movido_max_mm'] * 1000, 4) for x in uc['intrados']]} µm, adentro {adentro.tolist()}")
+ok(abs(uc["recortado_mm3"] - casquete) / casquete < 0.05, "lo recortado es lo que cada pared metía en el hueco del otro: dos lentes analíticas (±5 %)",
+   f"{uc['recortado_mm3']:.2f} vs {casquete:.2f} mm³")
+# contraprueba: sin restar los huecos, la unión sí los rellena (el intradós se movería): lo que hace el recorte es real
+import manifold3d as _mf  # noqa: E402
+_M = lambda t: _mf.Manifold(_mf.Mesh(vert_properties=np.asarray(t[0], np.float32), tri_verts=np.asarray(t[1], np.uint32)))  # noqa: E731
+_sin = trimesh.Trimesh(*(lambda m: (np.asarray(m.vert_properties)[:, :3], np.asarray(m.tri_verts)))((_M(A_) + _M(C_)).to_mesh()), process=False)
+ok(bool(_sin.contains([[2.5, 0, 0]])[0]), "contraprueba: sin restar los huecos, la unión deja material adentro del hueco del muñón")
+# contraprueba: dos muñones en el mismo lugar (los huecos se tocan) se niega
+ud = unir_pilares(*A_, *cascara([5.0, 0, 0]))
+ok(not ud["aprueba"] and any("huecos de los dos muñones" in x for x in ud["avisos"]),
+   "contraprueba: si los huecos de los dos muñones se tocan, se niega", " · ".join(ud["avisos"])[:80])
+# contraprueba: sin solape no hay nada que unir
+ok(not unir_pilares(*A_, *cascara([10.5, 0, 0]))["aprueba"], "contraprueba: dos pilares que no se tocan no se unen")
+# y una malla abierta no se acepta como sólido
+try:
+    unir_pilares(A_[0], A_[1][:-5], A_[2], *B_)
+    ok(False, "una malla abierta tendría que negarse")
+except ValueError as e:
+    ok("no es un sólido cerrado" in str(e), "una malla abierta se niega antes de unir")
 
 print(f"\n{fallos} fallos")
 sys.exit(1 if fallos else 0)

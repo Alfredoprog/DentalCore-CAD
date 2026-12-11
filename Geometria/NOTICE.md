@@ -95,3 +95,6 @@ commit `b8018bd`; desde el 09/12/2026 `core/case_manager.rs`, `core/library_mana
     sale idéntica byte a byte). `web.rs` la expone como `generar_incrustacion`.
   - `connector.rs`, `crown.rs`, `sculpt.rs`, `smart_tools.rs` (11/12): sólo comentarios. Se sacan las menciones a
     programas comerciales («estilo …») para la publicación como código abierto; el código no cambia.
+  - `web.rs` (12/12): `Puente.pilar_unido` (dos o más pilares contiguos que el Motor ya unió con `unir_pilares` entran
+    como una sola unidad, con su `externos`) y `fusionar` acepta un puente que es sólo ese grupo (la unión es el puente).
+    El código de Apex de la fusión no cambia.

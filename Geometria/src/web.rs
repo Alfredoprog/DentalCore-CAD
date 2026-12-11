@@ -796,6 +796,8 @@ pub fn colocar_ponticos(fdis: Vec<i32>, a: &Solido, b: &Solido, eje: Vec<f32>) -
 #[wasm_bindgen]
 pub struct Puente {
     unidades: Vec<(i32, TriMeshData, bool)>,
+    /// Cuántas de las unidades son pilares contiguos ya unidos por el Motor (`pilar_unido`).
+    unidos: usize,
 }
 
 /// El puente fusionado. `conectores`: de a 9 números por conector (fdi a, fdi b, centro xyz, eje xyz, área declarada).
@@ -885,9 +887,23 @@ impl PuenteFusionado {
 #[wasm_bindgen]
 impl Puente {
     #[wasm_bindgen(constructor)]
-    pub fn new() -> Puente { Puente { unidades: Vec::new() } }
+    pub fn new() -> Puente { Puente { unidades: Vec::new(), unidos: 0 } }
 
     pub fn pilar(&mut self, fdi: i32, s: &Solido) { self.unidades.push((fdi, s.malla.clone(), false)); }
+
+    /// Dos (o más) pilares contiguos que el Motor ya unió (`unir_pilares`, unión booleana): se solapaban dentro de la
+    /// rampa y la fusión no une volúmenes metidos uno en otro, así que entran como UNA unidad. `externos`: 1 cara
+    /// externa, 0 intradós (lo que la fusión no toca). `fdi`: el primero del grupo (Apex usa el número sólo de clave).
+    pub fn pilar_unido(&mut self, fdi: i32, posiciones: Vec<f32>, indices: Vec<u32>, externos: Vec<u8>) -> Result<(), JsError> {
+        let mut m = de_planos(&posiciones, &indices)?;
+        if externos.len() != m.positions.len() {
+            return Err(JsError::new("Los pilares unidos llegaron con un `externos` que no es uno por vértice."));
+        }
+        m.is_external = externos.iter().map(|&e| e != 0).collect();
+        self.unidades.push((fdi, m, false));
+        self.unidos += 1;
+        Ok(())
+    }
 
     /// El póntico tal como volvió de «Oclusión» (posiciones e índices planos).
     pub fn pontico(&mut self, fdi: i32, posiciones: Vec<f32>, indices: Vec<u32>) -> Result<(), JsError> {
@@ -917,6 +933,12 @@ impl Puente {
             return Err(JsError::new(&format!("Conector de {a} mm²: fuera del rango que arma el conector (5 a 28 mm²).")));
         }
         if eje.len() != 3 { return Err(JsError::new("El eje del puente son 3 números.")); }
+        // sólo pilares contiguos ya unidos (dos coronas ferulizadas, sin pónticos): la unión ES el puente
+        if self.unidades.len() == 1 && self.unidos == 1 {
+            let m = self.unidades[0].1.clone();
+            let cam = m.inspect_cam();
+            return Ok(PuenteFusionado { malla: m, conectores: vec![], estanco: cam.watertight, plegadas: cam.folded_edges, por_voxeles: false });
+        }
         let (m, cs) = crate::puente::fusionar(&self.unidades, &areas_mm2, &bajar_mm, Vec3::new(eje[0], eje[1], eje[2]))
             .map_err(|e| JsError::new(&e))?;
         let cam = m.inspect_cam();

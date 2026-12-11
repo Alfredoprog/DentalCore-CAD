@@ -55,9 +55,12 @@ Hecha en `Desktop/`:
 **Medido (12/12):** en Mac, la app empaquetada arranca el Motor, el pedido `capacidades` va y vuelve y al cerrarla el
 Motor muere. En GitHub, Windows salió en la primera corrida (Motor congelado y probado con `capacidades` en el runner):
 `DentalCore CAD_0.9.0_x64-setup.exe` 68 MB y `.msi` 97 MB (es-ES y en-US); por dentro trae `dentalcore-cad.exe`,
-`motor/motor.exe` y el desinstalador. Mac salió en la segunda (`macos-latest`): `.dmg` 82 MB, y el armado en GitHub, abierto en esta Mac, arranca el Motor y `capacidades` vuelve bien (sin biblioteca). Copia local de los tres en `Desktop/SAAS/instaladores-cad/`. **Falta probarlo en una PC con
-Windows de verdad** (no hay una acá): instalar, abrir un STL, ver «Motor conectado» y el registro en
-`%LOCALAPPDATA%\app.dentalcore.cad\logs`.
+`motor/motor.exe` y el desinstalador. Mac salió en la segunda (`macos-latest`): `.dmg` 82 MB, y el armado en GitHub, abierto en esta Mac, arranca el Motor y `capacidades` vuelve bien (sin biblioteca). Copia local de los tres en `Desktop/SAAS/instaladores-cad/`. **Probado en Windows** (12/12, la
+máquina Windows de GitHub, paso «La app instalada arranca el Motor»): el `.exe` se instala en silencio en
+`AppData\Local\DentalCore CAD`, la app abre, arranca `motor\motor.exe` y el `capacidades` de la pantalla vuelve bien
+por `http://motor.localhost` (registro en `%LOCALAPPDATA%\app.dentalcore.cad\logs`); antes, el Motor congelado abre una
+esfera de 5 mm. Cada corrida lo repite en las dos plataformas: si falla, no hay release. Lo que no prueba: una persona
+usándola (abrir un caso real con el mouse) — eso queda para la primera PC con Windows a mano.
 
 Para armar en local (Mac):
 
