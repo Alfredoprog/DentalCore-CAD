@@ -1,0 +1,151 @@
+# Diseño
+
+Ruta: `/#cad` (provisoria — ver *Pendientes*)
+
+La pantalla donde se diseña una corona o una carilla: se abre a pantalla completa sobre la
+pieza, se recorren siete pasos y al final sale el STL. O no sale, si algo no aprueba.
+
+## Subpantallas
+
+Siete pasos, en orden. Cada uno lo sostiene un módulo del Motor y **ninguno es una promesa**:
+todos existen y están medidos.
+
+| paso | módulo | deja avanzar cuando |
+|---|---|---|
+| **Caso** | `piezas_caso` | no queda ningún archivo sin identificar ni ambiguo |
+| **Margen** | `linea_margen` | hay curva cerrada sobre la malla |
+| **Corona** | `colocar_corona` · `adaptar_corona` | la cara oclusal no se tocó |
+| **Oclusión** | `contactos` · `cortar_antagonista` | sin interferencia en **todos** los grupos de mordida |
+| **Sólido** | `ahuecar_corona` · `fresado` · cáscara de Apex o `generar_carilla` (WebAssembly) + `medir_solido` | pared ≥ mínimo del material, y el intradós se puede fresar. Arriba del panel, **Corona / Carilla**: la carilla es la pieza recortada en el margen, al ras del diente, con eje vestibular propuesto; el panel «Puente» sólo con Corona |
+| **Modelo** | `modelo_imprimible` · `troquel` · `pines` (el contorno lo marca el técnico con clics; los agujeros de más de 200 aristas sólo se tapan con la casilla, y vuelven informados) | estanco, una pieza; si se cortó troquel, también el troquel (una pieza, estanco, pines pegados) y el alojamiento (entero, entra de una sola manera) |
+| **Enviar** | `exportar_caso` | **el portón**: sale la malla que midió y aprobó «Sólido» (o el puente que aprobó su medida), con el modelo y el troquel si aprobaron; si no, nada. Material de la lista del Motor, marca y lote, color |
+
+El orden no es decorativo: sin margen no hay recorte, sin recorte no hay ahuecado, sin ahuecado
+no hay espesor que medir. Un paso bloqueado dice qué falta, no «no disponible».
+
+## Condicionales
+
+- **Un paso sin sus requisitos** queda deshabilitado y su tooltip dice cuál falta y por qué este
+  paso depende de él.
+- **Un resultado deducido por el programa** —una mordida reconocida por geometría y no por
+  nombre— sale marcado como propuesta y el botón dice «Confirmar propuesta», no «Siguiente».
+- **Una cota sin `fuente`** no se muestra como número: aparece como un campo a completar. El
+  Motor se niega a trabajar sin procedencia y la pantalla hace lo mismo.
+
+## La barra del portón
+
+Los cuatro números que deciden si la pieza sirve, **siempre visibles, en todos los pasos**:
+
+    presupuesto de error · espesor de pared · fabricabilidad · estanqueidad
+
+Es el equivalente en pantalla de lo que el Motor hace en `exportar_corona`: la pieza no se
+entrega con un aviso al costado, porque el aviso se ignora y el archivo se fabrica.
+
+## El paso «Caso» tapa el lienzo
+
+Hasta que hay una malla abierta, el catálogo ocupa el lienzo entero. Antes de elegir un archivo
+**no hay geometría del paciente que mostrar**, y poner una pieza de ejemplo mientras uno decide
+cuál es la arcada es enseñar la geometría equivocada en la única pantalla donde se mira
+geometría. Con una malla abierta se corre a una columna de 330 px, porque ahí sí hay qué ver.
+
+Cada archivo se ve distinto según cómo se lo identificó, porque las consecuencias son distintas:
+por **nombre** (y la geometría no lo desmintió), por **propuesta** (el nombre no dijo nada y la
+geometría sugirió), o **sin resolver** (dos archivos reclaman el mismo lugar). El aviso de cada
+uno es el del módulo, textual.
+
+## Los anclajes del margen
+
+Un clic sobre la malla se convierte en un punto **en coordenadas de la malla**, no de la escena:
+la malla se dibuja corrida `-centro` para que la órbita gire alrededor de ella, y devolver las
+coordenadas de escena movería el margen el centro entero de la pieza, en silencio.
+
+El clic se toma en `pointerup` y sólo si el puntero no se movió más de cuatro píxeles desde el
+`pointerdown`: **orbitar termina en un clic sobre el lienzo**, así que rotar la pieza dejaba un
+anclaje suelto en cada giro.
+
+Lo que se dibuja es la curva que devolvió `linea_margen` —la geodésica sólo la sabe el Motor— y
+lo que se marca son los anclajes **ya enganchados**, no los clics, porque la curva pasa por los
+primeros.
+
+Cuando el Motor no puede enganchar un clic, ese anclaje va **en rojo y más grande**. El aviso ya
+dice «el clic 3»; con ocho anclajes, nadie los cuenta.
+
+## Los dos datos que el margen no puede dar
+
+En el paso «Corona» hay dos controles sobre el lienzo, y están ahí porque se eligen **mirando el
+resultado**:
+
+- **Qué pieza.** La lista sale de `public/coronas/coronas.json`, que es el MISMO archivo que lee
+  el Motor: así no puede divergir de lo que `colocar_corona` acepta.
+- **El giro alrededor del eje.** Arranca en «sin declarar» y no en 0°. No es lo mismo: con el
+  giro equivocado las cúspides caen donde no van, y poner 0 sin decirlo sería elegir por el
+  profesional. Mientras no se declare, el paso no aprueba.
+
+El antagonista —de donde sale la dirección oclusal— se elige solo del catálogo, porque la arcada
+de enfrente ya está identificada, pero **se dice cuál se usó**: con la equivocada la corona queda
+al revés y se ve como un diente perfectamente normal.
+
+La restauración se dibuja en celeste y no en marfil. Con los dos del color del diente, una corona
+sobreextendida se ve igual que una que cierra.
+
+## El lienzo
+
+Las mallas se dibujan **de los dos lados** (`DoubleSide`), y no es para tapar una malla mal
+orientada: un escaneo intraoral es una superficie ABIERTA —`validar_malla` le cuenta 15 bordes
+a una arcada cruda— y una superficie abierta dibujada de un solo lado se vuelve invisible en
+cuanto se la mira desde el otro. Lo que se ve detrás es el fondo, o sea **negro**. Apareció al
+abrir la primera arcada de un paciente: la corona de biblioteca es cerrada y nunca lo mostró.
+
+Por lo mismo hay una luz **hija de la cámara**. Las tres fijas hacen legible el relieve, pero
+sólo desde el lado que iluminan; con la cámara libre alrededor de una arcada entera había
+ángulos en que la malla quedaba a contraluz.
+
+El margen se dibuja con `Line2` y no con `THREE.Line`: la línea básica de three.js mide **un
+píxel** en casi todas las plataformas —ignora `linewidth`— y sobre un diente claro, a escala real
+y con la pantalla al doble de densidad, el margen no se veía. Se encontró midiendo: dibujando los
+mismos puntos como `Points` aparecían, así que la geometría estaba bien y lo que faltaba era
+grosor. `Line2` dibuja cada tramo como un cuadrilátero en espacio de pantalla, así que necesita
+saber el tamaño del lienzo.
+
+`camara.up` va en **+Z**: la biblioteca está orientada con la cara oclusal en +Z y three.js
+asume +Y. Con el arriba equivocado la órbita se siente rolada y la anatomía oclusal se lee de
+costado.
+
+El encuadre sale del campo de visión (`r / sen(fov/2)`), no de un factor a ojo: la biblioteca va
+de un incisivo a un molar y un factor fijo saca la pieza del cuadro.
+
+**La escena no se reconstruye al cambiar de paso.** Cada capa es su propio efecto sobre la
+escena que ya existe, porque reconstruirla perdía la cámara: alguien rota para mirar la distal,
+cambia de paso y se le va el encuadre.
+
+**Capas** (arriba a la derecha): preparación, antagonista y restauración, cada una con ojo y opacidad. Sólo la vista:
+ninguna medida depende de esto, y lo apagado no recibe clics (el rayo de three.js no mira `visible`, se filtra a mano).
+El antagonista se dibuja desde «Corona» hasta «Sólido» con la copia para ver que devuelve `abrir_malla`, a media
+opacidad: tapado del todo no deja ver la cara oclusal; los clics lo atraviesan. Hasta el 09/12 no se dibujaba: el paso
+de oclusión medía contra una arcada que no se veía. Lo translúcido no escribe profundidad, si no tapa lo que tiene
+detrás aunque se lo vea a través.
+
+**Editar la malla** (riel izquierdo, en «Caso» y «Margen»): polígono (clic por punto, doble clic cierra; mover la
+cámara lo cancela, porque la selección se calcula con la matriz de esa vista) o pedazo suelto (un clic). Lo marcado se
+pinta con la muestra de `contar` antes de actuar. Borrar, quedarse, separar, cerrar agujeros (lo marcado o hasta un
+diámetro), quitar sueltos de menos de N triángulos, deshacer. La malla editada vuelve con otro nombre de vista
+(`nombre.vN.drc`) y el lienzo no reencuadra si la esfera envolvente es parecida: editar no tira la vista. Editar
+borra el margen (se vuelve a trazar). Un polígono sobre una zona con retenciones deja islas (las paredes que no miran a
+la cámara no se marcan): «Quitar sueltos» las limpia de una vez (001_16: 73 pedazos → 3 con 200 triángulos).
+
+**Tema**: el botón de la luna en la barra alterna `.estudio` y `.estudio.oscuro` (`index.css`) y se recuerda en
+`cad.tema`. Los mismos tokens; lo poco que todavía usa una clase clara fija se remapea en el CSS del oscuro.
+
+## Pendientes
+
+- **El ajuste cervical de la corona no está validado contra un caso real**: los 21 casos de
+  figshare son arcadas sanas, sin un solo diente tallado. Ver `docs/general-protocolo.md`.
+
+- **La ruta del caso se escribe a mano.** El navegador no puede abrir un selector de carpetas
+  con rutas reales; el `~` lo expande el Motor y la última ruta queda en `localStorage`. Con
+  `Desktop/` esto es un diálogo nativo.
+- El margen que se dibuja es el **contorno cervical medido de esa malla**, no la geodésica. La
+  curva de verdad la calcula `linea_margen` a partir de los anclajes que pone el usuario.
+- Del riel izquierdo, «Rotar», «Encuadrar» y «Mostrar y ocultar» están dibujadas y no hacen nada todavía (las capas ya están en el lienzo).
+- **Tablet o mouse**: hoy está pensada para mouse. Un CAD en el sillón y uno en el escritorio
+  del laboratorio no piden el mismo tamaño de objetivo.

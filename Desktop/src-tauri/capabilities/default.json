@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "La ventana principal no usa comandos de Tauri: habla con el Motor por el protocolo motor://",
+  "windows": ["principal"],
+  "permissions": ["core:default"]
+}

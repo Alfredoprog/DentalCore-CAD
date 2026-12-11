@@ -1,0 +1,556 @@
+/**
+ * EL CLIENTE DEL MOTOR. Un solo lugar donde se elige el transporte.
+ *
+ * Las mismas rutas (`/motor`, `/motor/subir`, `/motor/archivos/…`) las atienden dos: en desarrollo el plugin de Vite
+ * (`vite/motor.ts`) y en la app de escritorio la ventana de Tauri (`Desktop/src-tauri/src/main.rs`), por su protocolo
+ * propio `motor://`. Los dos le hablan a `Motor/servidor.py` por tuberías. Lo único que cambia es la base (`BASE`):
+ * ningún componente sabe cómo viaja una petición.
+ *
+ * ═══ UN FALLO DEL MOTOR NO ES UNA EXCEPCIÓN ═══
+ *
+ * Es información: el módulo se negó y dijo por qué, en castellano y con la consecuencia
+ * clínica. `pedir` no lanza — devuelve la negativa para que quien llama la MUESTRE. Un
+ * `try/catch` que sólo loguea es exactamente cómo un aviso clínico termina en la consola en
+ * vez de en la pantalla.
+ */
+
+import { aPlana, geometria } from './geometria/geometria';
+
+/** La app de escritorio: Tauri expone el Motor por `motor://` (en Windows, WebView2 lo sirve como `http://motor.localhost`). */
+export const EN_ESCRITORIO = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+const BASE = !EN_ESCRITORIO ? '' : navigator.userAgent.includes('Windows') ? 'http://motor.localhost' : 'motor://localhost';
+
+export type Respuesta<T> =
+    | { ok: true; resultado: T }
+    | { ok: false; error: string; traza?: string; conocidas?: string[] };
+
+/**
+ * LAS OPERACIONES QUE ATIENDE RUST (`Geometria/`, el núcleo de Apex, compilado a WebAssembly) en vez del Motor en
+ * Python. Corren en el navegador, sin ida y vuelta: lo interactivo (esculpir, mover el margen) tiene que responder
+ * bajo el mouse. Devuelven la misma `Respuesta` que el Motor: las pantallas no saben quién contestó.
+ */
+const OPS_RUST: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = {
+    version_geometria: async () => (await geometria()).version(),
+    piezas_biblioteca_apex: async () => Array.from((await geometria()).piezas_biblioteca()),
+    diente_biblioteca_apex: async (a) => aPlana((await geometria()).diente_biblioteca(Number(a.fdi))),
+};
+
+export async function pedir<T>(
+    op: string,
+    args: Record<string, unknown> = {},
+): Promise<Respuesta<T>> {
+    const rust = OPS_RUST[op];
+    if (rust) {
+        try {
+            return { ok: true, resultado: (await rust(args)) as T };
+        } catch (e) {
+            // Un `JsError` de Rust trae el motivo en castellano: es una negativa, como las del Motor.
+            return { ok: false, error: e instanceof Error ? e.message : String(e) };
+        }
+    }
+    try {
+        const r = await fetch(`${BASE}/motor`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ op, args }),
+        });
+        return (await r.json()) as Respuesta<T>;
+    } catch (e) {
+        // El Motor no contestó porque no hay nadie del otro lado. Se convierte en la misma
+        // forma que una negativa suya, para que la pantalla tenga un solo camino que mostrar.
+        return { ok: false, error: `sin Motor: ${(e as Error).message}` };
+    }
+}
+
+/** Dónde quedó un archivo que escribió el Motor. */
+/** Copia un archivo elegido o arrastrado a la carpeta `caso` del Motor (el navegador da bytes, no rutas). */
+export async function subirAlMotor(caso: string, archivo: File): Promise<Respuesta<{ carpeta: string }>> {
+    try {
+        const r = await fetch(`${BASE}/motor/subir?caso=${encodeURIComponent(caso)}&nombre=${encodeURIComponent(archivo.name)}`,
+            { method: 'POST', body: archivo });
+        return (await r.json()) as Respuesta<{ carpeta: string }>;
+    } catch (e) {
+        return { ok: false, error: `sin Motor: ${(e as Error).message}` };
+    }
+}
+
+export const archivoDelMotor = (nombre: string) =>
+    `${BASE}/motor/archivos/${encodeURIComponent(nombre)}`;
+
+/** Sólo en la app de escritorio: abre en el Finder o el Explorador una carpeta que escribió el Motor. */
+export async function mostrarCarpeta(ruta: string): Promise<void> {
+    if (EN_ESCRITORIO) await fetch(`${BASE}/motor/mostrar`, { method: 'POST', body: JSON.stringify({ ruta }) });
+}
+
+// ══ LO QUE DEVUELVE CADA OPERACIÓN ═════════════════════════════════════════════════════════
+//
+// Estos tipos son un espejo de `Motor/servidor.py`, escritos a mano. Es duplicación y se
+// asume: generarlos pediría un esquema y un paso de build para dos operaciones. Cuando sean
+// diez y una se desincronice de verdad, ahí se genera.
+
+export interface Capacidades {
+    operaciones: Record<string, string>;
+    python: string;
+    salida: string;
+    mallas_en_memoria: string[];
+    /** Los materiales que puede llevar el pedido de «Enviar» (`exportar_caso.MATERIALES`). */
+    materiales_laboratorio?: string[];
+}
+
+export interface PiezaCaso {
+    archivo: string;
+    etiqueta: string;
+    ruta: string;
+    rol: string | null;
+    arcada: string | null;
+    fdi: number | null;
+    /** `nombre` si lo dijo el nombre del archivo, `propuesta` si lo dedujo la geometría. */
+    origen: string | null;
+    medidas: Record<string, unknown>;
+    avisos: string[];
+}
+
+export interface Catalogo {
+    identificadas: PiezaCaso[];
+    sin_identificar: PiezaCaso[];
+    ambiguedades: { lugar: string; archivos: string[] }[];
+    veto_corrido: boolean;
+    aviso: string | null;
+    /** Lo que declaran los archivos de proyecto de otro CAD, si la carpeta los trae (`caso_externo.leer`). */
+    proyecto?: ProyectoExterno | null;
+}
+
+export interface PiezaProyecto {
+    fdi: number;
+    tipo: string | null;
+    tipo_original: string;
+    implante: string;
+    une_mesial: boolean;
+    color: string;
+    eje: number[] | null;
+    /** En coordenadas del escaneo `escaneo`; sólo viene si quedó a menos del umbral de su superficie. */
+    margen: number[][] | null;
+    escaneo: string | null;
+    margen_sobre_escaneo_mm: number | null;
+}
+
+export interface ProyectoExterno {
+    piezas: PiezaProyecto[];
+    escaneos: { declarado: string; archivo: string | null; encontrado_por: string | null; tipo_parte: string;
+                rol: string | null; arcada: string | null; piezas: number[] }[];
+    construidos: { declarado: string; archivo: string | null; tipo_parte: string; piezas: number[]; material: string;
+                   alto_mm: number | null }[];
+    /** `plataforma` y `eje` (hacia coronal) sólo si la posición está en coordenadas del escaneo. */
+    implantes: { archivo: string; biblioteca: string; tipo: string; fdi: number | null; sistema: string;
+                 plataforma: number[] | null; eje: number[] | null }[];
+    color_por_defecto: string;
+    /** Escenas binarias guardadas (un paso intermedio del diseño): en qué difieren del proyecto, sin pisarlo. */
+    escenas?: { archivo: string; lectura: string; completa: boolean; piezas: number[]; matrices_identidad: boolean;
+                diferencias: string[] }[];
+    /** Esqueléticos (`.partialInfo`): el marco y las reconstrucciones que usa; el margen de cada pieza sólo si está sobre
+     *  su reconstrucción. */
+    parciales?: { archivo: string;
+                  marcos: { declarado: string; archivo: string | null; material: string; material_nombre: string; fabricacion: string;
+                            eje_insercion: number[] | null; fresa_mm: number | null; matriz_identidad: boolean }[];
+                  reconstrucciones: { declarado: string; archivo: string | null; uso: string; piezas: number[]; fabricacion: string;
+                                      por_pieza: { pieza: string; eje: number[] | null; margen: number[][] | null;
+                                                   margen_sobre_reconstruccion_mm: number | null }[] }[] }[];
+    fuentes: string[];
+    avisos: string[];
+}
+
+export interface MallaAbierta {
+    malla: string;
+    archivo: string;
+    /** La malla de TRABAJO entera como STL (para el margen de Apex en el navegador). */
+    stl?: string;
+    vertices: number;
+    /** Cuántos traía el archivo antes de soldar. Un STL guarda tres por cara. */
+    vertices_sin_soldar: number;
+    triangulos: number;
+    /** Pedazos sueltos. Entre dos pedazos NO hay geodésica. */
+    pedazos: number;
+    caras_del_pedazo_mayor: number;
+    caja_mm: [number, number, number];
+    centro_mm: [number, number, number];
+    vista_error_max_mm: number;
+    vista_bits: number;
+    fuente_vista: string;
+}
+
+export interface Margen {
+    aprueba: boolean;
+    avisos: string[];
+    puntos: number[][];
+    /** Los anclajes ya enganchados al vértice más cercano: la curva pasa por éstos. */
+    anclajes: number[][];
+    separacion?: { max_mm: number; media_mm: number; p95_mm: number; dentro_tolerancia: boolean };
+    quiebre?: { medio: number; p99: number; max: number; n: number };
+    /** Cruces de la curva consigo misma vista desde su eje (`autocruces`): con uno solo, el Motor no la guarda. */
+    autocruces?: number;
+    enganche_max_mm?: number;
+    /** Cuando un clic quedó demasiado lejos de todo vértice: cuál fue, para marcarlo. */
+    clic_rechazado?: number;
+    distancia_mm?: number;
+    suavizado?: {
+        iteraciones?: number; corrimiento_max_mm?: number; largo_antes_mm?: number;
+        aviso_corrimiento?: boolean;
+    };
+    procedencia?: Record<string, unknown>;
+    largo_mm?: number;
+    cerrada?: boolean;
+}
+
+export interface Corona {
+    aprueba: boolean;
+    avisos: string[];
+    archivo?: string;
+    /** La corona entera como STL (para la cáscara de Apex del paso «Sólido»). */
+    stl?: string;
+    fdi?: number;
+    escala?: number;
+    /** La escala por eje de la pieza de biblioteca: MD por los contactos, VL por el margen, OG hasta el antagonista. */
+    escalas?: { md: number; vl: number; og: number };
+    triangulos?: number;
+    giro_grados?: number;
+    giro_declarado?: boolean;
+    /** El giro que propone el contorno de la arcada (vestibular hacia afuera del arco); null con un cuadrante. */
+    giro_propuesto_grados?: number | null;
+    /** Dónde quedó cada contacto (coordenadas del escaneo): «vecino» = deducido, «clic» = marcado; null = no hay. */
+    contactos?: Record<'mesial' | 'distal', { punto: number[] | null; origen: 'vecino' | 'clic' | null }> | null;
+    /** La dirección oclusal, deducida del antagonista. */
+    oclusal?: number[];
+    ajuste_cervical_mm?: number;
+    ajuste_cervical_p95_mm?: number;
+    ajuste_cervical_medio_mm?: number;
+    ajuste_cervical_antes_mm?: number;
+    sectores_medidos?: number;
+    desplazamiento_max_mm?: number;
+    desplazamiento_oclusal_mm?: number;
+    vista_error_max_mm?: number;
+    procedencia?: Record<string, unknown>;
+}
+
+/** Un obstáculo del ajuste de contactos (`ajustar_contactos.ajustar`): el antagonista o un vecino. */
+export interface ObstaculoAjuste {
+    tipo: 'antagonista' | 'vecino';
+    meta_mm: number;
+    hueco_min_antes_mm: number;
+    hueco_min_mm: number;
+    queda_mm: number;
+    penetracion_max_mm: number;
+    contacto_mm2: number;
+    faceta_mm2: number;
+    movido_max_mm: number;
+    tirado_mm?: number;
+    sombra_mm2?: number;
+}
+
+/** La corona ajustada contra el antagonista y los vecinos (`oclusion`). */
+export interface Oclusion {
+    aprueba: boolean;
+    avisos: string[];
+    dinamico?: { poses: number; montaje: string; condilos: string; recorridos: Record<string, number>;
+        interferencia_antes_mm: Record<string, number>; interferencia_despues_mm: Record<string, number> | null } | null;
+    hallazgos?: { codigo: string; nivel: string; que_es: string; mensaje: string; bloquea: boolean }[];
+    medidas?: {
+        desplazamiento_max_mm: number;
+        area_movida_mm2: number;
+        banda_protegida_movida_max_mm: number;
+        volumen_cambio_mm3: number;
+        obstaculos: Record<string, ObstaculoAjuste>;
+    };
+    contraprueba_antagonista?: { penetracion_max_mm?: number; contacto_mm2?: number; islas?: number; corre?: boolean; motivo?: string };
+    vecinos?: string[];
+    /** Coronas nuevas de la misma arcada tomadas como vecino fijo (en vez del muñón del escaneo). */
+    vecinas_nuevas?: { fdi: number; lado: string }[];
+    /** Las coronas nuevas de la arcada de enfrente, fijas, con la contraprueba de cuánto se mete la ajustada en cada una. */
+    enfrentadas?: { fdi: number; penetracion_max_mm: number; cerca: boolean; modo?: string; antes_mm?: number; deja_mm?: number }[];
+    objetivos?: { antagonista_mm: number; vecino_mm: number; entrada_vecino_mm: number; fuente: string };
+    edicion?: string;
+    pendiente?: Record<string, string>;
+    archivo?: string;
+    stl?: string;
+}
+
+/** El Pre-Op (o encerado) registrado contra la arcada tallada por lo no tallado (`registrar_preop`). */
+export interface PreopRegistrado {
+    aprueba: boolean;
+    avisos: string[];
+    medido: { mediana_mm: number; p95_mm: number; bajo_01: number; cobertura: number; adentro_ventana: number;
+              ventana_mediana_mm: number | null; puntos_medidos: number; zona_excluida_radio_mm: number };
+    aceptacion: Record<string, number | string>;
+    T: number[][];
+    /** La pieza para la carilla (el Pre-Op alrededor del margen, en el marco de la tallada). Sólo si aprueba. */
+    stl: string | null;
+    triangulos_pieza?: number;
+}
+
+/** Un paso de un movimiento del articulador (`articulador.recorrer`). */
+export interface PasoArticulador {
+    s_mm: number; giro_grados: number; apertura_incisal_mm: number; contactos_izquierda: number; contactos_derecha: number; dientes_metidos_mm?: number;
+    mas_adelante_izquierda_mm?: number; mas_adelante_derecha_mm?: number; problema?: string;
+}
+
+/** La mandíbula en protrusión y lateralidad guiada por los dientes, y la restauración medida en cada pose. */
+export interface Articulador {
+    aprueba: boolean; avisos: string[]; holgura_de_contacto_mm: number; tolerancia_contacto_mm: number; movil: string;
+    movimientos: Record<string, {
+        pasos: PasoArticulador[]; matrices: number[][][]; recorrido_mm: number; lado_de_trabajo?: string;
+        interferencia_mm?: number; interferencia_en_mm?: number | null; interferencia_punto?: number[] | null;
+    }>;
+    restauracion?: { holgura_dinamica_min: (number | null)[]; holgura_estatica: (number | null)[]; interferencia_max_mm: number };
+}
+
+/** El sólido de la corona (cáscara de Apex) medido por el Motor (`medir_solido`). */
+export interface SolidoMedido {
+    /** Corona sobre implante: el canal del tornillo medido (`canal_tornillo`). */
+    canal?: { aprueba: boolean; avisos: string[]; atraviesa: boolean; radio_min_mm?: number; pared_min_mm?: number;
+              angulo_con_insercion_grados?: number; salida?: number[]; fuente: string };
+    aprueba: boolean;
+    avisos: string[];
+    archivo?: string;
+    stl?: string;
+    estanca?: boolean;
+    volumen_mm3?: number | null;
+    triangulos?: number;
+    cemento?: { declarado_mm: number; mediana_mm: number; p10_mm: number; p90_mm: number; puntos: number };
+    penetracion_pct?: number;
+    cierre_margen?: { max_mm: number; p95_mm: number; media_mm: number; puntos: number };
+    /** Lejos del margen: distancia de lo externo al intradós, contra el mínimo del material. */
+    espesor?: { declarado_mm: number; incremento_oclusal_mm?: number; min_mm: number; p1_mm: number; bajo_minimo: number; puntos: number;
+        eje_largo?: { eje: number[]; origen: string };
+        oclusal?: { minimo_mm: number; min_mm: number; bajo_minimo: number; puntos: number };
+        axial?: { minimo_mm: number; min_mm: number; bajo_minimo: number; puntos: number };
+        franja_margen?: { minimo_mm: number; transicion_mm: number; fuente: string; min_mm: number | null; bajo_minimo: number; puntos: number } };
+    /** Del muñón (donde rige el mínimo) al antagonista, contra cemento + espesor: la falta de reducción de la preparación. */
+    lugar_corona?: { min_mm: number; pide_mm: number; falta_max_mm: number; puntos_cortos: number; puntos: number };
+    /** Aristas plegadas de la cáscara (caras casi opuestas): no frenan, se muestran. */
+    rendijas?: number;
+    /** De esas, las que caen en la rampa del margen (`rampa_mm`): el borde que termina en filo. */
+    rendijas_en_margen?: number;
+    /** Las de lejos del margen, por cara: intradós, tercio oclusal de la externa, paredes axiales. */
+    rendijas_donde?: { intrados: number; oclusal: number; axial: number };
+    /** El antagonista medido DESPUÉS de la cáscara (su piso de espesor empuja la superficie hacia arriba). */
+    antagonista?: { penetracion_max_mm?: number; contacto_mm2?: number; no_corre?: string };
+    auditoria_apex?: { valida_para_produccion?: boolean; aviso?: string; eje_corregido?: boolean; puntos_munon_expuestos?: number };
+    fuente_parametros?: string;
+}
+
+/** El póntico ajustado contra el antagonista y sus dos pilares (`oclusion_pontico`). */
+export interface OclusionPontico extends Omit<Oclusion, 'archivo' | 'stl' | 'vecinos' | 'edicion' | 'pendiente'> {
+    posiciones?: number[];
+}
+
+/** El segundo de dos pilares contiguos llevado a contacto con el primero (`contacto_pilares`), con el intradós fijo. */
+export interface ContactoPilares {
+    aprueba: boolean;
+    avisos: string[];
+    solape_antes_mm?: number;
+    solape_despues_mm?: number;
+    medidas?: { desplazamiento_max_mm: number; area_movida_mm2: number; intrados_movido_max_mm: number };
+    posiciones?: number[];
+}
+
+/** El puente fusionado medido por el Motor (`medir_puente`). */
+/** El modelo imprimible de la arcada (`modelo`), medido: estanco, una pieza, y de dónde salió «arriba». */
+export interface ModeloImprimible {
+    aprueba: boolean;
+    avisos: string[];
+    archivo?: string;
+    stl?: string;
+    info?: { alto_escaneo_mm: number; altura_total_mm: number; altura_base_mm: number; paso_mm: number; volumen_macizo_mm3: number;
+        hueco: boolean; volumen_hueco_mm3?: number; ahorro_pct?: number; bolsas_de_cavidad?: number; drenajes_perforados?: number; fuente: string;
+        /** Con `encerado`: lo que sumó cada pieza unida y el alto final. */
+        agregados_mm3?: Record<string, number>; altura_final_mm?: number };
+    validacion?: { aristas_borde: number; aristas_no_manifold: number; componentes: number; volumen_mm3: number; triangulos: number };
+    agujeros_tapados?: number;
+    /** Sólo si se pidió `tapar_grandes`: superficie inventada, agujero por agujero. */
+    agujeros_grandes?: { vertices: number; perimetro_mm: number; area_mm2: number; arista_max_mm: number; centro: number[] }[];
+    alto_escaneo_mm?: number;
+    arriba?: { vector: number[]; de_donde: string };
+}
+
+/** El troquel cortado del modelo: las comprobaciones de `troquel.cortar` y, si se dejó base, las de los pines. */
+export interface TroquelCortado {
+    aprueba: boolean;
+    avisos: string[];
+    info?: { holgura_mm: number; fuente: string; volumen_troquel_mm3: number; indexa: { coincidencia_al_girar: number; indexa: boolean };
+        llega_al_fondo: boolean; base_bajo_troquel_mm: number; alojamiento_entero: boolean; fraccion_suelta: number; contorno_contra_modelo: number;
+        cuello_mm?: number | null; conicidad_grados?: number; zanja?: { ancho_mm: number; profundidad_mm: number; volumen_mm3: number } | null;
+        holgura_vertical_mm?: number; repisa?: { ancho_mm: number; bajo_cuello_mm: number; hombro_mm2: number; asiento_mm: number } | null;
+        friccion?: { barras: number; ancho_mm: number; holgura_pedida_mm: number; desde_mm: number; hasta_mm: number;
+                     distancia_min_al_troquel_mm: number; volumen_mm3: number; barras_con_material: number; perimetro_mm: number } | null };
+    pines?: { cantidad: number; diametros_mm: number[]; altura_mm: number; indexa: { indexa: boolean }; troquel_en_una_pieza: boolean;
+        ranuras?: { cantidad: number; profundidad_mm: number; alto_mm: number; volumen_mm3: number } | null } | null;
+    /** `troquel` y `alojamiento`; con varios troqueles, `troquel_<fdi>` por cada uno en vez de `troquel`. */
+    piezas?: Record<string, { aristas_borde: number; aristas_no_manifold: number; componentes: number; volumen_mm3: number }>;
+    archivos?: Record<string, string>;
+    /** Con varios: todos los troqueles juntos, sólo para la vista. */
+    vista_troqueles?: string;
+    troqueles?: { fdi: number; volumen_troquel_mm3: number; alojamiento_entero: boolean }[];
+    separaciones?: { troqueles: number[]; separacion_mm: number; pared_mm: number }[];
+}
+
+/** El caso para el laboratorio: lo que escribió «Enviar» con la corona que el Motor midió y aprobó. */
+export interface CasoEnviado {
+    aprueba: boolean;
+    avisos: string[];
+    destino?: string;
+    archivos?: string[];
+    pedido?: string;
+    triangulos?: number;
+    volumen_mm3?: number | null;
+    /** Lo escrito contra lo medido, leyendo de vuelta el STL (mm). */
+    presupuesto_mm?: number | null;
+}
+
+export interface PuenteMedido {
+    aprueba: boolean;
+    avisos: string[];
+    estanco?: boolean;
+    volumen_mm3?: number | null;
+    triangulos?: number;
+    /** El área REAL de cada conector: la sección más angosta, contra la declarada. */
+    conectores?: { par: [number, number]; declarada_mm2: number; minima_mm2?: number; en_mm?: number; tramo_mm?: [number, number]; cortado: boolean; antagonista_mm?: number; rendijas?: { nuevas: number; de_pilares: number } }[];
+    /** La fusión no tiene que tocar el intradós de ningún pilar. */
+    intrados?: { pilar: number; movido_max_mm?: number; conservado_pct?: number; no_corre?: string }[];
+    antagonista?: { penetracion_max_mm?: number; contacto_mm2?: number; no_corre?: string } | null;
+    /** El espesor medido sobre el puente fusionado (`puente.espesor_del_puente`). */
+    espesor?: { declarado_mm: number; min_mm: number | null; bajo_minimo: number; puntos: number; no_corre?: string;
+                por_pilar?: { pilar: number; min_mm: number; bajo_minimo: number }[] } | null;
+    stl?: string;
+    /** Con `agrandar_conectores`: cada conector agrandado (`puente.agrandar_conector`) y las posiciones nuevas. */
+    agrandados?: { par: [number, number]; antes_mm2?: number; despues_mm2?: number | null; factor?: number; movido_max_mm?: number;
+                   llega?: boolean; plegadas_nuevas?: number; perfil?: number[] | null; no_corre?: string;
+                   encia?: { antes_mm?: number; despues_mm?: number; no_corre?: string } }[];
+    posiciones?: number[];
+}
+
+/** El manifiesto de la biblioteca, servido desde `public/coronas/`. Es EL MISMO archivo que
+ *  lee el Motor, así que la lista no puede divergir de lo que acepta `colocar`. */
+/** Lo medido de una mordida (`mordida.asentar`): holgura por el eje de cierre, en los dos sentidos. */
+export interface MedidaMordida {
+    holgura_min_mm: number;
+    penetracion_max_mm: number;
+    puntos_en_contacto: number;
+    por_lado: { izquierda?: number; derecha?: number };
+}
+/** `asentar_mordida`: el antagonista apoyado sobre la arcada (por el eje, o hasta tres contactos). */
+export interface MordidaAsentada {
+    aprueba: boolean;
+    avisos: string[];
+    modo?: 'bajar' | 'apoyar';
+    matriz?: number[][];
+    subio_mm?: number;
+    giro_grados?: number;
+    antes?: MedidaMordida;
+    despues?: MedidaMordida;
+    eje?: [number, number, number];
+    eje_de_donde?: string;
+    aplicada?: boolean;
+    /** La vista nueva del antagonista movido. */
+    archivo?: string;
+}
+/** `ferula_propuesta`: el eje y el borde que propone el Motor, para confirmar o corregir. */
+export interface FerulaPropuesta {
+    aprueba: boolean; avisos: string[]; eje?: [number, number, number]; eje_de_donde?: string; borde?: number[][];
+    largo_mm?: number; profundidad_mm?: number;
+}
+
+/** `ferula`: la férula diseñada, con lo MEDIDO sobre su malla (no las cotas) y de dónde salió cada número. */
+/** El encerado diagnóstico (`encerado`): las piezas viven en el Motor; la vista es un solo Draco con todas. */
+export interface EnceradoPieza { fdi: number; origen: string; centro: number[]; /** filas: vestibular, mesial, oclusal */ marco: number[][] }
+export interface Encerado {
+    aprueba: boolean; avisos: string[]; archivo: string | null; piezas: EnceradoPieza[];
+    medidas?: Record<string, { estanca: boolean; agrega_max_mm: number; origen: string; penetra_antagonista_mm?: number }>;
+    /** Entre cada par de piezas vecinas: cuánto se pisan, o qué tronera queda (null si se pisan). */
+    contactos?: { piezas: [number, number]; se_pisan_mm: number; tronera_mm: number | null }[];
+    stl?: Record<string, string>;
+}
+
+export interface FerulaDisenada {
+    aprueba: boolean; avisos: string[]; archivo?: string; stl?: string; estanca?: boolean; volumen_mm3?: number; paso_mm?: number;
+    retencion?: { retentivo_antes_mm3: number; entra_mm: number; permitida_mm: number };
+    espesor?: { oclusal_min_mm: number | null; oclusal_mediana_mm: number | null; min_mm: number | null; mediana_mm: number | null;
+        bajo_minimo: number; minimo_mm: number };
+    separador?: { min_mm: number | null; mediana_mm: number | null; declarado_mm: number; adentro_del_diente: number; muestra: number } | null;
+    antagonista?: { apertura_mm: number; impronta_mm: number; modo?: 'vertical' | 'arco';
+        arco?: { giro_grados: number; apertura_incisal_mm: number; apertura_pedida_mm: number | null; hueco_min_mm: number; no_llega_mm: number | null } | null } | null;
+    aplanado?: { plano_mm: number; subio_max_mm: number } | null;
+    rampa?: { angulo_grados: number; ancho_mm: number; largo_mm: number; sube_max_mm: number; agrega_mm3: number; topa_con_el_antagonista: boolean } | null;
+    desoclusion?: Record<'lateral_izquierda' | 'lateral_derecha', { resto_separado_desde_mm: number | null; separacion_al_final_mm: number | null;
+        contactos_fuera_de_rampa_al_final: number }> & { fuentes: { montaje: string; condilos: string } };
+    fresa?: { diametro_mm: number; puntos_que_no_alcanzaba: number; alivio_mm3: number; alivio_max_mm: number } | null;
+    validacion?: { aristas_borde: number; aristas_no_manifold: number; componentes: number; volumen_mm3: number; triangulos: number };
+    fuente?: string;
+}
+
+/** `barra`: la barra sobre implantes, con lo MEDIDO sobre su malla (no las cotas). */
+export interface DiscoAnidado {
+    aprueba: boolean;
+    avisos: string[];
+    puestas: { nombre: string; giro_grados: number; centro_mm: number[]; alto_mm: number; matriz_escaneo_al_disco: number[][] }[];
+    no_entran: { nombre: string; motivo: string }[];
+    disco: { diametro_mm: number; alto_mm: number; fuente: string };
+    separacion_mm: number;
+    medido: { separacion_min_mm: number | null; al_borde_min_mm: number | null; paso_mm: number; giros: number };
+    conectores?: { aprueba: boolean; avisos: string[]; cotas: { cantidad: number; diametro_mm: number; largo_mm: number; fuente: string };
+        piezas: { nombre: string; altura_mm: number; conectores: { desde: number[]; hasta: number[]; libre_a_otra_pieza_mm: number | null; al_borde_mm: number }[] }[];
+        medido: { libre_min_mm: number | null; al_borde_min_mm: number | null } };
+    archivo: string | null;
+    stl: string | null;
+    json: string;
+}
+
+export interface BarraDisenada {
+    aprueba: boolean; avisos: string[]; archivo?: string; stl?: string; estanca?: boolean; volumen_mm3?: number | null; paso_mm?: number;
+    eje_comun?: number[]; divergencia_grados?: number[]; largo_mm?: number;
+    seccion?: { area_min_mm2: number | null; area_mediana_mm2: number | null; cortes: number; requerida_mm2: number };
+    separacion?: { min_mm: number | null; pedida_mm: number };
+    validacion?: { aristas_borde: number; aristas_no_manifold: number; componentes: number; volumen_mm3: number; triangulos: number };
+    fuente?: string;
+    perfil?: string;
+    area_analitica_mm2?: number;
+    /** Con encerado: el techo recortado a lo más alto del encerado menos el espacio, donde pasa por encima. */
+    encerado?: { forma?: 'plano' | 'anatomica'; espacio_pedido_mm: number; espacio_min_mm: number | null; cubierto_mm: number; reducido_mm: number;
+                 alto_min_mm: number; fuente: string } | null;
+    secundaria?: {
+        aprueba: boolean; avisos: string[]; estanca?: boolean; volumen_mm3?: number | null; archivo?: string; stl?: string;
+        holgura?: { min_mm: number; arriba_mediana_mm: number | null; pedida_mm: number };
+        espesor?: { arriba_mediana_mm: number | null; pedido_mm: number };
+        puntos_con_barra_encima?: number; fuente?: string;
+    } | null;
+}
+
+export interface Biblioteca {
+    origen: string;
+    convencion: string;
+    coronas: { fdi: number; archivo: string; triangulos: number; error_mm: number }[];
+}
+
+/** Una pieza del plan de varias piezas (`plan_unidades`, `Motor/unidades.py`). */
+export interface UnidadPlan {
+    fdi: number;
+    tipo: 'corona' | 'pilar' | 'pontico' | 'carilla' | 'incrustacion' | 'cofia';
+    material: { nombre: string; fuente: string; puente?: import('./features/solido/materialesFabricante').LimitesPuente | null } | null;
+    color: string | null;
+    conectado_a: number[];
+}
+export interface PlanUnidades { aprueba: boolean; avisos: string[]; unidades: UnidadPlan[]; puentes: number[][] }
+
+/** La base del póntico medida contra la encía (`encia_pontico`, `puente.base_sobre_encia`). */
+/** `retencion_pilar`: el muñón cortado por su margen y la conicidad de cada pared contra el eje del puente. */
+export interface RetencionPilar {
+    aprueba: boolean;
+    medido?: boolean;
+    avisos: string[];
+    conicidad?: { sectores: number; min_grados: number; mediana_grados: number; retentivos: number; alto_medido_mm: number };
+    referencia?: string;
+}
+export interface EnciaPontico {
+    aprueba: boolean;
+    avisos: string[];
+    fuente?: string;
+    medidas?: { adentro_pct?: number; penetracion_max_mm?: number; separacion_mediana_mm?: number; separacion_p10_mm?: number; puntos?: number };
+}

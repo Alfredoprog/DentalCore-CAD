@@ -1,0 +1,311 @@
+"""PUENTE: ¿el conector tiene el área que se declaró?
+
+El conector de un puente es una cintura entre dos unidades, y es por donde se rompe: la resistencia a la flexión crece
+con el área de su sección transversal. El área MÍNIMA la pide el material (y la declara quien diseña, con su fuente);
+el CAD de Apex arma el conector apuntando a esa área (`BridgeConnectorConfig::for_pair_and_area`), pero lo que queda
+después de fusionar, suavizar las costuras y ajustar las unidades no es lo que se apuntó. Acá se MIDE.
+
+LA MEDIDA. Se corta la malla con planos perpendiculares al eje del conector, cada 0,1 mm, ±`BARRIDO_MM` alrededor de
+su centro, y en cada plano se toma el lazo que contiene al eje (sin el resto del puente que el plano pueda cortar),
+mientras el eje siga adentro del material. El área que importa es la MÍNIMA de ese tramo: ahí es donde se rompe. Se
+verifica contra un cilindro de radio conocido (πr²), una cintura de revolución con la mínima en un lugar sabido, y un
+conector entre dos piezas por donde el eje sale del material en las puntas (`pruebas/puente.py`).
+"""
+import numpy as np
+import trimesh
+
+BARRIDO_MM = 1.5
+PASO_MM = 0.1
+
+
+def _area(l: np.ndarray) -> float:
+    return 0.5 * abs(float(np.dot(l[:, 0], np.roll(l[:, 1], 1)) - np.dot(l[:, 1], np.roll(l[:, 0], 1))))
+
+
+def _contiene(l: np.ndarray, p: np.ndarray) -> bool:
+    a, b = l, np.roll(l, -1, 0)
+    cruza = (a[:, 1] > p[1]) != (b[:, 1] > p[1])
+    dy = np.where(b[:, 1] == a[:, 1], 1e-12, b[:, 1] - a[:, 1])
+    xc = a[:, 0] + (p[1] - a[:, 1]) * (b[:, 0] - a[:, 0]) / dy
+    return bool((cruza & (xc > p[0])).sum() % 2)
+
+
+def area_conector(malla: trimesh.Trimesh, centro, eje, barrido_mm: float = BARRIDO_MM) -> dict:
+    """La sección mínima perpendicular a `eje` en el TRAMO CONTINUO alrededor de `centro` (hasta ±`barrido_mm`):
+    `minima_mm2`, dónde (`en_mm`), el tramo medido (`tramo_mm`) y cuántas secciones. Más allá de donde el eje sale del
+    material ya no es el conector sino la tronera de la corona (medido en el banco: los planos sin el eje adentro
+    aparecen siempre contiguos desde las puntas del barrido); si el eje no está adentro EN EL CENTRO, el conector está
+    `cortado`."""
+    centro, eje = np.asarray(centro, float), np.asarray(eje, float)
+    eje = eje / np.linalg.norm(eje)
+    ss = np.round(np.arange(-barrido_mm, barrido_mm + 1e-9, PASO_MM), 6)
+    areas = []
+    for s in ss:
+        o = centro + s * eje
+        sec = malla.section(plane_origin=o, plane_normal=eje)
+        a = None
+        if sec is not None:
+            plano, T = sec.to_2D()
+            p = trimesh.transform_points([o], np.linalg.inv(T))[0][:2]
+            con = [l for l in plano.discrete if len(l) >= 3 and _contiene(l, p)]
+            # el lazo más chico que contiene al eje es el contorno del conector (uno más grande sería el de otra unidad)
+            a = min(_area(l) for l in con) if con else None
+        areas.append(a)
+    i0 = int(np.argmin(np.abs(ss)))
+    if areas[i0] is None:
+        return {"cortado": True, "secciones": 0}
+    lo = hi = i0
+    while lo > 0 and areas[lo - 1] is not None:
+        lo -= 1
+    while hi < len(ss) - 1 and areas[hi + 1] is not None:
+        hi += 1
+    k = min(range(lo, hi + 1), key=lambda i: areas[i])
+    return {"minima_mm2": float(areas[k]), "en_mm": float(ss[k]), "tramo_mm": [float(ss[lo]), float(ss[hi])],
+            "secciones": hi - lo + 1, "cortado": False}
+
+
+def medir_conectores(malla: trimesh.Trimesh, conectores: list) -> tuple[list, list]:
+    """Cada conector `{par, centro, eje, area_declarada_mm2}` medido. Devuelve (medidas, avisos). Un conector más
+    angosto que lo declarado, o cortado, es un aviso que no aprueba: el puente se rompe ahí."""
+    medidas, avisos = [], []
+    for c in conectores:
+        m = area_conector(malla, c["centro"], c["eje"])
+        dec = float(c["area_declarada_mm2"])
+        m = {"par": list(c["par"]), "declarada_mm2": dec, **m}
+        nombre = f"{c['par'][0]}-{c['par'][1]}"
+        if m["cortado"]:
+            avisos.append(f"el conector {nombre} está cortado: las dos unidades no quedaron unidas por ahí.")
+        elif m["minima_mm2"] < dec:
+            avisos.append(f"el conector {nombre} mide {m['minima_mm2']:.1f} mm² en su parte más angosta, menos que los "
+                          f"{dec:.1f} mm² declarados: el puente se puede romper ahí. Agrandar el conector.")
+        medidas.append(m)
+    return medidas, avisos
+
+
+# (caída a lo largo del eje pasado el tramo, mm; desde cuántos radios equivalentes empieza a caer lejos del eje; en
+# cuántos más llega a 0). Se prueba el primero y, si deja caras dadas vuelta que no había, los más suaves. Medido en el
+# puente virtual 013 14-15-16 (conector 15-16, 7,80 → 9,09 mm²): con 0,4 queda una rendija; con 0,8, ninguna
+PERFILES = ((0.4, 1.6, 0.9), (0.8, 1.6, 1.9), (1.5, 1.6, 0.9), (1.5, 2.5, 2.5))
+
+
+def agrandar_conector(malla: trimesh.Trimesh, centro, eje, area_mm2: float, barrido_mm: float = BARRIDO_MM,
+                      iteraciones: int = 8, fijos=None, oclusal=None) -> dict:
+    """AGRANDAR EL CONECTOR hasta `area_mm2` en su parte más angosta, sin tocar el resto de las unidades.
+
+    Cómo. Cada vértice cerca del eje del conector se aleja del eje (en el plano perpendicular: la sección crece por
+    homotecia, que multiplica el área por k²) con un factor que vale k en todo el tramo que se mide como conector
+    (±`barrido_mm` del centro, el mismo de `area_conector`), cae con un coseno a 1 a lo largo del eje y lejos del eje
+    (`PERFILES`): lo que es cuerpo de las coronas no se mueve. Como la caída lejos del eje puede dejar la más angosta en
+    otro lado, se MIDE otra vez (`area_conector`) y se corrige k (k ← k·√(objetivo/medida)·1,005); si una vuelta no
+    agranda nada, se para. Si el perfil deja caras dadas vuelta que no había (`plegadas`: una rendija que la fresa no
+    copia), se prueba el siguiente, más suave; queda el primero que llega sin plegadas nuevas o, si ninguno, el que llega
+    con menos (y se ve en `plegadas`).
+
+    Devuelve los vértices nuevos (mismas caras) y lo medido: antes, después, el factor, el perfil, cuánto se movió lo
+    que más se movió y las plegadas antes y después. Si ya llega, no toca nada. Lo que el agrandado le hace al
+    antagonista o a la encía se mide después, con lo de siempre (`antagonista_por_conector`, `base_sobre_encia`).
+    `fijos`: máscara de vértices que no se mueven nunca (el intradós de los pilares: el cemento que midió «Sólido» es el
+    de ese intradós). `oclusal`: si viene, el conector crece HACIA GINGIVAL: cada sección se agranda por k alrededor de
+    su centro y a la vez baja r_eq·(k − 1) en la dirección gingival (perpendicular al eje), así el techo —lo que mira al
+    antagonista— queda donde estaba (en un círculo, exacto) y lo que se agrega va abajo, donde la encía tiene la tronera."""
+    centro, e = np.asarray(centro, float), np.asarray(eje, float)
+    e = e / np.linalg.norm(e)
+    if not area_mm2 > 0:
+        raise ValueError("el área a la que agrandar el conector tiene que ser mayor que 0.")
+    m0 = area_conector(malla, centro, e, barrido_mm)
+    if m0["cortado"]:
+        raise ValueError("el conector está cortado (las dos unidades no se tocan ahí): no hay sección que agrandar.")
+    V0 = np.asarray(malla.vertices, float)
+    F = np.asarray(malla.faces)
+    pleg0 = len(plegadas(malla))
+    if m0["minima_mm2"] >= area_mm2:
+        return {"vertices": V0, "caras": F, "antes_mm2": m0["minima_mm2"], "despues_mm2": m0["minima_mm2"], "factor": 1.0,
+                "movido_max_mm": 0.0, "plegadas": pleg0, "plegadas_antes": pleg0, "llega": True, "iteraciones": 0,
+                "perfil": None}
+    rel = V0 - centro
+    s_ = rel @ e
+    radial = rel - np.outer(s_, e)
+    r = np.linalg.norm(radial, axis=1)
+    r_eq = float(np.sqrt(m0["minima_mm2"] / np.pi))
+    fijo = np.asarray(fijos, bool) if fijos is not None and len(fijos) == len(V0) else np.zeros(len(V0), bool)
+    abajo = np.zeros(3)
+    if oclusal is not None:
+        o = np.asarray(oclusal, float)
+        o = o - (o @ e) * e
+        if np.linalg.norm(o) > 1e-6:
+            abajo = -o / np.linalg.norm(o)
+    mejor = None
+    for perfil in PERFILES:
+        caida, r_in, r_ancho = perfil
+        w_s = 0.5 * (1 + np.cos(np.pi * np.clip((np.abs(s_) - barrido_mm) / caida, 0, 1)))
+        w_r = np.where(r <= r_in * r_eq, 1.0,
+                       0.5 * (1 + np.cos(np.pi * np.clip((r - r_in * r_eq) / (r_ancho * r_eq), 0, 1))))
+        w = np.where(fijo, 0.0, w_s * w_r)
+        k = float(np.sqrt(area_mm2 / m0["minima_mm2"])) * 1.005
+        medida, V, n_it, previa = m0, V0, 0, m0["minima_mm2"]
+        for n_it in range(1, iteraciones + 1):
+            V = centro + np.outer(s_, e) + radial * (1.0 + (k - 1.0) * w)[:, None] + np.outer((k - 1.0) * r_eq * w, abajo)
+            medida = area_conector(trimesh.Trimesh(V, F, process=False), centro, e, barrido_mm)
+            if medida["cortado"] or medida["minima_mm2"] >= area_mm2 or medida["minima_mm2"] <= previa * 1.001:
+                break
+            previa = medida["minima_mm2"]
+            k *= float(np.sqrt(area_mm2 / medida["minima_mm2"])) * 1.005
+        llega = bool(not medida["cortado"] and medida["minima_mm2"] >= area_mm2)
+        pl = len(plegadas(trimesh.Trimesh(V, F, process=False)))
+        r_ = {"vertices": V, "caras": F, "antes_mm2": m0["minima_mm2"],
+              "despues_mm2": None if medida["cortado"] else medida["minima_mm2"], "factor": round(k, 4),
+              "movido_max_mm": float(np.linalg.norm(V - V0, axis=1).max()), "plegadas": pl, "plegadas_antes": pleg0,
+              "llega": llega, "iteraciones": n_it, "perfil": list(perfil)}
+        if llega and pl <= pleg0:
+            return r_
+        if mejor is None or (llega, -pl) > (mejor["llega"], -mejor["plegadas"]):
+            mejor = r_
+    return mejor
+
+
+RADIO_CONECTOR_MM = 3.0
+
+
+def antagonista_por_conector(V: np.ndarray, distancias_mm: np.ndarray, conectores: list,
+                             radio_mm: float = RADIO_CONECTOR_MM) -> list:
+    """Cuánto se mete en el antagonista la zona de cada conector: el peor vértice a menos de `radio_mm` de su centro
+    (`distancias_mm` con signo, por vértice, de `contactos.medir`; negativo = adentro). Es lo que hay que bajarlo:
+    el conector se mueve entero por el eje (`center_offset`), así que su techo baja lo mismo."""
+    out = []
+    for c in conectores:
+        cerca = np.linalg.norm(np.asarray(V, float) - np.asarray(c["centro"], float), axis=1) < radio_mm
+        out.append(float(max(0.0, -float(np.min(distancias_mm[cerca])))) if cerca.any() else 0.0)
+    return out
+
+
+PLEGADA_COS = -0.965   # caras a más de ~165°: el `folded_edges` de la auditoría de Apex (`inspect_cam`)
+EN_LA_SUPERFICIE_MM = 0.03
+
+
+def plegadas(malla: trimesh.Trimesh) -> np.ndarray:
+    """El punto medio de cada arista plegada: dos caras vecinas casi opuestas, una rendija que la fresa no copia."""
+    adj = malla.face_adjacency
+    if not len(adj):
+        return np.zeros((0, 3))
+    n = malla.face_normals
+    k = np.einsum("ij,ij->i", n[adj[:, 0]], n[adj[:, 1]]) < PLEGADA_COS
+    return malla.vertices[malla.face_adjacency_edges[k]].mean(axis=1)
+
+
+def rendijas_por_conector(malla: trimesh.Trimesh, conectores: list, pilares: tuple = (),
+                          radio_mm: float = RADIO_CONECTOR_MM) -> list:
+    """Las rendijas a menos de `radio_mm` del centro de cada conector, separadas por origen: `nuevas` (las agregó la
+    fusión) y `de_pilares` (están sobre la superficie de la cáscara de un pilar, a menos de `EN_LA_SUPERFICIE_MM`: las
+    traía de «Sólido»; medido en 012, las 17 del puente estaban sobre la cáscara del 14 y ninguna en el tubo)."""
+    pts = plegadas(malla)
+    heredada = np.zeros(len(pts), bool)
+    if len(pts):
+        for p in pilares:
+            heredada |= trimesh.proximity.closest_point(p, pts)[1] < EN_LA_SUPERFICIE_MM
+    out = []
+    for c in conectores:
+        cerca = np.linalg.norm(pts - np.asarray(c["centro"], float), axis=1) < radio_mm
+        out.append({"nuevas": int((cerca & ~heredada).sum()), "de_pilares": int((cerca & heredada).sum()),
+                    # dónde: para marcarlas en la pantalla (y para saber si caen en el tubo, en el intradós o en el borde)
+                    "puntos_nuevas": np.round(pts[cerca & ~heredada][:20], 3).tolist()})
+    return out
+
+
+def base_sobre_encia(V: np.ndarray, F: np.ndarray, encia_v: np.ndarray, encia_f: np.ndarray, eje, centro,
+                     hueco_mm: float, separacion_mm: float, margen_vecino_mm: float = 1.5) -> tuple[dict, list]:
+    """La base del póntico contra la encía: los vértices a más de `margen_vecino_mm` de los vecinos (por la arcada, desde
+    `centro`) y que miran a la encía (normal·eje < −0,2). Distancia con signo de `contactos.medir` (sabe medir contra un
+    escaneo abierto; negativo = adentro). Lo demás del póntico (el contorno contra el vecino) es de «Oclusión».
+    Devuelve (medidas, avisos): se mete más de lo que se pidió comprimir (+50 µm) → aviso; la separación mediana lejos
+    de la pedida (±50 µm) → aviso."""
+    from contactos import medir
+
+    m = trimesh.Trimesh(np.asarray(V, float), np.asarray(F), process=False)
+    eje = np.asarray(eje, float) / np.linalg.norm(eje)
+    P = m.vertices - np.asarray(centro, float)
+    lat = P - np.outer(P @ eje, eje)
+    base = (np.linalg.norm(lat, axis=1) < hueco_mm / 2 - margen_vecino_mm) & (m.vertex_normals @ eje < -0.2)
+    if not base.any():
+        return {"vertices_base": 0}, ["no se encontró la base del póntico mirando a la encía: ¿el eje está al revés?"]
+    d = np.asarray(medir(m.vertices, m.faces, encia_v, encia_f).distancias_mm)
+    cerca = base & (np.abs(d) < 1.5)
+    med = {"vertices_base": int(base.sum()), "penetracion_max_mm": float(max(0.0, -d[base].min())),
+           "adentro_pct": float(100 * (d[base] < -max(0.0, -separacion_mm) - 0.05).mean()),
+           "separacion_mediana_mm": float(np.median(d[cerca])) if cerca.any() else None,
+           "separacion_p10_mm": float(np.percentile(d[cerca], 10)) if cerca.any() else None,
+           "separacion_declarada_mm": float(separacion_mm)}
+    avisos = []
+    tope = max(0.0, -separacion_mm) + 0.05
+    if med["penetracion_max_mm"] > tope:
+        avisos.append(f"la base del póntico se mete {1000 * med['penetracion_max_mm']:.0f} µm en la encía "
+                      f"({med['adentro_pct']:.1f} % de la base), más que los {1000 * max(0.0, -separacion_mm):.0f} µm "
+                      f"que se pidió comprimir: isquemia del tejido. Volver a adaptar o retocar ahí.")
+    if med["separacion_mediana_mm"] is None:
+        avisos.append("la base del póntico no quedó cerca de la encía (a más de 1,5 mm): no apoya.")
+    elif abs(med["separacion_mediana_mm"] - separacion_mm) > 0.05:
+        avisos.append(f"la base quedó a {1000 * med['separacion_mediana_mm']:.0f} µm de la encía (mediana), no a los "
+                      f"{1000 * separacion_mm:.0f} µm pedidos.")
+    return med, avisos
+
+
+def espesor_del_puente(V: np.ndarray, pilares: list, espesor_minimo_mm: float, rampa_mm: float, oclusal=None,
+                       incremento_oclusal_mm: float = 0.0, nombres=None) -> tuple[dict, list]:
+    """El espesor del puente FUSIONADO: de cada vértice de su cara externa al intradós más cercano de cualquier pilar.
+
+    Entre dos pilares contiguos, separarlos (`contacto_pilares`) adelgaza la pared que mira al vecino, y esa pared
+    queda adentro del conector cuando se fusiona: medida pilar por pilar no aprueba (013 virtual, 16-17 con 1,0 mm:
+    894 µm en 62 puntos) aunque el puente no la tenga. Medido sobre el fusionado, lo que quedó adentro ya no es cara.
+    `pilares`: [(posiciones, externos, indices)] de cada cáscara; su intradós son las caras con los tres vértices
+    internos y su borde es el margen; `nombres`, cómo se llama cada pilar en los avisos (el fdi). Igual que `medir_solido`: lejos del margen (rampa + 0,5 mm) y, si se da `oclusal`,
+    `incremento_oclusal_mm` más en el tercio oclusal de cada pilar. Los vértices del propio intradós no cuentan."""
+    from scipy.spatial import cKDTree
+
+    PV, PF, marg, dueno, off = [], [], [], [], 0
+    for k, (P, ext, Fp) in enumerate(pilares):
+        P, ext, Fp = np.asarray(P, float), np.asarray(ext, bool), np.asarray(Fp, np.int64).reshape(-1, 3)
+        Fi = Fp[(~ext)[Fp].all(1)]
+        if not len(Fi):
+            continue
+        e = np.sort(np.vstack([Fi[:, [0, 1]], Fi[:, [1, 2]], Fi[:, [2, 0]]]), axis=1)
+        u, c = np.unique(e, axis=0, return_counts=True)
+        marg.append(P[np.unique(u[c == 1])])
+        PV.append(P); PF.append(Fi + off); dueno.append(np.full(len(Fi), k)); off += len(P)
+    if not PV:
+        return {"no_corre": "los pilares llegaron sin intradós marcado"}, []
+    nombre = (lambda k: nombres[k]) if nombres and len(nombres) == len(pilares) else (lambda k: k + 1)
+    intra = trimesh.Trimesh(np.vstack(PV), np.vstack(PF), process=False)
+    dueno, M = np.concatenate(dueno), np.vstack(marg)
+    V = np.asarray(V, float)
+    req_max = espesor_minimo_mm + incremento_oclusal_mm
+    # el más cercano exacto sólo donde puede quedar por debajo: la distancia a un vértice acota la exacta por arriba
+    d_v = cKDTree(intra.vertices[np.unique(intra.faces)]).query(V)[0]
+    lejos = cKDTree(M).query(V)[0] > rampa_mm + 0.5
+    cand = np.nonzero(lejos & (d_v > 1e-3) & (d_v < req_max + 0.5))[0]
+    if not len(cand):
+        return {"declarado_mm": espesor_minimo_mm, "min_mm": None, "bajo_minimo": 0, "puntos": 0}, []
+    _, d, tri = trimesh.proximity.closest_point(intra, V[cand])
+    quedan = d > 1e-3
+    cand, d, k_de = cand[quedan], d[quedan], dueno[tri[quedan]]
+    req = np.full(len(cand), espesor_minimo_mm)
+    if oclusal is not None and incremento_oclusal_mm > 0:
+        ax = np.asarray(oclusal, float) / np.linalg.norm(oclusal)
+        z = V[cand] @ ax
+        for k in np.unique(k_de):
+            s = k_de == k
+            z0, z1 = float((marg[k] @ ax).mean()), float(z[s].max())
+            req[s] += incremento_oclusal_mm * (z[s] > z0 + 2 * (z1 - z0) / 3)
+    bajo = d < req - 0.01
+    cotas = {"declarado_mm": espesor_minimo_mm, "incremento_oclusal_mm": incremento_oclusal_mm,
+             "min_mm": float(d.min()), "bajo_minimo": int(bajo.sum()), "puntos": int(len(cand)),
+             "por_pilar": [{"pilar": nombre(int(k)), "min_mm": float(d[k_de == k].min()), "bajo_minimo": int(bajo[k_de == k].sum())}
+                           for k in np.unique(k_de)]}
+    if bajo.any():
+        # dónde (hasta 20): para marcarlos y saber si es el conector, la tronera o una pared, y a qué distancia del margen
+        ib = np.nonzero(bajo)[0][np.argsort(d[bajo])][:20]
+        cotas["bajo_donde"] = {"puntos": np.round(V[cand[ib]], 3).tolist(), "espesor_mm": np.round(d[ib], 3).tolist(),
+                               "al_margen_mm": np.round(cKDTree(M).query(V[cand[ib]])[0], 2).tolist(),
+                               "pilar": [nombre(int(k)) for k in k_de[ib]]}
+    avisos = [f"el espesor del puente baja a {1000 * d[k_de == k].min():.0f} µm en {int(bajo[k_de == k].sum())} puntos "
+              f"junto al pilar {nombre(int(k))}, por debajo del mínimo del material: se rompe o no se puede fresar ahí."
+              for k in np.unique(k_de) if bajo[k_de == k].any()]
+    return cotas, avisos

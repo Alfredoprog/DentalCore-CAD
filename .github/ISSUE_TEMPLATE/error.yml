@@ -1,0 +1,35 @@
+name: Reportar un error
+description: Algo no funciona como esperabas.
+labels: [error]
+body:
+  - type: markdown
+    attributes:
+      value: "**Nunca subas escaneos, fotos ni datos de pacientes reales.** Si hace falta un caso, te lo pedimos anonimizado por privado."
+  - type: dropdown
+    id: rol
+    attributes:
+      label: Sos…
+      options: [Odontólogo/a, Técnico/a dental, Desarrollador/a, Otro]
+    validations: { required: true }
+  - type: dropdown
+    id: area
+    attributes:
+      label: ¿En qué parte del CAD?
+      options: [Abrir el caso, Margen, Corona, Carilla, Puente, Férula, Barra, Modelo y troqueles, Exportar, Otra]
+    validations: { required: true }
+  - type: textarea
+    id: pasos
+    attributes:
+      label: Qué hiciste
+      placeholder: "1. Abrí un caso de corona en el 16\n2. Marqué el margen\n3. …"
+    validations: { required: true }
+  - type: textarea
+    id: esperado
+    attributes:
+      label: Qué esperabas y qué pasó
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Versión del CAD y sistema operativo
+      placeholder: "1.0.0 · macOS 14"

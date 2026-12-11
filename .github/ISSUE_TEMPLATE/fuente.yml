@@ -1,0 +1,20 @@
+name: Aportar una fuente clínica
+description: Un valor del CAD tiene una fuente mejor, más reciente o distinta.
+labels: [fuente-clinica]
+body:
+  - type: input
+    id: valor
+    attributes:
+      label: Qué valor
+      placeholder: "Espesor oclusal mínimo del disilicato de litio"
+    validations: { required: true }
+  - type: textarea
+    id: fuente
+    attributes:
+      label: La fuente
+      description: Cita completa (autores, año, revista o fabricante, documento y revisión) y, si hay, el enlace.
+    validations: { required: true }
+  - type: textarea
+    id: diferencia
+    attributes:
+      label: Qué cambia respecto de lo que usa el CAD hoy

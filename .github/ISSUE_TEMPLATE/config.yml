@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Vulnerabilidad de seguridad o error clínico grave
+    url: ../../security/advisories/new
+    about: Reportalo en privado, nunca en un issue público.

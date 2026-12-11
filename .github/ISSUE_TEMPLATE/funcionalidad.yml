@@ -1,0 +1,26 @@
+name: Pedir una funcionalidad
+description: Algo que te falta para tu trabajo clínico o de laboratorio.
+labels: [funcionalidad]
+body:
+  - type: dropdown
+    id: rol
+    attributes:
+      label: Sos…
+      options: [Odontólogo/a, Técnico/a dental, Desarrollador/a, Otro]
+    validations: { required: true }
+  - type: textarea
+    id: problema
+    attributes:
+      label: El problema
+      description: Contá la situación clínica o de laboratorio antes que la solución.
+      placeholder: "En puentes de molares el conector me queda chico y tengo que agrandarlo a mano…"
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes:
+      label: Cómo te imaginás la solución (opcional)
+  - type: textarea
+    id: fuente
+    attributes:
+      label: Fuente (si hay un valor clínico de por medio)
+      description: Publicación, ficha técnica del fabricante o norma que lo respalde.

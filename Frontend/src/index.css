@@ -1,0 +1,290 @@
+@import '@fontsource/manrope/400.css';
+@import '@fontsource/manrope/500.css';
+@import '@fontsource/manrope/700.css';
+@import '@fontsource/manrope/800.css';
+@import 'material-symbols/outlined.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ═══════════════════════════════════════════════════════════════════════════════════════
+   TOKENS DE DENTALCORE — los mismos valores que `dentalcore-beta/Frontend/src/index.css`.
+   ═══════════════════════════════════════════════════════════════════════════════════════
+
+   Acá decía «Tokens de beta» pero los valores NO eran los de beta: eran los grises neutros
+   por defecto de Tailwind (slate). Los nombres coincidían y por eso no se notaba — la app se
+   veía correcta y a la vez no se parecía en nada al producto.
+
+   Ahora son los de verdad, copiados uno a uno. Las dos escalas comparten el hue del primario
+   y nunca usan gris neutro ni negro puro: el texto es gris oscuro AZULADO. Es lo que hace que
+   una pantalla se lea como DentalCore y no como cualquier panel oscuro.
+
+   La marca son dos colores: navy #0C368E y verde menta #58F497, los del logo. El verde queda
+   RESERVADO PARA LA MARCA y no se usa como acento de interfaz: en el panel clínico el verde
+   ya significa «seguro», y si además fuera el color de lo interactivo, un número en verde se
+   leería como veredicto cuando es sólo un enlace. */
+:root {
+    --app: 244 247 251; /* #f4f7fb */
+    /* La card NO es blanca: gris clarito, un escalón POR DEBAJO del fondo. Blanco puro sobre
+       gris casi blanco no se lee como superficie aparte y obliga a subir la sombra. Misma
+       dirección que en oscuro: la superficie se hunde, no se eleva. */
+    --surface: 234 239 246; /* #eaeff6 */
+    --surface-muted: 225 232 242; /* #e1e8f2 — un escalón más abajo: hover de fila */
+    /* Bordes celestes, no grises: el gris neutro sobre superficies azuladas se ve sucio. */
+    --line: 205 219 240; /* #cddbf0 */
+    --line-soft: 219 229 244; /* #dbe5f4 */
+    --text: 44 56 72; /* gris oscuro azulado, no negro */
+    --text-muted: 82 96 118;
+    --text-faint: 118 130 148;
+    --text-primary: 13 61 158; /* = primary #0d3d9e */
+    --bar-top: 225 232 242;
+    --bar-bottom: 234 239 246;
+    --acento: 13 61 158;
+    /* Estado. En claro hacen falta los tonos FUERTES: el ámbar claro sobre gris casi blanco
+       no llega ni a 1,5:1.
+       Los tonos NO se eligieron a ojo: se midió el contraste contra la superficie clara real
+       (#eaeff6) y se subió de escalón hasta pasar 4,5:1, que es el mínimo de WCAG para texto.
+       Con `amber-700` daba 4,35 —insuficiente para 10,5 px en negrita— y con `rose-600` daba
+       4,07. Por eso son 800 y 700 y no los 600 que uno elegiría por intuición. */
+    --ok: 4 120 87;        /* #047857 — emerald-700 */
+    --aviso: 146 64 14;    /* #92400e — amber-800 */
+    --riesgo: 190 18 60;   /* #be123c — rose-700 */
+    --tratado: 109 40 217; /* #6d28d9 — la categoría «tratado» de la carta dental */
+    color-scheme: light;
+}
+
+/* Toda la escala oscura sale del mismo hue que el primario (216°). La base es #0f2c57: el
+   navy de marca puro como fondo de pantalla entera tiraba a negro. Acá la card va MÁS OSCURA
+   que el fondo, al revés que en claro: sobre un tema oscuro, hundir lee mejor que elevar. */
+.dark {
+    --app: 15 44 87; /* #0f2c57 */
+    --surface: 13 39 77; /* #0d274d — la card se hunde */
+    --surface-muted: 17 48 96; /* #113060 — hover de fila */
+    --line: 17 55 111; /* #11376f */
+    --line-soft: 15 47 94; /* #0f2f5e */
+    --text: 232 237 245;
+    --text-muted: 157 174 200;
+    --text-faint: 118 138 168;
+    --text-primary: 209 226 255; /* #d1e2ff — el navy de marca es ilegible sobre oscuro */
+    --bar-top: 4 31 72; /* #041f48 — el navy de marca */
+    --bar-bottom: 15 44 87;
+    --acento: 209 226 255;
+    /* En oscuro sí van los luminosos: son los `-400` originales, que acá funcionan bien. */
+    --ok: 52 211 153;      /* #34d399 */
+    --aviso: 251 191 36;   /* #fbbf24 */
+    --riesgo: 251 113 133; /* #fb7185 */
+    --tratado: 167 139 250; /* #a78bfa */
+    color-scheme: dark;
+}
+
+body { @apply bg-app text-body font-sans; }
+
+/* ═══ EL ESTUDIO 3D ═══
+ *
+ * Es la familia navy de DentalCore, un escalón más profunda que el tema oscuro general: el planificador es una herramienta a
+ * pantalla completa y conviene que el fondo se apague para que la anatomía tenga todo el
+ * contraste.
+ *
+ * Se sobreescriben los MISMOS tokens semánticos, así que ningún componente cambia una clase:
+ * sólo cambia el contexto en el que se dibuja. */
+/* ═══ ACÁ HABÍA UN `:root { --acento: ... }` SUELTO, Y ROMPÍA EL MODO OSCURO ═══
+ *
+ * Estaba puesto justo antes de `.estudio`, seguramente como «valor por defecto». Pero `:root`
+ * y `.dark` tienen LA MISMA especificidad (0,1,0), así que a igualdad gana la que viene
+ * después en la hoja — y ésta venía después. Resultado: `.dark` fijaba `--acento: 209 226 255`
+ * y esta línea se lo pisaba con el navy de marca.
+ *
+ * Medido en pantalla: acento #0d3d9e sobre superficie #0d274d da **1,55:1** de contraste. El
+ * mínimo de WCAG para texto es 4,5:1. No era «se ve apagado»: era texto azul sobre azul, y se
+ * llevaba puesto TODO lo interactivo en oscuro —el selector de caso, la opción elegida del
+ * desplegable, las herramientas del hub, la insignia de «en curso»—.
+ *
+ * El navy de marca es un acento de modo CLARO: sobre blanco da ~10:1. En oscuro hace falta el
+ * complemento claro, que es exactamente lo que `.dark` ya declaraba. Con la línea borrada el
+ * contraste pasa a 11,4:1.
+ *
+ * No hace falta reemplazarla por nada: el bloque `:root` de arriba ya define `--acento` para
+ * el modo claro. */
+/* ═══ EL ESTUDIO DEL CAD: CLARO, CON EL NAVY DE MARCA (08/12) ═══
+ *
+ * Hasta el 08/12 era el navy profundo del planificador de DX. Alfredo: «me da la sensación de programa de escritorio
+ * antiguo». Ahora es un estudio luminoso: fondo blanco azulado con atmósfera, islas blancas de vidrio con sombra en
+ * capas, y el navy de marca para la barra, lo activo y la acción principal. Mismos tokens semánticos: ningún
+ * componente cambia de clase para cambiar de tema.
+ *
+ * El blanco de las islas sobre el fondo azulado sí se lee como superficie aparte porque lleva sombra (`--sombra-*`);
+ * la nota de `:root` sobre «la card no es blanca» vale para tarjetas planas sin sombra. Los estados son los tonos
+ * FUERTES de `:root` (medidos ≥ 4,5:1 contra superficie clara). */
+.estudio {
+    --app: 237 242 250;          /* #edf2fa */
+    --surface: 255 255 255;
+    --surface-muted: 241 245 251; /* #f1f5fb — hover y pozos */
+    --line: 219 228 242;         /* #dbe4f2 */
+    --line-soft: 231 237 247;
+    --text: 21 35 66;            /* #152342 — navy casi negro */
+    --text-muted: 81 97 128;
+    --text-faint: 126 140 166;
+    --text-primary: 13 61 158;
+    --acento: 13 61 158;         /* #0d3d9e — el navy de marca */
+    --acento-2: 37 99 235;       /* #2563eb — el brillo del degradé del navy */
+    --ok: 4 120 87;
+    --aviso: 146 64 14;
+    --riesgo: 190 18 60;
+    --tratado: 109 40 217;
+    --sombra-isla: 0 1px 2px rgb(13 40 90 / 0.06), 0 6px 16px -4px rgb(13 40 90 / 0.10), 0 18px 40px -12px rgb(13 40 90 / 0.14);
+    --sombra-flota: 0 2px 4px rgb(13 40 90 / 0.06), 0 14px 32px -8px rgb(13 40 90 / 0.20), 0 32px 64px -24px rgb(13 40 90 / 0.25);
+    color-scheme: light;
+    /* la atmósfera: dos manchas de luz azul y celeste sobre el blanco azulado */
+    background:
+        radial-gradient(1200px 600px at 12% -10%, rgb(37 99 235 / 0.10), transparent 60%),
+        radial-gradient(900px 500px at 100% 0%, rgb(14 165 233 / 0.10), transparent 55%),
+        radial-gradient(800px 600px at 50% 110%, rgb(99 102 241 / 0.08), transparent 60%),
+        rgb(var(--app));
+}
+.estudio { --fila: 48px; --lateral: 370px; }
+
+/* ═══ EL ESTUDIO DE NOCHE (`.estudio.oscuro`) ═══
+ *
+ * El mismo estudio con la luz baja: fondo navy profundo, islas un escalón más claras que el fondo (en oscuro la
+ * profundidad se lee por luminosidad, no por sombra), y el navy de marca sube a un azul que se lee sobre oscuro.
+ * Mismos tokens: ningún componente cambia de clase. Lo que todavía usa una clase clara fija (`bg-white`, los tintes
+ * `-50` de los avisos) se remapea abajo; la barra de arriba es navy en los dos temas y queda como está. */
+.estudio.oscuro {
+    --app: 7 17 38;               /* #071126 */
+    --surface: 15 29 58;          /* #0f1d3a */
+    --surface-muted: 21 39 74;    /* #15274a */
+    --line: 37 59 102;            /* #253b66 */
+    --line-soft: 27 46 84;
+    --text: 228 235 246;
+    --text-muted: 160 177 204;
+    --text-faint: 116 135 166;
+    --text-primary: 147 187 255;  /* #93bbff */
+    --acento: 76 134 245;         /* #4c86f5 — se lee como texto sobre oscuro y lleva texto blanco encima */
+    --acento-2: 96 165 250;
+    --ok: 52 211 153;
+    --aviso: 251 191 36;
+    --riesgo: 251 113 133;
+    --tratado: 167 139 250;
+    --sombra-isla: 0 1px 2px rgb(0 0 0 / 0.30), 0 8px 20px -6px rgb(0 0 0 / 0.45), 0 20px 44px -14px rgb(0 0 0 / 0.50);
+    --sombra-flota: 0 2px 4px rgb(0 0 0 / 0.30), 0 16px 36px -8px rgb(0 0 0 / 0.55), 0 36px 70px -24px rgb(0 0 0 / 0.60);
+    color-scheme: dark;
+    background:
+        radial-gradient(1200px 600px at 12% -10%, rgb(37 99 235 / 0.22), transparent 60%),
+        radial-gradient(900px 500px at 100% 0%, rgb(14 165 233 / 0.12), transparent 55%),
+        radial-gradient(800px 600px at 50% 110%, rgb(99 102 241 / 0.14), transparent 60%),
+        rgb(var(--app));
+}
+.estudio.oscuro .isla { box-shadow: var(--sombra-isla), inset 0 1px 0 rgb(255 255 255 / 0.06); }
+.estudio.oscuro .vidrio {
+    background: rgb(15 29 58 / 0.72);
+    border-color: rgb(147 187 255 / 0.14);
+    box-shadow: var(--sombra-flota), inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+.estudio.oscuro .lienzo-fondo {
+    background:
+        radial-gradient(circle at 50% 42%, rgb(59 130 246 / 0.20) 0%, rgb(59 130 246 / 0) 55%),
+        radial-gradient(rgb(147 187 255 / 0.08) 1px, transparent 1.2px) 0 0 / 22px 22px,
+        linear-gradient(180deg, #0c1a36 0%, #060f22 100%);
+}
+.estudio.oscuro .lienzo-marco {
+    box-shadow: var(--sombra-isla), inset 0 0 0 1px rgb(147 187 255 / 0.10), inset 0 -40px 80px -40px rgb(0 0 0 / 0.5);
+}
+/* las clases claras fijas: el blanco pasa a superficie; los tintes de aviso, a su color con poca opacidad */
+.estudio.oscuro .bg-white { background-color: rgb(var(--surface)); }
+.estudio.oscuro .hover\:bg-white:hover { background-color: rgb(var(--surface-muted)); }
+.estudio.oscuro .bg-white\/85, .estudio.oscuro .bg-white\/70, .estudio.oscuro .bg-white\/60,
+.estudio.oscuro .bg-white\/50, .estudio.oscuro .bg-white\/40 { background-color: rgb(var(--surface) / 0.8); }
+.estudio.oscuro .border-white { border-color: rgb(var(--line)); }
+.estudio.oscuro header .bg-white { background-color: white; }
+.estudio.oscuro .bg-amber-50, .estudio.oscuro .bg-amber-50\/80, .estudio.oscuro .bg-amber-100,
+.estudio.oscuro .from-amber-50 { background-color: rgb(251 191 36 / 0.10); --tw-gradient-from: rgb(251 191 36 / 0.12) var(--tw-gradient-from-position); --tw-gradient-to: rgb(251 191 36 / 0.04) var(--tw-gradient-to-position); }
+.estudio.oscuro .bg-emerald-50, .estudio.oscuro .bg-emerald-50\/70 { background-color: rgb(52 211 153 / 0.10); }
+.estudio.oscuro .bg-rose-50, .estudio.oscuro .bg-rose-50\/80, .estudio.oscuro .bg-rose-100 { background-color: rgb(251 113 133 / 0.10); }
+.estudio.oscuro .bg-sky-50, .estudio.oscuro .bg-blue-50\/80 { background-color: rgb(96 165 250 / 0.10); }
+.estudio.oscuro .border-amber-200 { border-color: rgb(251 191 36 / 0.30); }
+.estudio.oscuro .border-rose-200 { border-color: rgb(251 113 133 / 0.30); }
+.estudio.oscuro .ring-emerald-200 { --tw-ring-color: rgb(52 211 153 / 0.30); }
+.estudio.oscuro .ring-amber-100 { --tw-ring-color: rgb(251 191 36 / 0.25); }
+.estudio.oscuro .ring-rose-200 { --tw-ring-color: rgb(251 113 133 / 0.30); }
+.estudio.oscuro .ring-sky-100, .estudio.oscuro .ring-sky-200 { --tw-ring-color: rgb(96 165 250 / 0.30); }
+.estudio.oscuro .from-sky-100 { --tw-gradient-from: rgb(96 165 250 / 0.20) var(--tw-gradient-from-position); --tw-gradient-to: rgb(96 165 250 / 0.08) var(--tw-gradient-to-position); }
+.estudio.oscuro .from-white\/60 { --tw-gradient-from: rgb(7 17 38 / 0.6) var(--tw-gradient-from-position); --tw-gradient-to: rgb(7 17 38 / 0.2) var(--tw-gradient-to-position); }
+
+
+/* El panel del selector entra con una escala mínima desde arriba. 120 ms y `ease-out`: lo
+   justo para que se lea como que SALE del disparador y no como que apareció de la nada, sin
+   hacer esperar a quien ya sabe qué va a elegir. */
+@keyframes aparecer {
+    from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+    to   { opacity: 1; transform: none; }
+}
+
+/* Barra de scroll del selector: la del sistema sobre una superficie oscura es un bloque gris
+   que no pertenece al tema. */
+.overscroll-contain::-webkit-scrollbar { width: 6px; }
+.overscroll-contain::-webkit-scrollbar-thumb {
+    background: rgb(var(--text-faint) / 0.35);
+    border-radius: 3px;
+}
+.overscroll-contain::-webkit-scrollbar-thumb:hover { background: rgb(var(--text-faint) / 0.55); }
+.overscroll-contain::-webkit-scrollbar-track { background: transparent; }
+
+
+/* ═══ PIEZAS DEL ESTUDIO ═══ */
+@layer components {
+    /* La isla: superficie blanca con sombra en capas y un filo de luz arriba. */
+    .isla {
+        background: rgb(var(--surface));
+        border: 1px solid rgb(var(--line) / 0.7);
+        box-shadow: var(--sombra-isla), inset 0 1px 0 rgb(255 255 255 / 0.9);
+        border-radius: 20px;
+    }
+    /* El vidrio: lo que flota sobre el lienzo 3D. */
+    .vidrio {
+        background: rgb(255 255 255 / 0.72);
+        -webkit-backdrop-filter: blur(18px) saturate(1.6);
+        backdrop-filter: blur(18px) saturate(1.6);
+        border: 1px solid rgb(255 255 255 / 0.8);
+        box-shadow: var(--sombra-flota), inset 0 1px 0 rgb(255 255 255 / 0.9);
+    }
+    /* La acción principal: navy de marca con brillo y halo. */
+    .btn-primario {
+        color: white;
+        background: linear-gradient(135deg, rgb(var(--acento-2)) 0%, rgb(var(--acento)) 55%, #0a2b74 100%);
+        box-shadow: 0 1px 0 rgb(255 255 255 / 0.25) inset, 0 8px 20px -6px rgb(13 61 158 / 0.55);
+        transition: transform 150ms ease, box-shadow 150ms ease, filter 150ms ease;
+    }
+    .btn-primario:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 1px 0 rgb(255 255 255 / 0.25) inset, 0 12px 26px -8px rgb(13 61 158 / 0.65); }
+    .btn-primario:active:not(:disabled) { transform: translateY(0) scale(0.98); }
+    /* El fondo del lienzo 3D: luz de estudio al centro, borde azulado, una grilla de puntos casi invisible. */
+    .lienzo-fondo {
+        background:
+            radial-gradient(circle at 50% 42%, rgb(255 255 255 / 0.95) 0%, rgb(255 255 255 / 0) 55%),
+            radial-gradient(rgb(13 61 158 / 0.07) 1px, transparent 1.2px) 0 0 / 22px 22px,
+            linear-gradient(180deg, #e9f0fb 0%, #d5e1f3 100%);
+    }
+    .lienzo-marco {
+        border-radius: 28px;
+        box-shadow: var(--sombra-isla), inset 0 0 0 1px rgb(255 255 255 / 0.7), inset 0 -40px 80px -40px rgb(13 40 90 / 0.18);
+    }
+    /* Chip de ícono con el color del paso (`--tono`). */
+    .chip-tono {
+        color: rgb(var(--tono));
+        background: linear-gradient(135deg, rgb(var(--tono) / 0.18), rgb(var(--tono) / 0.08));
+        box-shadow: inset 0 0 0 1px rgb(var(--tono) / 0.18);
+    }
+    .levita { transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease; }
+    .levita:hover:not(:disabled) { transform: translateY(-1px); }
+    .entra { animation: entra 420ms cubic-bezier(.2,.8,.2,1) both; }
+}
+
+@keyframes entra {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: none; }
+}
+@keyframes respira {
+    0%, 100% { box-shadow: 0 0 0 0 rgb(4 120 87 / 0.35); }
+    50%      { box-shadow: 0 0 0 5px rgb(4 120 87 / 0); }
+}
+.punto-vivo { animation: respira 2.4s ease-in-out infinite; }

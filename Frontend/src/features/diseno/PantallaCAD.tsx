@@ -1,0 +1,2484 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CasoCAD } from './CasoCAD';
+import { LienzoCAD } from './LienzoCAD';
+import { PanelPasoCAD } from './PanelPasoCAD';
+import { BienvenidaCAD, GuiaPaso, RecorridoCAD, TOUR_VISTO } from '../tour/TourCAD';
+import { ReportarCAD } from '../comunidad/ReportarCAD';
+import type { ModoTour } from '../tour/TourCAD';
+import type { Progreso } from '../tour/leccionesCad';
+import { PASOS, motivoBloqueo } from './pasosCad';
+import type { PasoCadId, ResultadoPaso } from './pasosCad';
+import { archivoDelMotor, EN_ESCRITORIO, mostrarCarpeta, pedir, subirAlMotor } from '../../motor';
+import { geometria } from '../../geometria/geometria';
+import type { ControladorMargen, Esculpidor, Solido } from '../../geometria/pkg/dentalcore_cad_geometria.js';
+import { armarPuente } from '../puente/armarPuente';
+import type { PasoPuente, PilarPuente, PuenteArmado } from '../puente/armarPuente';
+import * as THREE from 'three';
+import { MATERIALES_FABRICANTE, type MaterialFabricante } from '../solido/materialesFabricante';
+import { montajeYRecorridos, PanelArticulador } from '../solido/PanelArticulador';
+import type {
+    Articulador, Biblioteca, Capacidades, CasoEnviado, Catalogo, TroquelCortado, Corona, MallaAbierta, Margen, Oclusion, ModeloImprimible, PiezaCaso, PlanUnidades, PreopRegistrado, PuenteMedido, SolidoMedido,
+} from '../../motor';
+
+/** Los dientes de cada arcada en orden (los de `Motor/unidades.py`): el póntico es el que queda entre los dos pilares. */
+const ARCADAS = [[18, 17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27, 28], [48, 47, 46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36, 37, 38]];
+/** El tramo de un puente con estos pilares: todos en la misma arcada, ordenados, y los dientes entre cada par contiguo
+ * son pónticos (lo que arma `armarPuente`). Hace falta al menos un póntico; si no, son coronas ferulizadas, no un puente. */
+function tramoDelPuente(pilares: number[]): { orden: number[]; tramos: number[][]; ponticos: number[] } | null {
+    if (pilares.length < 2) return null;
+    for (const arc of ARCADAS) {
+        const idx = pilares.map((f) => arc.indexOf(f));
+        if (idx.some((i) => i < 0)) continue;
+        const orden = [...pilares].sort((a, b) => arc.indexOf(a) - arc.indexOf(b));
+        const tramos = orden.slice(0, -1).map((a, k) => arc.slice(arc.indexOf(a) + 1, arc.indexOf(orden[k + 1])));
+        const ponticos = tramos.flat();
+        return ponticos.length ? { orden, tramos, ponticos } : null;
+    }
+    return null;
+}
+
+/**
+ * EL DISEÑADOR DE CORONAS Y CARILLAS.
+ *
+ * ═══ ES UNA HERRAMIENTA, NO UNA PANTALLA MÁS ═══
+ *
+ * Vive en `.estudio` y a pantalla completa, como el planificador de implantes: se abre encima
+ * de la ficha, se trabaja, se cierra. La identidad separada no es estética — es que el
+ * contexto mental es otro y las herramientas de la app no sirven acá.
+ *
+ * ═══ LA BARRA DE ABAJO, SIEMPRE A LA VISTA ═══
+ *
+ * Lo habitual es mostrar las validaciones cuando uno las pide. Acá los cuatro números
+ * que deciden si la pieza sirve están **siempre a la vista, en todos los pasos**:
+ *
+ *     presupuesto de error · espesor de pared · fabricabilidad · estanqueidad
+ *
+ * Es el equivalente en pantalla de lo que el motor ya hace en el portón de `exportar_corona`:
+ * la pieza no se entrega con un aviso al costado, porque el aviso se ignora y el archivo se
+ * fabrica.
+ *
+ * ═══ QUÉ ESTÁ PUENTEADO Y QUÉ NO, DICHO EN PANTALLA ═══
+ *
+ * `PUENTEADOS` es la lista de pasos que hablan de verdad con `Motor/servidor.py`. Los demás
+ * no muestran números (`SIN_PUENTE`) y no se pueden confirmar. El cartel de arriba lo cuenta,
+ * porque una pantalla que parece conectada y no lo está es peor que una vacía — y se cuenta
+ * solo desde esta lista, así que puentear un paso y olvidarse de sacar el cartel no puede pasar.
+ */
+
+const PUENTEADOS: PasoCadId[] = ['caso', 'margen', 'corona', 'oclusion', 'solido', 'modelo', 'enviar'];
+
+/** A qué distancia tiene que quedar la corona del antagonista y de cada vecino. Deciden si se puede morder y si
+ * impacta comida: van con su fuente (protocolo del laboratorio o lo que pidió el profesional), o el Motor se niega. */
+interface DistanciasOclusion { antagonista_um: number; vecino_um: number; entrada_um: number; fuente: string }
+const DISTANCIAS_VACIAS: DistanciasOclusion = { antagonista_um: 0, vecino_um: 0, entrada_um: 0, fuente: '' };
+
+function resultadoDeLaOclusion(o: Oclusion | null, hayCorona: boolean, calculando: boolean, error: string | null): ResultadoPaso {
+    if (!hayCorona) {
+        return { aprueba: false, cotas: [], avisos: ['Todavía no hay corona. La oclusión se ajusta sobre la corona colocada y adaptada.'] };
+    }
+    if (error) return { aprueba: false, cotas: [], avisos: [error] };
+    if (!o) {
+        return { aprueba: false, cotas: [], avisos: [calculando ? 'Ajustando los contactos…'
+            : 'Cargá las distancias con su fuente y tocá «Ajustar contactos».'] };
+    }
+    if (!o.medidas) return { aprueba: false, cotas: [], avisos: o.avisos };
+    const ob = o.medidas.obstaculos;
+    const cp = o.contraprueba_antagonista;
+    // una corona NUEVA de la misma arcada que el Motor tomó como vecino fijo de ese lado (en el escaneo ahí hay un muñón)
+    const nueva = (lado: string) => o.vecinas_nuevas?.find((x) => x.lado === lado)?.fdi;
+    const fila = (k: string, et: string) => {
+        const x = ob[k];
+        if (!x) return [];
+        const pen = x.penetracion_max_mm;
+        return [{
+            etiqueta: et, valor: pen > 0.005 ? `se mete ${micras(pen)}` : `${x.contacto_mm2.toFixed(1)} mm² en contacto`,
+            fuente: `buscado ${micras(x.meta_mm)}; antes ${micras(x.hueco_min_antes_mm)}, queda ${micras(x.hueco_min_mm)}`
+                + (x.sombra_mm2 ? ` · ${x.sombra_mm2.toFixed(2)} mm² en la sombra del vecino` : ''),
+            estado: (pen > 0.02 ? 'riesgo' : x.contacto_mm2 > 0 ? 'ok' : 'aviso') as 'riesgo' | 'ok' | 'aviso',
+        }];
+    };
+    return {
+        aprueba: o.aprueba,
+        avisos: o.avisos,
+        cotas: [
+            ...fila('antagonista', 'Antagonista'),
+            ...(cp && cp.penetracion_max_mm !== undefined ? [{ etiqueta: '… contraprueba', valor: micras(cp.penetracion_max_mm),
+                fuente: `número de giro sobre la corona ajustada, aparte del ajuste: ${cp.contacto_mm2?.toFixed(1)} mm², ${cp.islas} zonas`,
+                estado: (cp.penetracion_max_mm > 0.02 ? 'riesgo' : 'ok') as 'riesgo' | 'ok' }] : []),
+            ...(o.enfrentadas ?? []).filter((x) => x.cerca).map((x) => ({ etiqueta: `El ${x.fdi} nuevo de enfrente`,
+                valor: x.penetracion_max_mm > 0.005 ? `se mete ${micras(x.penetracion_max_mm)}` : 'sin meterse',
+                fuente: `se recorta «${x.modo ?? 'esta'}»; se pisaban ${micras(x.antes_mm ?? 0)}, se acepta que quede ${micras(x.deja_mm ?? 0)}; distancia con signo aparte del ajuste`,
+                estado: (x.penetracion_max_mm > (x.deja_mm ?? 0) + 0.02 ? 'riesgo' : x.penetracion_max_mm > 0.02 ? 'aviso' : 'ok') as 'riesgo' | 'aviso' | 'ok' })),
+            ...fila('mesial', nueva('mesial') ? `Vecino mesial (el ${nueva('mesial')} nuevo)` : 'Vecino mesial'),
+            ...fila('distal', nueva('distal') ? `Vecino distal (el ${nueva('distal')} nuevo)` : 'Vecino distal'),
+            ...(o.vecinas_nuevas ?? []).filter((x) => x.lado !== 'mesial' && x.lado !== 'distal').flatMap((x) => fila(x.lado, `El ${x.fdi} nuevo`)),
+            { etiqueta: 'Desplazamiento máximo', valor: micras(o.medidas.desplazamiento_max_mm),
+              fuente: `${o.medidas.area_movida_mm2.toFixed(0)} mm² movidos; el borde junto al margen no se toca `
+                  + `(${micras(o.medidas.banda_protegida_movida_max_mm)})` },
+            ...(o.dinamico ? [{ etiqueta: 'Contra los movimientos', valor: o.dinamico.interferencia_despues_mm
+                    ? `interferencia ${micras(Math.max(...Object.values(o.dinamico.interferencia_despues_mm)))}` : 'sin contraprueba',
+                fuente: `${o.dinamico.poses} poses del articulador; antes ${micras(Math.max(...Object.values(o.dinamico.interferencia_antes_mm)))}. `
+                    + `Montaje: ${o.dinamico.montaje}. Cóndilos: ${o.dinamico.condilos}`,
+                estado: ((o.dinamico.interferencia_despues_mm && Math.max(...Object.values(o.dinamico.interferencia_despues_mm)) <= 0.02) ? 'ok' : 'riesgo') as 'ok' | 'riesgo' }] : []),
+            { etiqueta: 'Fuente de las distancias', valor: o.objetivos?.fuente ? 'declarada' : '—', fuente: o.objetivos?.fuente },
+            ...(o.pendiente?.espesor_minimo ? [{ etiqueta: 'Espesor', valor: 'sin verificar', fuente: 'se mide en «Sólido», sobre la cáscara', estado: 'aviso' as const }] : []),
+        ],
+    };
+}
+
+/** Degradé continuo para los mapas: 0 rojo → amarillo → verde → 1 azul (recortado). Sin cortes: un corte sería un umbral. */
+function gradiente(t: number): [number, number, number] {
+    const x = Math.min(1, Math.max(0, t));
+    return x < 0.33 ? [0.95, 0.25 + 1.8 * x, 0.2] : x < 0.66 ? [0.95 - 2.2 * (x - 0.33), 0.85, 0.2 + 0.3 * (x - 0.33)] : [0.22, 0.85 - 1.0 * (x - 0.66), 0.3 + 2.0 * (x - 0.66)];
+}
+
+/** Las cotas del material para la cáscara. Cada una sale del fabricante o de la literatura: va con su fuente. */
+// Dos fuentes: el espesor mínimo lo da el fabricante del material; el espaciador, el margen, la rampa y la fresa no
+// están en sus instrucciones y los declara el profesional (o el protocolo del laboratorio).
+interface MaterialSolido { espaciador_um: number; margen_um: number; rampa_mm: number; espesor_mm: number; incremento_oclusal_mm: number; fresa_mm: number; fuente: string; fuente_espesor: string;
+    // la franja junto al margen (opcional): un mínimo propio en la curva que sube hasta el general; sin fuente no viaja
+    franja_min_mm?: number; franja_transicion_mm?: number; fuente_franja?: string }
+const MATERIAL_VACIO: MaterialSolido = { espaciador_um: 0, margen_um: 0, rampa_mm: 0, espesor_mm: 0, incremento_oclusal_mm: 0, fresa_mm: 0, fuente: '', fuente_espesor: '' };
+/** La fuente que recibe la cáscara: las dos o ninguna (vacía, la cáscara se niega y dice por qué). */
+const fuenteDelMaterial = (m: MaterialSolido) => m.fuente.trim() && m.fuente_espesor.trim()
+    ? `espesor mínimo: ${m.fuente_espesor.trim()} · espaciador, margen, rampa y fresa: ${m.fuente.trim()}` : '';
+
+/** El puente armado (`medir_puente`), tal cual lo midió el Motor: con un puente armado, «Sólido» lo juzga a él. */
+function resultadoDelPuente(m: PuenteMedido, pilares: readonly number[]): ResultadoPaso {
+    return {
+        aprueba: m.aprueba,
+        avisos: m.avisos,
+        cotas: [
+            ...(m.conectores ?? []).map((c) => ({ etiqueta: `Conector ${c.par[0]}-${c.par[1]}, lo más angosto`,
+                valor: c.minima_mm2 === undefined ? '—' : `${c.minima_mm2.toFixed(1)} mm²`,
+                fuente: `declarado ${c.declarada_mm2} mm²${c.cortado ? ' · CORTADO' : ''}`,
+                estado: (c.cortado || (c.minima_mm2 ?? 0) < c.declarada_mm2 ? 'riesgo' : 'ok') as 'riesgo' | 'ok' })),
+            ...(m.espesor?.min_mm != null ? [{ etiqueta: 'Espesor, lo más fino', valor: micras(m.espesor.min_mm),
+                fuente: `sobre el puente fusionado · mínimo ${micras(m.espesor.declarado_mm)} · ${m.espesor.bajo_minimo} puntos debajo`,
+                estado: (m.espesor.bajo_minimo ? 'riesgo' : 'ok') as 'riesgo' | 'ok' }] : []),
+            { etiqueta: 'Estanco', valor: m.estanco ? 'sí' : 'no',
+              fuente: m.volumen_mm3 ? `${m.volumen_mm3.toFixed(0)} mm³` : 'sin volumen: no se puede fabricar', estado: m.estanco ? 'ok' : 'riesgo' },
+            ...(m.antagonista?.penetracion_max_mm !== undefined ? [{ etiqueta: 'Antagonista', valor: micras(m.antagonista.penetracion_max_mm),
+                fuente: 'el puente entero contra la arcada de enfrente',
+                estado: (m.antagonista.penetracion_max_mm > 0.02 ? 'riesgo' : 'ok') as 'riesgo' | 'ok' }] : []),
+            ...(m.intrados ?? []).map((x) => ({ etiqueta: `Intradós del pilar ${pilares[x.pilar - 1] ?? x.pilar}`, valor: x.movido_max_mm === undefined ? '—' : `movido ${micras(x.movido_max_mm)}`,
+                fuente: x.no_corre ?? 'la fusión no tiene que tocar el asiento', estado: ((x.movido_max_mm ?? 1) > 0.005 ? 'riesgo' : 'ok') as 'riesgo' | 'ok' })),
+        ],
+    };
+}
+
+function resultadoDelSolido(s: SolidoMedido | null, hayCorona: boolean, calculando: boolean, error: string | null, carilla = false): ResultadoPaso {
+    if (!hayCorona) {
+        return { aprueba: false, cotas: [], avisos: ['Todavía no hay corona ni margen. El sólido se arma sobre la corona colocada (o, la carilla, sobre el Pre-Op) y el margen.'] };
+    }
+    if (error) return { aprueba: false, cotas: [], avisos: [error] };
+    if (!s) {
+        return { aprueba: false, cotas: [], avisos: [calculando ? 'Armando el sólido…'
+            : 'Cargá las cotas del material con su fuente y tocá «Generar sólido».'] };
+    }
+    const c = s.cemento;
+    const aud = s.auditoria_apex ?? {};
+    return {
+        aprueba: s.aprueba,
+        avisos: s.avisos,
+        cotas: [
+            ...(c ? [{ etiqueta: 'Cemento REAL, mediana', valor: micras(c.mediana_mm),
+                fuente: `${micras(c.p10_mm)}–${micras(c.p90_mm)} (p10–p90) sobre ${c.puntos} puntos del muñón; declarado ${micras(c.declarado_mm)}`,
+                estado: (Math.abs(c.mediana_mm - c.declarado_mm) > 0.02 ? 'aviso' : 'ok') as 'aviso' | 'ok' }] : []),
+            { etiqueta: carilla ? 'Tallado adentro de la carilla' : 'Muñón adentro de la corona', valor: `${(s.penetracion_pct ?? 0).toFixed(2)} %`,
+              fuente: carilla ? 'puntos de la preparación que penetran el material: la carilla no asienta'
+                  : 'puntos del muñón que penetran el material: la corona no asienta',
+              estado: (s.penetracion_pct ?? 0) > 0.5 ? 'riesgo' : 'ok' },
+            { etiqueta: 'Estanca', valor: s.estanca ? 'sí' : 'no',
+              fuente: s.volumen_mm3 ? `${s.volumen_mm3.toFixed(1)} mm³` : 'sin volumen: no se puede fabricar',
+              estado: s.estanca ? 'ok' : 'riesgo' },
+            ...(s.espesor ? [{ etiqueta: 'Espesor mínimo', valor: micras(s.espesor.min_mm),
+                fuente: `lejos del margen, contra ${micras(s.espesor.declarado_mm)} del material${s.espesor.incremento_oclusal_mm ? ` (+${micras(s.espesor.incremento_oclusal_mm)} en el tercio oclusal o incisal)` : ''}; ${s.espesor.bajo_minimo} de ${s.espesor.puntos} puntos por debajo${s.espesor.eje_largo ? `; el tercio incisal cortado por el eje largo de ${s.espesor.eje_largo.origen}` : ''}`,
+                estado: (s.espesor.bajo_minimo ? 'riesgo' : 'ok') as 'riesgo' | 'ok' }] : []),
+            ...(s.espesor?.franja_margen ? [{ etiqueta: 'Espesor junto al margen', valor: micras(s.espesor.franja_margen.min_mm ?? 0),
+                fuente: `desde la rampa hasta ${s.espesor.franja_margen.transicion_mm.toFixed(1).replace('.', ',')} mm de la curva, contra ${micras(s.espesor.franja_margen.minimo_mm)} en el margen que sube hasta el general (${s.espesor.franja_margen.fuente}); ${s.espesor.franja_margen.bajo_minimo} de ${s.espesor.franja_margen.puntos} puntos por debajo`,
+                estado: (s.espesor.franja_margen.bajo_minimo ? 'riesgo' : 'ok') as 'riesgo' | 'ok' }] : []),
+            ...(s.lugar_corona ? [{ etiqueta: 'Lugar del muñón al antagonista', valor: `${s.lugar_corona.min_mm.toFixed(2)} mm`,
+                fuente: `el punto más justo, donde rige el mínimo: el material pide ahí ${s.lugar_corona.pide_mm.toFixed(2)} (cemento más espesor)${s.lugar_corona.puntos_cortos ? `; falta en ${s.lugar_corona.puntos_cortos} puntos` : ''}`,
+                estado: (s.lugar_corona.puntos_cortos ? 'aviso' : 'ok') as 'aviso' | 'ok' }] : []),
+            ...(s.antagonista?.penetracion_max_mm !== undefined ? [{ etiqueta: 'Antagonista, después de la cáscara',
+                valor: s.antagonista.penetracion_max_mm > 0.005 ? `se mete ${micras(s.antagonista.penetracion_max_mm)}` : 'sin penetrar',
+                fuente: `el piso de espesor empuja la superficie hacia arriba; ${(s.antagonista.contacto_mm2 ?? 0).toFixed(1)} mm² en contacto`,
+                estado: (s.antagonista.penetracion_max_mm > 0.02 ? 'aviso' : 'ok') as 'aviso' | 'ok' }] : []),
+            ...(s.cierre_margen ? [{ etiqueta: 'Cierre al margen, máximo', valor: micras(s.cierre_margen.max_mm),
+                fuente: `de la curva del margen a la superficie del sólido, cada 0,1 mm; p95 ${micras(s.cierre_margen.p95_mm)}`,
+                estado: (s.cierre_margen.max_mm > 0.2 ? 'riesgo' : 'ok') as 'riesgo' | 'ok' }] : []),
+            { etiqueta: 'Auditoría de la cáscara', valor: aud.valida_para_produccion === false ? 'no apta' : 'apta',
+              fuente: aud.aviso || (aud.eje_corregido ? 'corrigió el eje de inserción para cubrir el muñón' : 'muñón cubierto entero'),
+              estado: aud.valida_para_produccion === false ? 'riesgo' : 'ok' },
+            { etiqueta: 'Fuente de las cotas', valor: s.fuente_parametros ? 'declarada' : '—', fuente: s.fuente_parametros },
+        ],
+    };
+}
+
+/**
+ * Los pasos que todavía no hablan con el Motor NO muestran números. Antes mostraban los de las corridas de prueba
+ * (formas sintéticas o la arcada de figshare), en verde y con `aprueba: true`: se podían «confirmar» con datos que
+ * no eran del caso (auditoría del 25/10/2026). Un campo vacío se ve; un número prestado, no.
+ */
+/** Las medidas de la base del modelo: dependen de la impresora y del laboratorio, van con su fuente. */
+interface BaseModelo { altura_total_mm: number; altura_minima_base_mm: number; hueco: boolean; espesor_pared_mm: number; drenaje_mm: number; fuente: string; tapar_grandes: boolean }
+const BASE_VACIA: BaseModelo = { altura_total_mm: 0, altura_minima_base_mm: 0, hueco: false, espesor_pared_mm: 0, drenaje_mm: 0, fuente: '', tapar_grandes: false };
+
+/** Las cotas del troquel: dependen de la impresora (holgura) y del laboratorio. Con base debajo, van pines. */
+interface CotasTroquel {
+    holgura_mm: number; dejar_base_mm: number; fuente: string; pin_diametro_mm: number; pin_holgura_mm: number; pin_fuente: string;
+    conicidad_grados: number; conicidad_alto_mm: number; dinamica_mm: number; dinamica_desde_mm: number; dinamica_hasta_mm: number;
+    zanja_ancho_mm: number; zanja_profundidad_mm: number;
+    holgura_vertical_mm: number; repisa_ancho_mm: number; repisa_bajo_cuello_mm: number;
+    ranuras: number; ranura_profundidad_mm: number; ranura_alto_mm: number;
+    friccion_barras: number; friccion_ancho_mm: number; friccion_holgura_mm: number; friccion_desde_mm: number; friccion_hasta_mm: number;
+}
+const TROQUEL_VACIO: CotasTroquel = {
+    holgura_mm: 0, dejar_base_mm: 0, fuente: '', pin_diametro_mm: 0, pin_holgura_mm: 0, pin_fuente: '',
+    conicidad_grados: 0, conicidad_alto_mm: 0, dinamica_mm: 0, dinamica_desde_mm: 0, dinamica_hasta_mm: 10, zanja_ancho_mm: 0, zanja_profundidad_mm: 0,
+    holgura_vertical_mm: 0, repisa_ancho_mm: 0, repisa_bajo_cuello_mm: 0, ranuras: 0, ranura_profundidad_mm: 0, ranura_alto_mm: 0,
+    friccion_barras: 0, friccion_ancho_mm: 0, friccion_holgura_mm: 0, friccion_desde_mm: 0, friccion_hasta_mm: 0,
+};
+
+/** Lo que midió el Motor del troquel, para sumar al resultado del paso. */
+function cotasDelTroquel(t: TroquelCortado): ResultadoPaso['cotas'] {
+    const i = t.info, p = t.pines, z = t.piezas;
+    return [
+        ...Object.entries(z ?? {}).filter(([k]) => k.startsWith('troquel')).map(([k, q]) => ({
+            etiqueta: k === 'troquel' ? 'Troquel' : `Troquel del ${k.split('_')[1]}`, valor: `${q.componentes} pieza(s)`,
+            fuente: `${q.volumen_mm3.toFixed(0)} mm³ · ${q.aristas_borde} aristas de borde`,
+            estado: (q.componentes === 1 && !q.aristas_borde ? 'ok' : 'riesgo') as 'ok' | 'riesgo' })),
+        ...(t.separaciones ?? []).map((sp) => ({ etiqueta: `Entre troqueles ${sp.troqueles.join(' y ')}`, valor: `${sp.separacion_mm.toFixed(2)} mm`,
+            fuente: `pared ${sp.pared_mm.toFixed(2)} mm después de las holguras`, estado: (sp.pared_mm > 0 ? 'ok' : 'riesgo') as 'ok' | 'riesgo' })),
+        ...(i ? [{ etiqueta: 'Alojamiento', valor: i.alojamiento_entero ? 'entero' : 'partido', fuente: `${(100 * i.fraccion_suelta).toFixed(2)} % suelto`,
+                estado: (i.alojamiento_entero ? 'ok' : 'riesgo') as 'ok' | 'riesgo' },
+            { etiqueta: 'Entra de una manera', valor: i.indexa.indexa ? 'sí' : 'no', fuente: `girado coincide ${(100 * i.indexa.coincidencia_al_girar).toFixed(0)} %`,
+                estado: (i.indexa.indexa ? 'ok' : 'riesgo') as 'ok' | 'riesgo' },
+            { etiqueta: 'Holgura', valor: `${Math.round(i.holgura_mm * 1000)} µm`, fuente: i.fuente },
+            ...(i.conicidad_grados ? [{ etiqueta: 'Eje cónico', valor: `${i.conicidad_grados}° por lado`, fuente: `desde el cuello (${i.cuello_mm?.toFixed(1)} mm)` }] : []),
+            ...(i.zanja ? [{ etiqueta: 'Zanja', valor: `${i.zanja.ancho_mm} × ${i.zanja.profundidad_mm} mm`, fuente: `${i.zanja.volumen_mm3.toFixed(1)} mm³ sacados por fuera del margen` }] : []),
+            ...(i.repisa ? [{ etiqueta: 'Repisa', valor: `asiento ${i.repisa.asiento_mm.toFixed(2)} mm`, fuente: `hombro de ${i.repisa.hombro_mm2.toFixed(1)} mm² a ${i.repisa.bajo_cuello_mm} mm bajo el cuello` }] : []),
+            ...(i.friccion ? [{ etiqueta: 'Barras de fricción', valor: `${i.friccion.barras_con_material} de ${i.friccion.barras} · ${i.friccion.ancho_mm} mm`,
+                fuente: `hueco ${i.friccion.holgura_pedida_mm} mm entre ${i.friccion.desde_mm} y ${i.friccion.hasta_mm} mm bajo el cuello · ${i.friccion.volumen_mm3.toFixed(1)} mm³`,
+                estado: (i.friccion.barras_con_material === i.friccion.barras ? 'ok' : 'riesgo') as 'ok' | 'riesgo' }] : []),
+            ...(i.base_bajo_troquel_mm > 0 && i.holgura_vertical_mm != null ? [{ etiqueta: 'Holgura bajo el piso', valor: `${Math.round(i.holgura_vertical_mm * 1000)} µm`, fuente: i.fuente }] : [])] : []),
+        ...(p ? [{ etiqueta: 'Pines', valor: `${p.cantidad} · Ø ${p.diametros_mm.join(' / ')} mm`, fuente: `${p.altura_mm} mm de base · ${p.troquel_en_una_pieza ? 'pegados al troquel' : 'SUELTOS'}`,
+            estado: (p.troquel_en_una_pieza ? 'ok' : 'riesgo') as 'ok' | 'riesgo' }] : []),
+        ...(p?.ranuras ? [{ etiqueta: 'Ranuras del pin', valor: `${p.ranuras.cantidad} × ${p.ranuras.alto_mm} mm`, fuente: `${p.ranuras.profundidad_mm} mm de hondo · ${p.ranuras.volumen_mm3.toFixed(1)} mm³` }] : []),
+    ];
+}
+
+/** El modelo imprimible, tal cual lo midió el Motor. */
+function resultadoDelModelo(m: ModeloImprimible | null, hayArcada: boolean, calculando: boolean, error: string | null): ResultadoPaso {
+    if (!hayArcada) return { aprueba: false, cotas: [], avisos: ['Todavía no hay arcada abierta.'] };
+    if (error) return { aprueba: false, cotas: [], avisos: [error] };
+    if (!m) return { aprueba: false, cotas: [], avisos: [calculando ? 'Armando el modelo…' : 'Cargá las medidas de la base con su fuente y tocá «Armar modelo».'] };
+    const v = m.validacion, i = m.info;
+    return {
+        aprueba: m.aprueba,
+        avisos: m.avisos,
+        cotas: [
+            ...(v ? [{ etiqueta: 'Estanco', valor: !v.aristas_borde && !v.aristas_no_manifold ? 'sí' : 'no',
+                fuente: `${v.aristas_borde} aristas de borde, ${v.aristas_no_manifold} no-manifold (validar_malla)`,
+                estado: (!v.aristas_borde && !v.aristas_no_manifold ? 'ok' : 'riesgo') as 'ok' | 'riesgo' },
+                { etiqueta: 'Piezas', valor: String(v.componentes), fuente: 'se imprime una sola', estado: (v.componentes === 1 ? 'ok' : 'riesgo') as 'ok' | 'riesgo' }] : []),
+            ...(i ? [{ etiqueta: 'Base', valor: `${i.altura_base_mm.toFixed(1)} mm`, fuente: `total ${i.altura_total_mm} mm sobre un escaneo de ${i.alto_escaneo_mm.toFixed(1)} mm · grilla ${i.paso_mm} mm` },
+                { etiqueta: 'Volumen', valor: `${((i.hueco ? i.volumen_hueco_mm3 ?? 0 : i.volumen_macizo_mm3) / 1000).toFixed(1)} cm³`,
+                  fuente: i.hueco ? `hueco: ${i.ahorro_pct} % menos que macizo · ${i.drenajes_perforados} drenajes en ${i.bolsas_de_cavidad} bolsas` : 'macizo' }] : []),
+            { etiqueta: 'Agujeros tapados', valor: String(m.agujeros_tapados ?? 0), fuente: 'del escaneo, con abanico plano (hasta 200 aristas)',
+              estado: ((m.agujeros_tapados ?? 0) ? 'aviso' : 'ok') as 'aviso' | 'ok' },
+            ...(m.agujeros_grandes?.length ? [{ etiqueta: 'Agujeros grandes tapados', valor: String(m.agujeros_grandes.length),
+                fuente: m.agujeros_grandes.map((g) => `${g.area_mm2} mm² inventados`).join(' · '), estado: 'aviso' as const }] : []),
+            ...(m.arriba ? [{ etiqueta: 'Arriba', valor: m.arriba.de_donde.includes('confirmado') ? 'confirmado' : 'sin confirmar', fuente: m.arriba.de_donde }] : []),
+            { etiqueta: 'Fuente de la base', valor: i?.fuente ? 'declarada' : '—', fuente: i?.fuente ?? '' },
+        ],
+    };
+}
+
+/** Lo que el pedido lleva además de la malla: el material de la lista del Motor; color y detalle, texto libre. */
+interface PedidoLab { material: string; color: string; detalle_material: string }
+
+/** El caso para el laboratorio, tal cual lo escribió el Motor. */
+function resultadoDelEnvio(c: CasoEnviado | null, enviando: boolean, error: string | null): ResultadoPaso {
+    if (error) return { aprueba: false, cotas: [], avisos: [error] };
+    if (!c) return { aprueba: false, cotas: [], avisos: [enviando ? 'Armando el caso…' : 'Elegí el material del pedido y tocá «Armar el caso».'] };
+    return {
+        aprueba: c.aprueba,
+        avisos: c.avisos,
+        cotas: c.aprueba ? [
+            { etiqueta: 'Carpeta', valor: c.destino?.split('/').pop() ?? '—', fuente: c.destino ?? '' },
+            { etiqueta: 'Archivos', valor: String(c.archivos?.length ?? 0), fuente: (c.archivos ?? []).join(' · ') },
+            { etiqueta: 'Restauración', valor: `${c.triangulos ?? '—'} triángulos`,
+              fuente: c.volumen_mm3 != null ? `${c.volumen_mm3.toFixed(1)} mm³ · la malla que midió «Sólido»` : 'la malla que midió «Sólido»' },
+        ] : [],
+    };
+}
+
+/** La barra de abajo: los criterios del portón, con lo que miden «Sólido» y «Enviar». Vacíos hasta entonces. Con un
+ *  puente armado manda SU medida (`medir_puente`): es lo que sale por «Enviar», no la corona del último pilar. */
+function porton(s: SolidoMedido | null, env: CasoEnviado | null, p: PuenteMedido | null = null): { t: string; v: string; d: string; ok: boolean | null }[] {
+    if (p) {
+        const pe = p.espesor;
+        return [
+            env?.presupuesto_mm != null
+                ? { t: 'Presupuesto', v: micras(env.presupuesto_mm), ok: true, d: 'Lo entregado contra lo que midió el puente, leyendo de vuelta el STL escrito: sólo el redondeo.' }
+                : { t: 'Presupuesto', v: '—', d: 'Lo entregado contra lo diseñado. Se mide en «Enviar», al escribir el caso.', ok: null },
+            pe?.min_mm != null ? { t: 'Pared mínima', v: micras(pe.min_mm), ok: pe.bajo_minimo === 0,
+                  d: `El puente fusionado contra los ${micras(pe.declarado_mm)} del material; ${pe.bajo_minimo} puntos por debajo.` }
+              : { t: 'Pared mínima', v: '—', d: pe?.no_corre ?? 'Espesor del puente: se mide al armarlo.', ok: null },
+            { t: 'Fresable', v: '—', d: 'Material que la fresa no puede sacar del intradós. Todavía no se calcula.', ok: null },
+            p.estanco !== undefined ? { t: 'Estanca', v: p.estanco ? 'sí' : 'no', ok: p.estanco, d: 'El puente fusionado: 0 aristas de borde, 0 no-manifold.' }
+              : { t: 'Estanca', v: '—', d: 'Se mide al armar el puente.', ok: null },
+        ];
+    }
+    const e = s?.espesor;
+    return [
+        env?.presupuesto_mm != null
+            ? { t: 'Presupuesto', v: micras(env.presupuesto_mm), ok: true, d: 'Lo entregado contra lo que midió «Sólido», leyendo de vuelta el STL escrito: sólo el redondeo.' }
+            : { t: 'Presupuesto', v: '—', d: 'Lo entregado contra lo diseñado. Se mide en «Enviar», al escribir el caso.', ok: null },
+        e ? { t: 'Pared mínima', v: micras(e.min_mm), ok: e.bajo_minimo === 0,
+              d: `Lejos del margen, contra los ${micras(e.declarado_mm)} del material; ${e.bajo_minimo} puntos por debajo.` }
+          : { t: 'Pared mínima', v: '—', d: 'Espesor mínimo contra el del material. Se calcula en «Sólido».', ok: null },
+        { t: 'Fresable', v: '—', d: 'Material que la fresa no puede sacar del intradós. Todavía no se calcula.', ok: null },
+        s?.estanca !== undefined ? { t: 'Estanca', v: s.estanca ? 'sí' : 'no', ok: s.estanca, d: '0 aristas de borde, 0 no-manifold: lo que un laminador o una fresadora puede leer.' }
+          : { t: 'Estanca', v: '—', d: '0 aristas de borde, 0 no-manifold. Se calcula en «Sólido».', ok: null },
+    ];
+}
+
+const CORONA_DEMO = '/coronas/corona_16.drc';
+/** Cuánto inclina el eje de la carilla cada toque de flecha. No es una cota clínica: es el paso de la herramienta. */
+const PASO_EJE = 2;
+/** Cuánto se levanta el troquel en la vista para mirarlo afuera del alojamiento. Sólo la vista: no es una medida. */
+const SEPARACION_TROQUEL_MM = 10;
+
+/** El tono de cada paso (RGB, para `--tono`): sólo decora el ícono. Lejos del verde, el ámbar y el rojo, que son estado. */
+const TONO: Record<string, string> = {
+    caso: '14 165 233', margen: '139 92 246', corona: '37 99 235', oclusion: '6 182 212',
+    solido: '99 102 241', modelo: '219 39 119', enviar: '13 61 158',
+};
+
+/**
+ * El catálogo, leído como resultado de paso. **No se reescribe ningún texto del módulo**: los
+ * avisos por archivo se muestran al lado del archivo, y acá van sólo las cuentas y el aviso
+ * general que devuelve `catalogar`.
+ */
+function resultadoDelCaso(c: Catalogo | null): ResultadoPaso | null {
+    if (!c) return null;
+    const propuestas = c.identificadas.filter((p) => p.origen === 'propuesta');
+    const sinResolver = c.sin_identificar.length + c.ambiguedades.length;
+    return {
+        aprueba: sinResolver === 0,
+        esPropuesta: propuestas.length > 0,
+        avisos: c.aviso ? [c.aviso] : [],
+        cotas: [
+            { etiqueta: 'Identificadas', valor: String(c.identificadas.length),
+              fuente: 'piezas_caso.catalogar', estado: 'ok' },
+            { etiqueta: 'Propuestas por geometría', valor: String(propuestas.length),
+              fuente: 'el nombre no dijo nada; la geometría sugirió',
+              estado: propuestas.length ? 'aviso' : 'ok' },
+            { etiqueta: 'Sin identificar', valor: String(c.sin_identificar.length),
+              fuente: 'piezas_caso.catalogar',
+              estado: c.sin_identificar.length ? 'riesgo' : 'ok' },
+            { etiqueta: 'Ambigüedades', valor: String(c.ambiguedades.length),
+              fuente: 'dos archivos para el mismo lugar; no se elige',
+              estado: c.ambiguedades.length ? 'riesgo' : 'ok' },
+            { etiqueta: 'Geometría contrastada', valor: c.veto_corrido ? 'sí' : 'no',
+              fuente: c.veto_corrido ? 'se midió cada malla y se contrastó contra el nombre'
+                  : undefined,
+              estado: c.veto_corrido ? 'ok' : 'aviso' },
+        ],
+    };
+}
+
+/** Un número con su unidad, en castellano: 0,103 mm sale como «103 µm». */
+const micras = (mm: number) => `${(mm * 1000).toLocaleString('es-AR', {
+    maximumFractionDigits: mm * 1000 < 10 ? 1 : 0 })} µm`;
+
+/**
+ * El margen, leído como resultado de paso. Los avisos son los que compone el Motor con sus
+ * propios umbrales —`TOLERANCIA_MM`, `AVISO_CORRIMIENTO_MM`—; acá no se reescribe ninguno.
+ */
+function resultadoDelMargen(
+    g: Margen | null, clics: number, hayMalla: boolean, calculando: boolean,
+): ResultadoPaso {
+    const apex = g?.procedencia?.metodo === 'apex';
+    if (!hayMalla) {
+        return { aprueba: false, cotas: [], avisos: [
+            'No hay ninguna malla abierta. Volvé a «Caso» y elegí el archivo sobre el que se '
+            + 'traza el margen: la curva es una geodésica sobre esa superficie, así que sin '
+            + 'superficie no hay curva.'] };
+    }
+    if (!g) {
+        return {
+            aprueba: false, cotas: [],
+            avisos: [calculando ? 'Calculando la curva…'
+                : `Marcá los puntos de terminación haciendo clic sobre la malla. Van ${clics}; `
+                  + 'con tres ya se puede cerrar la curva.'],
+        };
+    }
+    if (!g.separacion) {
+        // Un clic quedó lejos de todo vértice y el Motor no engancha a ciegas. El aviso es
+        // suyo; lo que agrega la pantalla es dónde: el anclaje culpable va pintado en rojo.
+        return {
+            aprueba: false, avisos: g.avisos,
+            cotas: g.distancia_mm === undefined ? [] : [
+                { etiqueta: `Anclaje ${(g.clic_rechazado ?? 0) + 1}, marcado en rojo`,
+                  valor: `${g.distancia_mm.toFixed(2)} mm del vértice más cercano`,
+                  fuente: 'por encima de 1 mm no se engancha: sería inventar otro punto',
+                  estado: 'riesgo' },
+            ],
+        };
+    }
+    const s = g.separacion;
+    const c = g.suavizado?.corrimiento_max_mm;
+    return {
+        aprueba: g.aprueba,
+        avisos: g.avisos,
+        cotas: [
+            { etiqueta: 'Se despega de la malla', valor: micras(s.max_mm),
+              fuente: 'medido contra el triángulo más cercano, no contra el vértice',
+              estado: s.dentro_tolerancia ? 'ok' : 'riesgo' },
+            { etiqueta: 'Largo', valor: `${(g.largo_mm ?? 0).toFixed(1)} mm`,
+              fuente: apex ? 'spline de Apex DentalCraft (Catmull-Rom cerrada, proyectada a la superficie)'
+                  : 'EdgeFlipGeodesicSolver / geometry-central' },
+            { etiqueta: 'Anclajes', valor: String(g.anclajes.length),
+              fuente: 'puestos a mano sobre la malla' },
+            apex
+                ? { etiqueta: 'Anclajes a la superficie', valor: micras(g.enganche_max_mm ?? 0),
+                    fuente: 'cada clic se proyecta a la malla (con imán, a la cresta cervical cercana)',
+                    estado: (g.enganche_max_mm ?? 0) > 0.2 ? 'aviso' : 'ok' }
+                : { etiqueta: 'Se movieron al enganchar', valor: micras(g.enganche_max_mm ?? 0),
+                    fuente: 'del clic al vértice más cercano; por encima de 1 mm no se engancha',
+                    estado: (g.enganche_max_mm ?? 0) > 0.2 ? 'aviso' : 'ok' },
+            ...(apex ? [] : [{ etiqueta: 'Corrimiento del suavizado',
+              valor: c === undefined ? '—' : micras(c),
+              fuente: c === undefined ? undefined
+                  : 'Taubin λ=0,5 μ=−0,53; mide el temblor del trazo, no el suavizado',
+              estado: (g.suavizado?.aviso_corrimiento ? 'aviso' : 'ok') as 'aviso' | 'ok' }]),
+            { etiqueta: 'Quiebre máximo', valor: `${(g.quiebre?.max ?? 0).toFixed(0)}°`,
+              fuente: 'remuestreado cada 0,5 mm: punto a punto sólo mide el zigzag de las aristas' },
+            { etiqueta: 'Se cruza', valor: g.autocruces ? `${g.autocruces} ${g.autocruces > 1 ? 'veces' : 'vez'}` : 'no',
+              fuente: 'vista desde su eje; rulos de menos de 1 mm no cuentan (festoneado visto de canto)',
+              estado: g.autocruces ? 'riesgo' : 'ok' },
+        ],
+    };
+}
+
+/** La corona, leída como resultado de paso. Los avisos son los del Motor. */
+function resultadoDeLaCorona(
+    c: Corona | null, hayMargen: boolean, calculando: boolean, hayAntagonista = true,
+): ResultadoPaso {
+    if (!hayMargen) {
+        return { aprueba: false, cotas: [], avisos: [
+            'Todavía no hay margen confirmado. La corona se coloca sobre la curva de '
+            + 'terminación: sin ella no hay dónde ponerla ni de qué tamaño.'] };
+    }
+    // sin la arcada de enfrente la corona no se pide (es lo único que dice hacia dónde es oclusal): antes el cartel
+    // quedaba vacío (demo de implantes sin inferior, 11/12)
+    if (!c && !hayAntagonista) return { aprueba: false, cotas: [], avisos: [
+        'Falta la arcada de enfrente: es lo único que dice hacia dónde es oclusal y hasta dónde llega la corona. '
+        + 'Agregala en «Caso» (escaneo del antagonista o un registro de mordida con las dos arcadas).'] };
+    if (!c) return { aprueba: false, cotas: [], avisos: [calculando ? 'Colocando…' : ''] };
+    if (c.escala === undefined) return { aprueba: false, cotas: [], avisos: c.avisos };
+    return {
+        aprueba: c.aprueba,
+        avisos: c.avisos,
+        cotas: [
+            { etiqueta: 'Pieza', valor: String(c.fdi),
+              fuente: (c.fdi ?? 0) > 30 ? 'biblioteca LXT (inferior, 31–48; uso libre, cedida por un colega)' : 'biblioteca propia, coronas FDI 11–27' },
+            c.escalas
+                ? { etiqueta: 'Escala MD · VL · OG', valor: `×${c.escalas.md.toFixed(2)} · ×${c.escalas.vl.toFixed(2)} · ×${c.escalas.og.toFixed(2)}`,
+                    fuente: 'MD por los contactos de los vecinos, VL por el margen, OG hasta el antagonista. El OG va contra '
+                        + 'el alto de la pieza de biblioteca, que es más alta que una corona clínica: ×0,5 no es una corona chata' }
+                : { etiqueta: 'Escala', valor: `×${(c.escala).toFixed(2)}`, fuente: 'media de las escalas por eje' },
+            { etiqueta: 'Ajuste cervical, máximo', valor: micras(c.ajuste_cervical_mm ?? 0),
+              fuente: `contra ${micras(c.ajuste_cervical_antes_mm ?? 0)} antes de adaptar`,
+              estado: (c.ajuste_cervical_mm ?? 1) > 0.2 ? 'riesgo' : 'ok' },
+            { etiqueta: '… p95 y medio',
+              valor: `${micras(c.ajuste_cervical_p95_mm ?? 0)} · `
+                  + `${micras(c.ajuste_cervical_medio_mm ?? 0)}`,
+              fuente: `sobre ${c.sectores_medidos} de 72 sectores con pared a la altura del `
+                  + 'margen; el máximo suele ser un sector suelto' },
+            { etiqueta: 'Oclusal tocada', valor: micras(c.desplazamiento_oclusal_mm ?? 0),
+              fuente: 'la adaptación es sólo cervical: la anatomía oclusal no depende de dónde '
+                  + 'termina la preparación',
+              estado: (c.desplazamiento_oclusal_mm ?? 1) <= 0.01 ? 'ok' : 'riesgo' },
+            { etiqueta: 'Giro declarado',
+              valor: c.giro_declarado ? `${c.giro_grados}°` : 'no',
+              fuente: c.giro_declarado ? 'lo eligió una persona' : undefined,
+              estado: c.giro_declarado ? 'ok' : 'aviso' },
+        ],
+    };
+}
+
+interface Props { onCerrar?: () => void }
+
+export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
+    const [activo, setActivo] = useState<PasoCadId>('caso');
+    const [reportando, setReportando] = useState(false);
+    const [listos, setListos] = useState<Set<PasoCadId>>(new Set());
+    // El tour se ofrece solo la primera vez; después vuelve con el botón «Guía».
+    const [tour, setTour] = useState<ModoTour>(() => (localStorage.getItem(TOUR_VISTO) ? null : 'bienvenida'));
+    const cambiarTour = (m: ModoTour) => { localStorage.setItem(TOUR_VISTO, '1'); setTour(m); };
+
+    const [capacidades, setCapacidades] = useState<Capacidades | null>(null);
+    const [motorCaido, setMotorCaido] = useState<string | null>(null);
+    // La carpeta se recuerda: en desarrollo se escribe la misma ruta veinte veces por día.
+    const [carpeta, setCarpeta] = useState(() => localStorage.getItem('cad.carpeta') ?? '');
+    // el tema del estudio: claro de día, oscuro para el gabinete con luz baja; se recuerda entre sesiones
+    const [oscuro, setOscuro] = useState(() => localStorage.getItem('cad.tema') === 'oscuro');
+    useEffect(() => { localStorage.setItem('cad.tema', oscuro ? 'oscuro' : 'claro'); }, [oscuro]);
+    const [catalogo, setCatalogo] = useState<Catalogo | null>(null);
+    const [errorCaso, setErrorCaso] = useState<string | null>(null);
+    const [leyendo, setLeyendo] = useState(false);
+    const [abierta, setAbierta] = useState<PiezaCaso | null>(null);
+    const [malla, setMalla] = useState<MallaAbierta | null>(null);
+    const [clics, setClics] = useState<[number, number, number][]>([]);
+    /** El margen que trae el proyecto de otro CAD para el escaneo abierto: se valida igual que uno trazado a mano;
+     *  en cuanto se marcan anclajes, manda lo marcado. */
+    const [margenProyecto, setMargenProyecto] = useState<{ archivo: string; puntos: number[][] } | null>(null);
+    const [margen, setMargen] = useState<Margen | null>(null);
+    const [trazando, setTrazando] = useState(false);
+    const [errorMargen, setErrorMargen] = useState<string | null>(null);
+    // El método de la curva. Apex por defecto: medido en el banco de 98 preparaciones (docs/general-apex.md, fase 1),
+    // su spline sobre la superficie da menos de la mitad de error que la geodésica. La geodésica queda para comparar.
+    const [metodo, setMetodo] = useState<'apex' | 'geodesica'>('apex');
+    /** El controlador de Apex sobre la malla de trabajo abierta, y para qué malla es (cambia al abrir otra). */
+    const controlador = useRef<{ malla: string; c: ControladorMargen } | null>(null);
+    const [controladorListo, setControladorListo] = useState<string | null>(null);
+    const [biblioteca, setBiblioteca] = useState<Biblioteca | null>(null);
+    const [fdi, setFdi] = useState(16);
+    // `null` es «nadie lo declaró», y no es lo mismo que 0: con el giro equivocado las
+    // cúspides caen donde no van, así que un 0 por defecto sería elegir por el profesional.
+    const [giro, setGiro] = useState<number | null>(null);
+    const [corona, setCorona] = useState<Corona | null>(null);
+    const antagonistaCargado = useRef(new Set<string>());
+    // la copia para VER de cada antagonista abierto (ruta → .drc): el lienzo lo dibuja desde «Corona»
+    const [antagonistaVista, setAntagonistaVista] = useState<Record<string, string>>({});
+    const [colocando, setColocando] = useState(false);
+    // LOS CONTACTOS MARCADOS A MANO: mandan sobre los deducidos. Con los dientes soldados en el contacto el escaneo no
+    // tiene cara proximal y el Motor no lo encuentra (012_21); se marcan con un clic sobre el vecino.
+    const [contactosMano, setContactosMano] = useState<{ mesial?: number[]; distal?: number[] }>({});
+    const [marcandoContacto, setMarcandoContacto] = useState<'mesial' | 'distal' | null>(null);
+    // lo declarado a mano es de ESTA pieza sobre ESTE margen: el giro del 14 no es el del 16
+    useEffect(() => { setContactosMano({}); setMarcandoContacto(null); setGiro(null); }, [malla, margen, fdi]);
+    // EL SÓLIDO: la cáscara de Apex sobre la corona, medida por el Motor. El material se recuerda en esta computadora.
+    // los materiales de Apex, como borrador: se cargan sin fuente (Apex no la da) y la cáscara se niega hasta declararla
+    const [presets, setPresets] = useState<{ nombre: string; espaciador_mm: number; margen_mm: number; rampa_mm: number;
+        espesor_mm: number; espesor_carilla_mm: number; fresa_mm: number; conector_mm2: number; descripcion: string }[]>([]);
+    useEffect(() => { void geometria().then((rs) => setPresets(JSON.parse(rs.materiales_apex()))); }, []);
+    const [material, setMaterial] = useState<MaterialSolido>(() => {
+        try { return { ...MATERIAL_VACIO, ...JSON.parse(localStorage.getItem('cad.material') ?? '{}') }; } catch { return MATERIAL_VACIO; }
+    });
+    useEffect(() => { try { localStorage.setItem('cad.material', JSON.stringify(material)); } catch { /* sin almacenamiento */ } }, [material]);
+    // LA OCLUSIÓN: la corona llevada a contacto con el antagonista y los vecinos. Las distancias se recuerdan.
+    const [distancias, setDistancias] = useState<DistanciasOclusion>(() => {
+        try { return { ...DISTANCIAS_VACIAS, ...JSON.parse(localStorage.getItem('cad.oclusion') ?? '{}') }; } catch { return DISTANCIAS_VACIAS; }
+    });
+    useEffect(() => { try { localStorage.setItem('cad.oclusion', JSON.stringify(distancias)); } catch { /* sin almacenamiento */ } }, [distancias]);
+    const [oclusion, setOclusion] = useState<Oclusion | null>(null);
+    const [ajustando, setAjustando] = useState(false);
+    // ajustar también contra los movimientos del articulador (los valores son los del panel «Articulador virtual»)
+    const [conMovimientos, setConMovimientos] = useState(false);
+    // con una corona nueva en la arcada de enfrente: quién se recorta (el Motor la toma sola si ya se ajustó)
+    const [modoEnfrentadas, setModoEnfrentadas] = useState<'esta' | 'mitad' | 'la otra'>('esta');
+    // el lado donde va un póntico (pilar de puente): no hay vecino que tocar, aunque del otro lado del hueco haya algo
+    const [sinVecino, setSinVecino] = useState<'' | 'mesial' | 'distal'>('');
+    const [errorOclusion, setErrorOclusion] = useState<string | null>(null);
+    const [solido, setSolido] = useState<SolidoMedido | null>(null);
+    // qué se diseña sobre la pieza de «Oclusión»: la corona (cáscara de Apex) o la carilla (`Geometria/src/carilla.rs`)
+    const [tipo, setTipo] = useState<'corona' | 'carilla' | 'incrustacion' | 'onlay'>('corona');
+    // la incrustación y el onlay siguen el camino de la corona (pieza de biblioteca, oclusión) y cambian la cáscara
+    const cavidad = tipo === 'incrustacion' || tipo === 'onlay';
+    const comoCorona = tipo !== 'carilla';
+    // la pieza de la carilla: el Pre-Op (o el encerado) registrado contra la arcada tallada por lo no tallado
+    const [preop, setPreop] = useState<PreopRegistrado | null>(null);
+    const [preopRuta, setPreopRuta] = useState('');
+    const [registrandoPreop, setRegistrandoPreop] = useState(false);
+    const [errorPreop, setErrorPreop] = useState<string | null>(null);
+    /** La cáscara viva en WebAssembly: las herramientas (suavizar, emergencia, espesor) trabajan sobre ella. */
+    const cascara = useRef<Solido | null>(null);
+    // La vista del lienzo (derecha y arriba de la pantalla) para inclinar el eje de la carilla «como se ve».
+    const vistaLienzo = useRef<(() => { derecha: [number, number, number]; arriba: [number, number, number]; hacia: [number, number, number] }) | null>(null);
+    // El eje de inserción de la carilla que eligió el profesional; null = el que propone la cáscara.
+    const [ejeInsercion, setEjeInsercion] = useState<number[] | null>(null);
+    const [emergencia, setEmergencia] = useState({ um: 0, fuente: '' });
+    // CORONA SOBRE IMPLANTE: el canal del tornillo va con la cáscara que lo tiene (y las que salen de ella)
+    const [canal, setCanal] = useState({ diametro: '', fuente: '' });
+    const canalDe = useRef(new WeakMap<Solido, { origen: number[]; eje: number[]; diametro_mm: number; fuente: string }>());
+    // EL ESCULPIDO (fase 4): el pincel y el morph de Apex sobre una copia de la cáscara, dibujada en vivo.
+    const esculpidor = useRef<Esculpidor | null>(null);
+    const [modoEsculpir, setModoEsculpir] = useState<0 | 1 | 2 | 'morph' | 'mover' | 'zonas' | null>(null);
+    const TRANSF0 = { tx: 0, ty: 0, tz: 0, rz: 0, ancho: 1, alto: 1 };
+    const [transf, setTransf] = useState(TRANSF0);
+    // el modelado por zonas de Apex (cúspides, fosa, ecuador): valores absolutos desde que se empezó
+    const ZONAS0 = { cuspides: 0, fosa: 0, ecuador: 0 };
+    const [zonas, setZonas] = useState(ZONAS0);
+    const [pincel, setPincel] = useState({ radio: 1.5, fuerza: 0.03 });
+    const [vivo, setVivo] = useState<{ posiciones: Float32Array; indices: Uint32Array; version: number; colores?: Float32Array | null } | null>(null);
+    // INSPECCIÓN (fase 7, #13): un mapa pintado sobre la cáscara. Para VER dónde; lo que aprueba lo mide el Motor
+    // «Medir»: dos puntos dan la distancia; tres, también el ángulo en el del medio. El cuarto clic empieza de nuevo
+    const [midiendo, setMidiendo] = useState(false);
+    const [cortando, setCortando] = useState(false);
+    const [medida, setMedida] = useState<number[][]>([]);
+    const [inspeccion, setInspeccion] = useState<'espesor' | 'socavado' | 'munon' | 'antagonista' | 'movimientos' | null>(null);
+    // EL ARTICULADOR: el resultado vale para la cáscara con la que se simuló; la pose es la que se dibuja del antagonista
+    const [articulador, setArticulador] = useState<{ r: Articulador; de: Solido } | null>(null);
+    const [poseAntagonista, setPoseAntagonista] = useState<number[] | null>(null);
+    const [resumenMapa, setResumenMapa] = useState<string | null>(null);
+    const antagonistaStl = useRef<{ ruta: string; bytes: Uint8Array } | null>(null);
+    const [trazos, setTrazos] = useState(0);
+    const tomado = useRef<[number, number, number] | null>(null);
+    const cuadroPendiente = useRef(false);
+    const [armando, setArmando] = useState(false);
+    const [errorSolido, setErrorSolido] = useState<string | null>(null);
+    const [avisoEje, setAvisoEje] = useState<string | null>(null);
+    // EL PUENTE: cada pilar se diseña como una corona (margen, corona, oclusión) y se guarda; con dos, `armarPuente`
+    // (la misma cadena que `?pantalla=prueba-puente`). El margen del Motor es uno por malla y los archivos de la corona se
+    // pisan con el pilar siguiente: por eso se guarda un controlador propio y los bytes de la corona en oclusión.
+    const pilaresPuente = useRef<(PilarPuente & { stl: string })[]>([]);
+    const [pilaresFdi, setPilaresFdi] = useState<number[]>([]);
+    const [planPuente, setPlanPuente] = useState<PlanUnidades | null>(null);
+    const [conectorPuente, setConectorPuente] = useState({ area_mm2: 0, fuente: '' });
+    const [notaFabricante, setNotaFabricante] = useState<string | null>(null);
+    const [enciaPuente, setEnciaPuente] = useState({ usar: false, separacion_mm: 0, fuente: '' });
+    const [pasosPuente, setPasosPuente] = useState<PasoPuente[]>([]);
+    const [armandoPuente, setArmandoPuente] = useState(false);
+    const [errorPuente, setErrorPuente] = useState<string | null>(null);
+    const puenteArmado = useRef<PuenteArmado | null>(null);
+    // EL MODELO: la arcada cerrada contra una base plana (`modelo`), con las medidas de la base declaradas
+    const [baseModelo, setBaseModelo] = useState<BaseModelo>(BASE_VACIA);
+    const [modelo, setModelo] = useState<ModeloImprimible | null>(null);
+    const [armandoModelo, setArmandoModelo] = useState(false);
+    const [errorModelo, setErrorModelo] = useState<string | null>(null);
+    const [puenteMedido, setPuenteMedido] = useState<PuenteMedido | null>(null);
+    // EL TROQUEL: el contorno lo marca el técnico con clics sobre el modelo (no se deduce, como el margen)
+    const [contornoTroquel, setContornoTroquel] = useState<number[][]>([]);
+    // varios troqueles (los pilares de un puente): los ya marcados, cada uno con la pieza que dice el técnico
+    const [troquelesHechos, setTroquelesHechos] = useState<{ contorno: number[][]; fdi: number }[]>([]);
+    const [fdiTroquel, setFdiTroquel] = useState<number>(0);
+    const [marcandoTroquel, setMarcandoTroquel] = useState(false);
+    // el panel flotante de cotas tapa media vista (marcar el contorno del troquel alrededor de un molar): se pliega
+    const [panelPlegado, setPanelPlegado] = useState(false);
+    const [cotasTroquel, setCotasTroquel] = useState<CotasTroquel>(TROQUEL_VACIO);
+    const [troquel, setTroquel] = useState<TroquelCortado | null>(null);
+    // Sólo la vista: el troquel levantado por el «arriba» del modelo, para ver sus paredes y los pines sin cortar.
+    const [separarTroquel, setSepararTroquel] = useState(false);
+    const [cortandoTroquel, setCortandoTroquel] = useState(false);
+    // ENVIAR: el Motor arma la carpeta con lo que midió y aprobó en «Sólido»; acá sólo se elige qué dice el pedido
+    const [pedidoLab, setPedidoLab] = useState<PedidoLab>({ material: '', color: '', detalle_material: '' });
+    const [envio, setEnvio] = useState<CasoEnviado | null>(null);
+    const [enviando, setEnviando] = useState(false);
+    const [errorEnvio, setErrorEnvio] = useState<string | null>(null);
+
+    useEffect(() => {
+        // El manifiesto de la biblioteca sale del MISMO archivo que lee el Motor, así que la
+        // lista de piezas no puede divergir de lo que `colocar` acepta.
+        fetch('/coronas/coronas.json').then((r) => r.json()).then(setBiblioteca);
+        pedir<Capacidades>('capacidades').then((r) => {
+            if (r.ok) setCapacidades(r.resultado);
+            else setMotorCaido(r.error);
+        });
+    }, []);
+
+    const catalogar = async (dir: string = carpeta) => {
+        setLeyendo(true);
+        setErrorCaso(null);
+        const r = await pedir<Catalogo>('catalogar', { carpeta: dir });
+        setLeyendo(false);
+        if (r.ok) {
+            setCatalogo(r.resultado);
+            if (dir === carpeta) localStorage.setItem('cad.carpeta', carpeta);
+        } else {
+            setCatalogo(null);
+            setErrorCaso(r.error);
+        }
+    };
+
+    // Los archivos que se arrastraron o eligieron: se copian a una carpeta del caso en el Motor y se catalogan.
+    // Una segunda tanda se AGREGA al caso subido (el antagonista que faltaba); «Nuevo caso» empieza otro.
+    const [subiendo, setSubiendo] = useState<string | null>(null);
+    const casoSubido = useRef<string | null>(null);
+    const nuevoCaso = () => {
+        casoSubido.current = null;
+        setCatalogo(null); setErrorCaso(null); setAbierta(null); setMalla(null);
+    };
+    const subir = async (archivos: File[]) => {
+        setErrorCaso(null);
+        const caso = casoSubido.current ?? `caso_${Date.now().toString(36)}`;
+        casoSubido.current = caso;
+        let dir = '';
+        for (const [k, f] of archivos.entries()) {
+            setSubiendo(archivos.length > 1 ? `Subiendo ${k + 1} de ${archivos.length}…` : 'Subiendo…');
+            const r = await subirAlMotor(caso, f);
+            if (!r.ok) { setSubiendo(null); setErrorCaso(`${f.name}: ${r.error}`); return; }
+            dir = r.resultado.carpeta;
+        }
+        setSubiendo(null);
+        setAbierta(null); setMalla(null);
+        await catalogar(dir);
+    };
+
+    // Cambiar de malla (abrir otra o editarla) invalida el margen: la curva es índices de vértice de OTRA
+    // superficie, y dibujarla sobre ésta la pondría en cualquier lado.
+    const olvidarLoDeLaMalla = () => {
+        setClics([]);
+        setMargen(null);
+        // ...y con él todo lo que se apoyaba en el margen viejo: la corona y los pasos confirmados después del caso.
+        setCorona(null);
+        setOclusion(null);
+        setPreop(null); setErrorPreop(null);
+        setModelo(null); setEnvio(null); setTroquel(null); setContornoTroquel([]); setTroquelesHechos([]); setMarcandoTroquel(false);
+        setListos((l) => new Set([...l].filter((x) => x === 'caso')));
+    };
+
+    // Rehacer un paso deja sin confirmar ése y los que venían después: lo confirmado era OTRO margen u otra corona.
+    const desconfirmarDesde = (id: PasoCadId) => {
+        const desde = PASOS.findIndex((p) => p.id === id);
+        setListos((l) => new Set([...l].filter((x) => PASOS.findIndex((p) => p.id === x) < desde)));
+    };
+
+    const abrir = async (p: PiezaCaso) => {
+        setAbierta(p);
+        setMalla(null);
+        const r = await pedir<MallaAbierta>('abrir_malla', { ruta: p.ruta });
+        if (r.ok) setMalla(r.resultado);
+        else { setErrorCaso(r.error); setAbierta(null); }
+        olvidarLoDeLaMalla();
+    };
+
+    // ── EL EDITOR DE MALLAS: seleccionar (polígono o pedazo) y actuar. La selección la hace el Motor sobre la malla de
+    //    trabajo (`editar_malla`); acá sólo se dibuja el polígono y se pinta la muestra de lo marcado. ──────────────
+    type SeleccionMalla = { poligono: number[][]; matriz: number[] } | { punto: number[] };
+    const [editando, setEditando] = useState(false);
+    const [modoSeleccion, setModoSeleccion] = useState<'poligono' | 'pedazo' | 'puente'>('poligono');
+    // los dos clics del puente, sobre el mismo borde
+    const [puentePts, setPuentePts] = useState<number[][]>([]);
+    const [soloVisible, setSoloVisible] = useState(true);
+    const [seleccion, setSeleccion] = useState<SeleccionMalla | null>(null);
+    const [marcadas, setMarcadas] = useState<{ caras: number; puntos: number[][] } | null>(null);
+    const [diametroAgujero, setDiametroAgujero] = useState('');
+    const [pasadas, setPasadas] = useState('');
+    const [maxPedazo, setMaxPedazo] = useState('');
+    const [edicion, setEdicion] = useState<{ texto: string; error?: boolean; deshacer: number } | null>(null);
+    const [editOcupado, setEditOcupado] = useState(false);
+    useEffect(() => { setSeleccion(null); setMarcadas(null); setPuentePts([]); }, [malla?.malla, modoSeleccion, editando]);
+    useEffect(() => { if (activo !== 'caso' && activo !== 'margen') setEditando(false); }, [activo]);
+    useEffect(() => {
+        if (!seleccion || !malla) { setMarcadas(null); return; }
+        let vivo = true;
+        pedir<{ caras_marcadas: number; puntos: number[][] }>('editar_malla', { malla: malla.malla, accion: 'contar', solo_visible: soloVisible, ...seleccion })
+            .then((r) => { if (vivo) setMarcadas(r.ok ? { caras: r.resultado.caras_marcadas, puntos: r.resultado.puntos } : null); });
+        return () => { vivo = false; };
+    }, [seleccion, soloVisible]); // eslint-disable-line react-hooks/exhaustive-deps
+    const editar = async (accion: 'borrar' | 'recortar' | 'separar' | 'cerrar_agujeros' | 'puente' | 'alisar' | 'quitar_pedazos' | 'deshacer') => {
+        if (!malla) return;
+        const args: Record<string, unknown> = { malla: malla.malla, accion, solo_visible: soloVisible };
+        if (accion !== 'deshacer' && accion !== 'quitar_pedazos' && accion !== 'puente' && seleccion) Object.assign(args, seleccion);
+        if (accion === 'puente') args.puntos = puentePts;
+        if (accion === 'quitar_pedazos') args.max_caras = Number(maxPedazo);
+        if (accion === 'alisar') args.iteraciones = Number(pasadas);
+        if (accion === 'cerrar_agujeros' && !seleccion) args.max_diametro_mm = Number(diametroAgujero.replace(',', '.'));
+        setEditOcupado(true);
+        const r = await pedir<MallaAbierta & { aprueba: boolean; avisos: string[]; deshacer: number; caras_antes: number;
+            editado?: { agujeros?: { cerrados: unknown[]; no_cerrados: { motivo: string }[] }; parte?: MallaAbierta;
+                alisado?: { vertices_movidos: number; movimiento_max_mm: number; movimiento_medio_mm: number };
+                puente?: { area_parche_mm2: number; cuerda_mm: number } } }>('editar_malla', args);
+        setEditOcupado(false);
+        if (!r.ok) { setEdicion({ texto: r.error, error: true, deshacer: edicion?.deshacer ?? 0 }); return; }
+        const g = r.resultado;
+        if (!g.aprueba) { setEdicion({ texto: g.avisos.join(' '), error: true, deshacer: edicion?.deshacer ?? 0 }); return; }
+        const que = accion === 'deshacer' ? 'Deshecho'
+            : accion === 'cerrar_agujeros' ? `${g.editado?.agujeros?.cerrados.length ?? 0} agujero(s) cerrado(s)`
+            : accion === 'separar' ? `Separado a «${g.editado?.parte?.malla}»` : accion === 'recortar' ? 'Recortado'
+            : accion === 'quitar_pedazos' ? 'Sueltos quitados' : accion === 'alisar' ? 'Alisado'
+            : accion === 'puente' ? `Puente de ${g.editado?.puente?.cuerda_mm.toFixed(2).replace('.', ',')} mm, `
+              + `${g.editado?.puente?.area_parche_mm2.toFixed(2).replace('.', ',')} mm² rellenados` : 'Borrado';
+        const al = g.editado?.alisado;
+        setEdicion({ texto: al
+            ? `${que}: ${al.vertices_movidos.toLocaleString('es-AR')} vértices, se movieron hasta ${al.movimiento_max_mm.toFixed(3).replace('.', ',')} mm `
+              + `(en promedio ${al.movimiento_medio_mm.toFixed(3).replace('.', ',')}). El margen se vuelve a trazar.`
+            : `${que}: ${g.caras_antes.toLocaleString('es-AR')} → ${g.triangulos.toLocaleString('es-AR')} triángulos, `
+              + `${g.pedazos} pedazo(s). El margen se vuelve a trazar.`, deshacer: g.deshacer });
+        setMalla((m) => (m ? { ...m, ...g } : m));
+        olvidarLoDeLaMalla();
+        setSeleccion(null); setPuentePts([]);
+    };
+
+    // ── EL CONTROLADOR DE APEX ────────────────────────────────────────────────────────────
+    //
+    // La malla de TRABAJO entera (no la vista Draco) que dejó `abrir_malla`, leída por el código de Apex en WebAssembly.
+    // Mismas coordenadas que la del Motor: la curva que sale de acá es la que `fijar_margen` valida.
+    useEffect(() => {
+        if (!malla?.stl) return;
+        let vivo = true;
+        setControladorListo(null);
+        void (async () => {
+            const [rs, bytes] = await Promise.all([geometria(), fetch(archivoDelMotor(malla.stl!)).then((r) => r.arrayBuffer())]);
+            if (!vivo) return;
+            controlador.current?.c.free();
+            controlador.current = { malla: malla.malla, c: new rs.ControladorMargen(new Uint8Array(bytes)) };
+            setControladorListo(malla.malla);
+        })().catch((e) => { if (vivo) setErrorMargen(`No se pudo preparar el margen de Apex: ${(e as Error).message}`); });
+        return () => { vivo = false; };
+    }, [malla]);
+
+    // ── EL MARGEN ─────────────────────────────────────────────────────────────────────────
+    //
+    // Se recalcula ENTERO en cada anclaje. Suena caro y no lo es: medido sobre una arcada de
+    // 210.504 caras, la geodésica de ocho tramos tarda 0,25 s. Recalcular entero evita el
+    // error de arrastrar tramos viejos cuando alguien mueve un anclaje del medio.
+    useEffect(() => {
+        desconfirmarDesde('margen');
+        const delProyecto = !!malla && clics.length < 3 && !!margenProyecto && abierta?.archivo === margenProyecto.archivo;
+        if (!malla || (clics.length < 3 && !delProyecto)) { setMargen(null); return; }
+        let vivo = true;
+        let pedido: Promise<import('../../motor').Respuesta<Margen>>;
+        if (delProyecto) {
+            pedido = pedir<Margen>('fijar_margen', { malla: malla.malla, puntos: margenProyecto!.puntos, anclajes: [], origen: 'proyecto' });
+        } else if (metodo === 'apex') {
+            // La curva la traza Apex acá; el Motor la valida (se despega, quiebre) y recién ahí la guarda para la corona.
+            const ctl = controlador.current;
+            if (!ctl || ctl.malla !== malla.malla || controladorListo !== malla.malla) return;
+            ctl.c.limpiar();
+            for (const [x, y, z] of clics) ctl.c.agregar(x, y, z, true, false);
+            const ternas = (a: Float32Array) => Array.from({ length: a.length / 3 }, (_, i) => [a[3 * i], a[3 * i + 1], a[3 * i + 2]]);
+            pedido = pedir<Margen>('fijar_margen', { malla: malla.malla, puntos: ternas(ctl.c.curva()), anclajes: ternas(ctl.c.nodos()) });
+        } else {
+            pedido = pedir<Margen>('margen', { malla: malla.malla, clics });
+        }
+        setTrazando(true);
+        pedido.then((r) => {
+            if (!vivo) return;
+            setTrazando(false);
+            if (r.ok) setMargen(r.resultado);
+            else {
+                // La negativa del Motor ocupa el lugar del resultado; no se guarda una curva
+                // vieja al lado de un error, porque se leería la curva.
+                setMargen(null);
+                setErrorMargen(r.error);
+            }
+        });
+        return () => { vivo = false; };
+    }, [malla, clics, metodo, controladorListo, margenProyecto, abierta]);
+
+    // EL ANTAGONISTA ES LA ARCADA DE ENFRENTE, y sale del catálogo: es el único dato que
+    // resuelve hacia dónde es oclusal. Se elige solo porque ya está identificado, pero se
+    // dice cuál se usó — elegir la arcada equivocada pone la corona al revés.
+    const antagonista = useMemo(() => {
+        if (!catalogo || !abierta?.arcada) return null;
+        const otra = abierta.arcada === 'superior' ? 'inferior' : 'superior';
+        return catalogo.identificadas.find((p) => p.rol === 'arcada' && p.arcada === otra)
+            ?? null;
+    }, [catalogo, abierta]);
+
+    useEffect(() => {
+        if (activo !== 'corona' || !malla || !margen?.aprueba || !antagonista) return;
+        let vivo = true;
+        // El deslizador de giro dispara esto en cada tick: se espera a que se quede quieto un momento (cada pedido
+        // cuesta segundos y el Motor atiende de a uno).
+        const t = setTimeout(async () => {
+            if (!vivo) return;
+            setColocando(true);
+            // El antagonista tiene que estar EN EL MOTOR, no en la pantalla: se carga sin mostrarlo, UNA vez (abrirlo
+            // de nuevo en cada giro costaba ~2 s por tick).
+            if (!antagonistaCargado.current.has(antagonista.ruta)) {
+                const ra = await pedir<MallaAbierta>('abrir_malla', { ruta: antagonista.ruta });
+                antagonistaCargado.current.add(antagonista.ruta);
+                if (ra.ok) setAntagonistaVista((v) => ({ ...v, [antagonista.ruta]: archivoDelMotor(ra.resultado.archivo) }));
+            }
+            const nombre = antagonista.archivo.replace(/\.[^.]+$/, '');
+            const r = await pedir<Corona>('corona', {
+                malla: malla.malla, antagonista: nombre, fdi,
+                // con el margen de Apex la franja cervical la rehace la cáscara: el Motor coloca sin adaptar
+                ...(metodo === 'apex' ? { cascara: 'apex' } : {}),
+                ...(giro === null ? {} : { giro_grados: giro }),
+                ...(contactosMano.mesial ? { contacto_mesial: contactosMano.mesial } : {}),
+                ...(contactosMano.distal ? { contacto_distal: contactosMano.distal } : {}),
+                // el proyecto trae un implante en esta pieza: el margen es el del ti-base y el ancho no sale de ahí
+                ...(catalogo?.proyecto?.implantes.some((i) => i.fdi === fdi) ? { sobre_implante: true } : {}),
+            });
+            if (!vivo) return;
+            setColocando(false);
+            setCorona(r.ok ? r.resultado : { aprueba: false, avisos: [r.error] });
+            desconfirmarDesde('corona');
+            // la oclusión y el sólido se apoyaban en la corona vieja
+            setOclusion(null); setErrorOclusion(null);
+            setSolido(null); cascara.current?.free(); cascara.current = null;
+        }, 350);
+        return () => { vivo = false; clearTimeout(t); };
+    }, [activo, malla, margen, antagonista, fdi, giro, metodo, contactosMano, catalogo]);
+
+    /** Los valores del articulador que se cargaron en su panel (se guardan en este navegador): el Motor se niega si falta
+     *  alguno o su fuente, y lo dice. La corona va en el maxilar si su pieza es del 1 o el 2. */
+    const dinamicoDelArticulador = () => {
+        let v: Record<string, string> = {};
+        try { v = JSON.parse(localStorage.getItem('cad.articulador') ?? '{}'); } catch { /* sin almacenamiento */ }
+        const n = (x?: string) => Number((x ?? '').replace(',', '.'));
+        const lado = (g?: string, b?: string, i?: string) => ({ guia_grados: n(g), bennett_grados: n(b), desplazamiento_inmediato_mm: n(i || '0') });
+        return {
+            en: [1, 2, 5, 6].includes(Math.floor(fdi / 10)) ? 'maxilar' : 'mandibula',
+            ...montajeYRecorridos(v),
+            condilos: { izquierdo: lado(v.guiaI, v.bennettI, v.issI), derecho: lado(v.guiaD, v.bennettD, v.issD), fuente: v.fuenteCondilos ?? '' },
+            paso_mm: 1.0,
+        };
+    };
+    const ajustarOclusion = async () => {
+        setErrorOclusion(null); setOclusion(null); setSolido(null); cascara.current?.free(); cascara.current = null;
+        if (!malla || !corona?.stl) { setErrorOclusion('Falta la corona.'); return; }
+        setAjustando(true);
+        const r = await pedir<Oclusion>('oclusion', {
+            malla: malla.malla, antagonista_mm: distancias.antagonista_um / 1000, vecino_mm: distancias.vecino_um / 1000,
+            entrada_vecino_mm: distancias.entrada_um / 1000, fuente: distancias.fuente,
+            ...(conMovimientos ? { dinamico: dinamicoDelArticulador() } : {}),
+            enfrentadas_modo: modoEnfrentadas,
+            ...(sinVecino ? { sin_vecino: [sinVecino] } : {}),
+        });
+        setAjustando(false);
+        if (r.ok) setOclusion(r.resultado); else setErrorOclusion(r.error);
+    };
+
+    /** Lleva la cáscara al Motor para medirla (cemento real, espesor, antagonista, estanca) y la deja como la actual. */
+    const medirCascara = async (s: Solido) => {
+        if (!malla || (comoCorona && !corona?.oclusal)) return;
+        if (cascara.current && cascara.current !== s) cascara.current.free();
+        cascara.current = s;
+        if (esculpidor.current) { esculpidor.current.free(); esculpidor.current = null; setModoEsculpir(null); setVivo(null); }
+        // la vista del puente armado no puede quedar tapando la cáscara nueva
+        if (puenteArmado.current) { soltarPuente(); setVivo(null); setPasosPuente([]); }
+        const r = await pedir<SolidoMedido>('medir_solido', {
+            malla: malla.malla, posiciones: Array.from(s.posiciones), indices: Array.from(s.indices),
+            // la carilla se mide por SU eje de inserción (vestibular), el que propuso la cáscara
+            oclusal: tipo === 'carilla' ? Array.from(s.eje) : corona!.oclusal, tipo,
+            eje_insercion: Array.from(s.eje),
+            espaciador_mm: material.espaciador_um / 1000, rampa_mm: material.rampa_mm, fuente: fuenteDelMaterial(material),
+            externos: Array.from(s.externos), espesor_minimo_mm: material.espesor_mm,
+            // la carilla también por zona: el Motor corta el tercio incisal por el eje largo (el oclusal de la arcada)
+            espesor_incremento_oclusal_mm: material.incremento_oclusal_mm,
+            ...(material.franja_min_mm && material.franja_transicion_mm && material.fuente_franja?.trim()
+                ? { franja_margen: { minimo_mm: material.franja_min_mm, transicion_mm: material.franja_transicion_mm, fuente: material.fuente_franja } } : {}),
+            auditoria: { valida_para_produccion: s.valida, aviso: s.aviso, eje_corregido: s.eje_corregido, puntos_munon_expuestos: s.expuestos },
+            ...(canalDe.current.has(s) ? { canal: canalDe.current.get(s) } : {}),
+        });
+        if (r.ok) setSolido(r.resultado); else setErrorSolido(r.error);
+    };
+
+    // el Pre-Op se registró excluyendo la zona que encierra ESTE margen: si el margen cambia, el registro no vale
+    useEffect(() => { setPreop(null); setErrorPreop(null); setEjeInsercion(null); }, [margen]);
+
+    const registrarPreop = async () => {
+        setErrorPreop(null); setPreop(null); setSolido(null);
+        if (!malla || !preopRuta) return;
+        setRegistrandoPreop(true);
+        const r = await pedir<PreopRegistrado>('registrar_preop', { malla: malla.malla, ruta: preopRuta });
+        setRegistrandoPreop(false);
+        if (r.ok) setPreop(r.resultado); else setErrorPreop(r.error);
+    };
+
+    /** Inclina el eje de la carilla PASO_EJE grados hacia donde se ve en pantalla y vuelve a armar. Gira alrededor del
+     *  arriba de la vista (izquierda/derecha) o de la derecha (arriba/abajo): con +θ alrededor del arriba, lo que mira
+     *  al observador se corre a la derecha; alrededor de la derecha, se corre hacia abajo. */
+    /** El eje propuesto: el de la carilla lo da su cáscara; el de la corona, la dirección oclusal de «Corona». */
+    const ejePropuesto = (s: Solido): number[] => (tipo === 'carilla' ? Array.from(s.eje_propuesto) : corona?.oclusal ?? []);
+    const inclinarEje = (hacia: 'izq' | 'der' | 'arriba' | 'abajo' | 'vista' | null) => {
+        const s0 = cascara.current;
+        if (!s0 || armando) return;
+        if (hacia === null) { setEjeInsercion(null); setAvisoEje(null); void generarSolido(null); return; }
+        const v = vistaLienzo.current?.();
+        if (!v) return;
+        if (hacia === 'vista') {
+            // «Desde la vista», la forma habitual en los CAD de laboratorio: se mira la preparación desde donde va a
+            // entrar la carilla y esa dirección (de la pieza hacia el observador) pasa a ser el eje. Mirada desde atrás
+            // (contra el propuesto) se niega en vez de darla vuelta callada: Apex la invertiría sin decir nada.
+            const p = ejePropuesto(s0);
+            if (v.hacia[0] * p[0] + v.hacia[1] * p[1] + v.hacia[2] * p[2] <= 0) {
+                setAvisoEje(tipo === 'carilla' ? 'La vista mira la preparación desde atrás: girala hasta ver la cara tallada de frente, desde donde entra la carilla.'
+                    : 'La vista mira el muñón desde abajo: girala hasta verlo desde oclusal, desde donde entra la corona.');
+                return;
+            }
+            void probarEje([...v.hacia]);
+            return;
+        }
+        const [eje, ang] = hacia === 'izq' || hacia === 'der'
+            ? [v.arriba, hacia === 'der' ? PASO_EJE : -PASO_EJE] : [v.derecha, hacia === 'abajo' ? PASO_EJE : -PASO_EJE];
+        const n = new THREE.Vector3(...Array.from(s0.eje) as [number, number, number])
+            .applyAxisAngle(new THREE.Vector3(...eje), THREE.MathUtils.degToRad(ang)).normalize();
+        void probarEje([n.x, n.y, n.z]);
+    };
+
+    /** Arma la carilla con el eje nuevo; si la cáscara se niega (p. ej. socavado contra ese eje), vuelve a armarla con el
+     *  anterior y deja dicho por qué: si no, el bloque del eje desaparecía y «Generar sólido» reintentaba el eje malo. */
+    const probarEje = async (eje: number[]) => {
+        const previo = ejeInsercion;
+        const err = await generarSolido(eje);
+        if (!err) { setEjeInsercion(eje); setAvisoEje(null); return; }
+        await generarSolido(previo);
+        setAvisoEje(`Con ese eje la carilla no se arma: ${err} Quedó el eje anterior.`);
+    };
+
+    const generarSolido = async (eje: number[] | null = ejeInsercion): Promise<string | null> => {
+        setErrorSolido(null); setSolido(null);
+        const ctl = controlador.current;
+        if (metodo !== 'apex') { setErrorSolido('El sólido usa el margen de Apex: volvé a «Margen» y elegí «Apex».'); return 'El sólido usa el margen de Apex: volvé a «Margen» y elegí «Apex».'; }
+        if (!malla || !ctl || ctl.malla !== malla.malla) { setErrorSolido('Falta el margen.'); return 'Falta el margen.'; }
+        // La carilla copia el Pre-Op registrado; la corona de biblioteca no sirve de pieza (deuda, 06/12).
+        if (tipo === 'carilla' && !preop?.stl) { setErrorSolido('La carilla sale del Pre-Op: registralo arriba primero.'); return 'La carilla sale del Pre-Op: registralo arriba primero.'; }
+        if (comoCorona && (!corona?.stl || !corona.oclusal)) { setErrorSolido('Falta la pieza de biblioteca (paso «Corona»).'); return 'Falta la pieza de biblioteca (paso «Corona»).'; }
+        // La cáscara se arma sobre la corona AJUSTADA: la de «Corona» todavía penetra al antagonista.
+        if (comoCorona && !oclusion?.stl) { setErrorSolido('Falta ajustar la oclusión: el sólido se arma sobre la corona ya en contacto.'); return 'Falta ajustar la oclusión: el sólido se arma sobre la corona ya en contacto.'; }
+        setArmando(true);
+        try {
+            const pieza = tipo === 'carilla' ? preop!.stl! : oclusion!.stl!;
+            const buf: ArrayBuffer = await (await fetch(archivoDelMotor(pieza))).arrayBuffer();
+            const rs = await geometria();
+            const s = tipo === 'carilla'
+                ? rs.generar_carilla(ctl.c, new Uint8Array(buf), material.espaciador_um / 1000, material.margen_um / 1000,
+                    material.rampa_mm, material.espesor_mm, fuenteDelMaterial(material), new Float32Array(eje ?? []))
+                : cavidad
+                ? rs.generar_incrustacion(ctl.c, new Uint8Array(buf), new Float32Array(eje ?? corona!.oclusal!), material.espaciador_um / 1000,
+                    material.margen_um / 1000, material.rampa_mm, material.espesor_mm, material.fresa_mm, tipo === 'onlay', fuenteDelMaterial(material))
+                : rs.generar_solido(ctl.c, new Uint8Array(buf), new Float32Array(eje ?? corona!.oclusal!), material.espaciador_um / 1000,
+                    material.margen_um / 1000, material.rampa_mm, material.espesor_mm, material.fresa_mm, false, fuenteDelMaterial(material));
+            await medirCascara(s);
+            return null;
+        } catch (e) {
+            // Las negativas de la cáscara (sin fuente, fuera de rango, el muñón no se cubre) llegan acá, en castellano.
+            const msg = e instanceof Error ? e.message : String(e);
+            setErrorSolido(msg);
+            return msg;
+        } finally {
+            setArmando(false);
+        }
+    };
+
+    const armarModelo = async () => {
+        setErrorModelo(null); setModelo(null); setTroquel(null);
+        if (!malla) { setErrorModelo('Falta la arcada.'); return; }
+        setArmandoModelo(true);
+        // el antagonista, si ya está en el Motor, confirma «arriba» cuando no hay corona colocada
+        const ant = antagonista && antagonistaCargado.current.has(antagonista.ruta) ? { antagonista: antagonista.archivo.replace(/\.[^.]+$/, '') } : {};
+        const r = await pedir<ModeloImprimible>('modelo', { malla: malla.malla, ...ant, ...baseModelo });
+        setArmandoModelo(false);
+        if (r.ok) setModelo(r.resultado); else setErrorModelo(r.error);
+    };
+
+    const cortarTroquel = async () => {
+        if (!malla) return;
+        setCortandoTroquel(true); setTroquel(null); setMarcandoTroquel(false);
+        const c = cotasTroquel;
+        const varios = troquelesHechos.length > 0;
+        const r = await pedir<TroquelCortado>('troquel', { malla: malla.malla, holgura_mm: c.holgura_mm, fuente: c.fuente,
+            ...(varios ? { contornos: [...troquelesHechos.map((h) => h.contorno), contornoTroquel], fdis: [...troquelesHechos.map((h) => h.fdi), fdiTroquel || fdi] }
+                       : { contorno: contornoTroquel }),
+            dejar_base_mm: c.dejar_base_mm, conicidad_grados: c.conicidad_grados, conicidad_alto_mm: c.conicidad_alto_mm,
+            holgura_dinamica: c.dinamica_mm > 0 ? { mm: c.dinamica_mm, desde_mm: c.dinamica_desde_mm, hasta_mm: c.dinamica_hasta_mm } : undefined,
+            zanja: c.zanja_ancho_mm > 0 ? { ancho_mm: c.zanja_ancho_mm, profundidad_mm: c.zanja_profundidad_mm } : undefined,
+            holgura_vertical_mm: c.dejar_base_mm > 0 && c.holgura_vertical_mm > 0 ? c.holgura_vertical_mm : undefined,
+            repisa: c.repisa_ancho_mm > 0 ? { ancho_mm: c.repisa_ancho_mm, bajo_cuello_mm: c.repisa_bajo_cuello_mm } : undefined,
+            friccion: c.friccion_barras > 0 ? { barras: c.friccion_barras, ancho_mm: c.friccion_ancho_mm, holgura_mm: c.friccion_holgura_mm,
+                desde_mm: c.friccion_desde_mm, hasta_mm: c.friccion_hasta_mm } : undefined,
+            pin: c.dejar_base_mm > 0 ? { diametro_mm: c.pin_diametro_mm, holgura_mm: c.pin_holgura_mm, fuente: c.pin_fuente, cantidad: 2,
+                ranuras: c.ranuras > 0 ? { cantidad: c.ranuras, profundidad_mm: c.ranura_profundidad_mm, alto_mm: c.ranura_alto_mm } : undefined } : undefined });
+        setCortandoTroquel(false);
+        setTroquel(r.ok ? r.resultado : { aprueba: false, avisos: [r.error] });
+    };
+
+    const armarEnvio = async () => {
+        setErrorEnvio(null); setEnvio(null);
+        if (!malla) { setErrorEnvio('Falta la arcada.'); return; }
+        setEnviando(true);
+        const r = await pedir<CasoEnviado>('enviar', { malla: malla.malla, fdi, tipo, puente: !!puenteMedido, ...pedidoLab });
+        setEnviando(false);
+        if (r.ok) {
+            setEnvio(r.resultado);
+            // la pantalla del disco (`?pantalla=disco`) ofrece los casos que salieron, para anidarlos juntos
+            if (r.resultado.aprueba && r.resultado.destino) {
+                let prev: string[] = [];
+                try { const x: unknown = JSON.parse(localStorage.getItem('cad.enviados') ?? '[]'); if (Array.isArray(x)) prev = x.filter((d) => typeof d === 'string'); } catch { /* lista rota: se empieza de cero */ }
+                localStorage.setItem('cad.enviados', JSON.stringify([r.resultado.destino, ...prev.filter((d) => d !== r.resultado.destino)].slice(0, 30)));
+            }
+        } else setErrorEnvio(r.error);
+    };
+
+    const soltarPuente = () => {
+        const a = puenteArmado.current;
+        if (a) { a.f.free(); a.solidos.forEach((x) => x.free()); puenteArmado.current = null; }
+        setPuenteMedido(null);
+    };
+
+    /** Guarda el pilar actual (el diente de «Corona», con su corona ya en oclusión) para el puente. */
+    const guardarPilar = async () => {
+        setErrorPuente(null);
+        const ctl = controlador.current;
+        if (metodo !== 'apex') { setErrorPuente('El puente usa el margen de Apex: volvé a «Margen» y elegí «Apex».'); return; }
+        if (!malla?.stl || !ctl || ctl.malla !== malla.malla || !corona?.oclusal || !oclusion?.stl) { setErrorPuente('Falta el margen, la corona o la oclusión de este pilar.'); return; }
+        const otros = pilaresPuente.current.filter((x) => x.fdi !== fdi);
+        const rs = await geometria();
+        const [arc, cor] = await Promise.all([fetch(archivoDelMotor(malla.stl)).then((r) => r.arrayBuffer()), fetch(archivoDelMotor(oclusion.stl)).then((r) => r.arrayBuffer())]);
+        // el mismo margen que se ve: los mismos clics, con el mismo imán, sobre la misma malla
+        const propio = new rs.ControladorMargen(new Uint8Array(arc));
+        for (const [x, y, z] of clics) propio.agregar(x, y, z, true, false);
+        pilaresPuente.current.filter((x) => x.fdi === fdi).forEach((x) => x.ctl.free());
+        // el puente armado con los pilares de antes ya no es éste: no puede quedar juzgando el paso
+        if (puenteArmado.current) { soltarPuente(); setVivo(null); setPasosPuente([]); }
+        pilaresPuente.current = [...otros, { fdi, ctl: propio, corona: new Uint8Array(cor), oclusal: new Float32Array(corona.oclusal), malla: malla.malla, stl: malla.stl }];
+        setPilaresFdi(pilaresPuente.current.map((x) => x.fdi));
+    };
+
+    const quitarPilar = (f: number) => {
+        if (puenteArmado.current) { soltarPuente(); setVivo(null); setPasosPuente([]); }
+        pilaresPuente.current.filter((x) => x.fdi === f).forEach((x) => x.ctl.free());
+        pilaresPuente.current = pilaresPuente.current.filter((x) => x.fdi !== f);
+        setPilaresFdi(pilaresPuente.current.map((x) => x.fdi));
+    };
+
+    const tramo = tramoDelPuente(pilaresFdi);
+    const claveTramo = tramo ? tramo.orden.join('-') + '/' + tramo.ponticos.join('-') : '';
+    // el material del fabricante elegido en «Sólido»: sus límites de puente viajan con el plan y el conector depende del largo
+    const [fabricante, setFabricante] = useState<MaterialFabricante | null>(null);
+    const conectorDe = (m: MaterialFabricante, zona: 'anterior' | 'posterior', unidades: number) => {
+        const c = m.conector?.[zona];
+        if (!c) return { area_mm2: 0, fuente: '' };
+        const d = unidades >= 4 && c.desde4 ? c.desde4 : null;
+        return { area_mm2: d ? d.mm2 : c.mm2, fuente: `${c.fuente} (${d ? d.nota : c.nota ?? ''})`.replace(' ()', '') };
+    };
+    useEffect(() => {
+        if (fabricante && tramo) setConectorPuente(conectorDe(fabricante, fdi % 10 <= 3 ? 'anterior' : 'posterior', tramo.orden.length + tramo.ponticos.length));
+    }, [claveTramo, fabricante]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // el tramo, validado por el Motor (las mismas reglas que el odontograma del plan)
+    useEffect(() => {
+        setPlanPuente(null);
+        if (!tramo) return;
+        // las unidades en orden de la arcada, cada una unida a la anterior y a la siguiente
+        const seq = tramo.orden.flatMap((f, k) => [{ fdi: f, tipo: 'pilar' }, ...(tramo.tramos[k] ?? []).map((x) => ({ fdi: x, tipo: 'pontico' }))]);
+        const material = fabricante ? { nombre: fabricante.nombre, fuente: fabricante.puente?.fuente ?? 'instrucciones del fabricante', puente: fabricante.puente } : null;
+        const unidades = seq.map((u, k) => ({ ...u, material, conectado_a: [seq[k - 1]?.fdi, seq[k + 1]?.fdi].filter((x): x is number => x !== undefined) }));
+        let sigue = true;
+        void pedir<PlanUnidades>('plan_unidades', { unidades })
+            .then((r) => { if (sigue) { if (r.ok) setPlanPuente(r.resultado); else setErrorPuente(r.error); } });
+        return () => { sigue = false; };
+    }, [claveTramo, fabricante]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const armarElPuente = async () => {
+        setErrorPuente(null); setPasosPuente([]);
+        if (!tramo || !planPuente?.aprueba || !antagonista) { setErrorPuente('Faltan los pilares, un tramo que el Motor apruebe o el antagonista.'); return; }
+        if (!conectorPuente.fuente.trim() || (enciaPuente.usar && !enciaPuente.fuente.trim())) { setErrorPuente('Falta la fuente del conector (o la de la separación sobre la encía).'); return; }
+        if (esculpidor.current) { esculpidor.current.free(); esculpidor.current = null; setModoEsculpir(null); }
+        soltarPuente(); setVivo(null);
+        const pp = tramo.orden.map((f) => pilaresPuente.current.find((x) => x.fdi === f)!);
+        const pasos: PasoPuente[] = [];
+        const anota = (x: PasoPuente) => { pasos.push(x); setPasosPuente([...pasos]); return x.ok; };
+        setArmandoPuente(true);
+        let enciaCtl: ControladorMargen | null = null;
+        try {
+            const rs = await geometria();
+            if (enciaPuente.usar) enciaCtl = new rs.ControladorMargen(new Uint8Array(await (await fetch(archivoDelMotor(pp[0].stl))).arrayBuffer()));
+            const a = await armarPuente(rs, {
+                pilares: pp, tramos: tramo.tramos,
+                cotas: { espaciador_mm: material.espaciador_um / 1000, margen_mm: material.margen_um / 1000, rampa_mm: material.rampa_mm,
+                    espesor_mm: material.espesor_mm, incremento_oclusal_mm: material.incremento_oclusal_mm, fresa_mm: material.fresa_mm, fuente: fuenteDelMaterial(material) },
+                conector: conectorPuente,
+                distancias: { antagonista_mm: distancias.antagonista_um / 1000, vecino_mm: distancias.vecino_um / 1000,
+                    entrada_vecino_mm: distancias.entrada_um / 1000, fuente: distancias.fuente },
+                antagonista: antagonista.archivo.replace(/\.[^.]+$/, ''),
+                encia: enciaCtl ? { ctl: enciaCtl, malla: pp[0].malla, separacion_mm: enciaPuente.separacion_mm, fuente: enciaPuente.fuente } : undefined,
+            }, anota);
+            if (a) {
+                puenteArmado.current = a;
+                setPuenteMedido(a.medido);
+                setVivo({ posiciones: new Float32Array(a.f.posiciones), indices: new Uint32Array(a.f.indices), version: Date.now() });
+            }
+        } catch (e) {
+            anota({ titulo: 'Puente', ok: false, detalle: e instanceof Error ? e.message : String(e) });
+        } finally {
+            enciaCtl?.free();
+            setArmandoPuente(false);
+        }
+    };
+
+    /** Una herramienta de Apex sobre la cáscara actual; la nueva se vuelve a medir entera (no se confía en la anterior). */
+    /** El canal del tornillo por el eje de inserción y el centro del margen (PROPUESTA: el eje del implante lo confirma
+     *  el técnico). Empieza 2 mm por debajo del margen, para que cruce el intradós entero. */
+    // el implante de esta pieza en el proyecto del otro CAD, si trae su posición en coordenadas del escaneo
+    const implanteProyecto = catalogo?.proyecto?.implantes.find((i) => i.fdi === fdi && i.eje && i.plataforma) ?? null;
+    const abrirCanal = () => {
+        if (!margen?.puntos.length || !corona?.oclusal) return;
+        const d = Number(canal.diametro.replace(',', '.'));
+        let origen: number[], w: number[];
+        if (implanteProyecto) {
+            // desde 1 mm bajo la plataforma, por el eje del implante
+            w = implanteProyecto.eje!; const p = implanteProyecto.plataforma!;
+            origen = [p[0] - w[0], p[1] - w[1], p[2] - w[2]];
+        } else {
+            const c = margen.puntos.reduce((a, p) => [a[0] + p[0], a[1] + p[1], a[2] + p[2]], [0, 0, 0]).map((x) => x / margen.puntos.length);
+            w = corona.oclusal;
+            origen = [c[0] - 2 * w[0], c[1] - 2 * w[1], c[2] - 2 * w[2]];
+        }
+        void herramienta((s) => {
+            const n = s.chimenea(origen[0], origen[1], origen[2], w[0], w[1], w[2], d, canal.fuente);
+            canalDe.current.set(n, { origen, eje: [...w], diametro_mm: d, fuente: canal.fuente });
+            return n;
+        });
+    };
+
+    const herramienta = async (f: (s: Solido) => Solido) => {
+        const s = cascara.current;
+        if (!s) return;
+        setErrorSolido(null);
+        setArmando(true);
+        try {
+            const n = f(s);
+            const c = canalDe.current.get(s);
+            if (c && !canalDe.current.has(n)) canalDe.current.set(n, c);
+            await medirCascara(n);
+        }
+        catch (e) { setErrorSolido(e instanceof Error ? e.message : String(e)); }
+        finally { setArmando(false); }
+    };
+
+    useEffect(() => {
+        const s = cascara.current;
+        // sin `solido` la cáscara se está rearmando: medir la vieja sería pintar (y pedirle al Motor) algo que ya no está
+        if (activo !== 'solido' || !inspeccion || !s || !solido || esculpidor.current) {
+            setResumenMapa(null);
+            if (!esculpidor.current) setVivo((v) => (v?.colores ? null : v));
+            return;
+        }
+        let sigue = true;
+        void (async () => {
+            const rs = await geometria();
+            const pos = s.posiciones, ind = s.indices;
+            let val: Float32Array, color: (v: number) => [number, number, number], resumen: string;
+            const finitos = (a: Float32Array) => Array.from(a).filter(Number.isFinite);
+            if (inspeccion === 'espesor') {
+                val = rs.mapa_espesor(pos, ind);
+                const min = material.espesor_mm, f = finitos(val);
+                // por debajo del mínimo del material (declarado con su fuente) va en rojo; arriba, degradé hasta +1 mm
+                color = (v) => (Number.isNaN(v) ? [0.5, 0.5, 0.5] : v < min ? [0.95, 0.2, 0.2] : gradiente((v - min) / 1.0));
+                resumen = `${f.filter((v) => v < min).length} de ${val.length} vértices bajo ${min} mm · mínimo ${Math.min(...f).toFixed(2)} mm · ${val.length - f.length} sin dato (gris)`;
+            } else if (inspeccion === 'munon') {
+                // LAS RETENCIONES DEL MUÑÓN contra el eje de esta cáscara: el muñón lo corta el Motor por el margen
+                // (`retencion_pilar`, el mismo del puente) y el ángulo por cara sale acá, así que cada toque del eje lo
+                // vuelve a pintar. La conicidad por sector y su aviso son los del Motor, tal cual.
+                if (!malla || !margen) { setResumenMapa('Falta el margen.'); return; }
+                // el eje se lee ANTES de esperar al Motor: si mientras tanto se rearma la cáscara, ésta ya se liberó
+                const ejeS = Array.from(s.eje);
+                const r = await pedir<{ aprueba: boolean; medido: boolean; avisos: string[]; munon?: { posiciones: number[]; indices: number[] };
+                    conicidad?: { sectores: number; retentivos: number; min_grados: number }; referencia?: string }>('retencion_pilar', {
+                    malla: malla.malla, margen: margen.puntos, eje: ejeS, fdi, malla_munon: true });
+                if (!r.ok || !r.resultado.munon) { setResumenMapa(r.ok ? r.resultado.avisos.join(' ') : r.error); return; }
+                const mp = new Float32Array(r.resultado.munon.posiciones), mi = new Uint32Array(r.resultado.munon.indices);
+                if (!sigue) return;
+                val = rs.mapa_socavado(mp, mi, new Float32Array(ejeS));
+                color = (v) => (v < 0 ? [0.95, 0.25 + 0.5 * Math.max(0, 1 + v / 15), 0.2] : gradiente(v / 90));
+                const c = r.resultado.conicidad;
+                resumen = (c ? `${c.retentivos} de ${c.sectores} sectores de la pared retienen contra este eje (la más cerrada, ${c.min_grados.toFixed(1).replace('.', ',')}°). ` : '')
+                    + r.resultado.avisos.join(' ') + (r.resultado.referencia ? ` Referencia: ${r.resultado.referencia}.` : '');
+                if (!sigue) return;
+                const colM = new Float32Array(val.length * 3);
+                val.forEach((v, i) => colM.set(color(v), 3 * i));
+                setVivo({ posiciones: mp, indices: mi, version: Date.now(), colores: colM });
+                setResumenMapa(resumen);
+                return;
+            } else if (inspeccion === 'movimientos') {
+                // la holgura mínima de cada vértice en todo el recorrido del articulador, contra la de contacto de los
+                // dientes del paciente: por debajo (rojo) la pieza se mete donde ellos no la dejan. Lo que aprueba lo dice
+                // el Motor en el panel.
+                const h = articulador?.de === s ? articulador.r.restauracion?.holgura_dinamica_min : undefined;
+                if (!h || h.length * 3 !== pos.length) { setResumenMapa('Simulá los movimientos en «Articulador virtual» con esta pieza.'); return; }
+                const c0 = articulador!.r.holgura_de_contacto_mm, tol = articulador!.r.tolerancia_contacto_mm;
+                val = new Float32Array(h.map((x) => (x == null ? NaN : x - c0)));
+                // magenta: más metida que la tolerancia de contacto del Motor (lo que él llama interferencia); el resto,
+                // el degradé de distancia de los demás mapas (rojo = tocando)
+                color = (v) => (Number.isNaN(v) ? [0.5, 0.5, 0.5] : v < -tol ? [0.85, 0.15, 0.75] : gradiente(Math.max(0, v) / 1.0));
+                const n = finitos(val).filter((v) => v < -tol).length;
+                resumen = `holgura mínima en el recorrido: ${Math.min(...finitos(val)).toFixed(2).replace('.', ',')} mm respecto del contacto de los dientes · ${n} vértices se meten más de ${(tol * 1000).toFixed(0)} µm (magenta)`;
+            } else if (inspeccion === 'socavado') {
+                val = rs.mapa_socavado(pos, ind, s.eje);
+                // el signo es geometría, no un umbral: < 0° la cara mira contra el eje de inserción (retiene)
+                color = (v) => (v < 0 ? [0.95, 0.25 + 0.5 * Math.max(0, 1 + v / 15), 0.2] : gradiente(v / 90));
+                resumen = `${((100 * Array.from(val).filter((v) => v < 0).length) / val.length).toFixed(0)} % de la superficie retentiva contra el eje de inserción de la cáscara (incluye el intradós, que mira hacia el muñón)`;
+            } else {
+                if (!antagonista) { setResumenMapa('No hay antagonista en el caso.'); return; }
+                if (antagonistaStl.current?.ruta !== antagonista.ruta) {
+                    const r = await pedir<MallaAbierta>('abrir_malla', { ruta: antagonista.ruta });
+                    if (!r.ok || !r.resultado.stl) { setResumenMapa(r.ok ? 'El antagonista no trajo STL.' : r.error); return; }
+                    antagonistaStl.current = { ruta: antagonista.ruta, bytes: new Uint8Array(await (await fetch(archivoDelMotor(r.resultado.stl))).arrayBuffer()) };
+                }
+                val = rs.mapa_distancia(pos, ind, antagonistaStl.current.bytes);
+                color = (v) => gradiente(v / 1.0);
+                resumen = `distancia mínima al antagonista ${Math.min(...finitos(val)).toFixed(2)} mm (sin signo: si se mete lo dice «Antagonista, después de la cáscara»)`;
+            }
+            if (!sigue) return;
+            const col = new Float32Array(val.length * 3);
+            val.forEach((v, i) => col.set(color(v), 3 * i));
+            setVivo({ posiciones: pos, indices: ind, version: Date.now(), colores: col });
+            setResumenMapa(resumen);
+        })();
+        return () => { sigue = false; };
+    }, [activo, inspeccion, solido, articulador]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // ── esculpir ────────────────────────────────────────────────────────────────────────────────────────────────
+    const empezarEsculpido = async (modo: 0 | 1 | 2 | 'morph' | 'mover' | 'zonas') => {
+        setModoEsculpir(modo);
+        if (esculpidor.current || !cascara.current) return;
+        const rs = await geometria();
+        const e = new rs.Esculpidor(cascara.current);
+        esculpidor.current = e;
+        setVivo({ posiciones: e.posiciones, indices: e.indices, version: 0 });
+        setTrazos(0);
+    };
+    /** Un dibujo por cuadro como mucho: un arrastre manda decenas de toques por segundo. */
+    const redibujar = () => {
+        if (cuadroPendiente.current) return;
+        cuadroPendiente.current = true;
+        requestAnimationFrame(() => {
+            cuadroPendiente.current = false;
+            const e = esculpidor.current;
+            if (e) setVivo((v) => v && { posiciones: e.posiciones, indices: v.indices, version: v.version + 1 });
+        });
+    };
+    const tocarEsculpido = (p: [number, number, number] | null, q: [number, number, number], inicio: boolean) => {
+        const e = esculpidor.current;
+        if (!e || modoEsculpir === null || modoEsculpir === 'mover' || modoEsculpir === 'zonas') return;
+        try {
+            if (modoEsculpir === 'morph') {
+                if (inicio && p) { e.morph_tomar(p[0], p[1], p[2], Math.max(0.5, pincel.radio * 2)); tomado.current = q; }
+                else if (tomado.current) e.morph_mover(q[0] - tomado.current[0], q[1] - tomado.current[1], q[2] - tomado.current[2], false);
+            } else {
+                if (inicio) e.empezar_trazo();
+                if (p) e.pincel(p[0], p[1], p[2], modoEsculpir, pincel.radio, pincel.fuerza);
+            }
+            redibujar();
+        } catch (err) { setErrorSolido(err instanceof Error ? err.message : String(err)); }
+    };
+    /** Mover/girar/escalar: valores ABSOLUTOS desde la cáscara de cuando se empezó (el Rust no los acumula). */
+    const transformar = (nuevo: typeof transf) => {
+        setTransf(nuevo);
+        const e = esculpidor.current;
+        if (!e) return;
+        try { e.transformar(nuevo.tx, nuevo.ty, nuevo.tz, 0, 0, nuevo.rz, nuevo.ancho, nuevo.ancho, nuevo.alto); redibujar(); setTrazos(e.trazos); }
+        catch (err) { setErrorSolido(err instanceof Error ? err.message : String(err)); }
+    };
+    const modelarZonas = (nuevo: typeof zonas) => {
+        setZonas(nuevo);
+        const e = esculpidor.current;
+        if (!e) return;
+        try { e.zonas(nuevo.cuspides, nuevo.fosa, nuevo.ecuador); redibujar(); setTrazos(e.trazos); }
+        catch (err) { setErrorSolido(err instanceof Error ? err.message : String(err)); }
+    };
+    const fijarTransformacion = () => { esculpidor.current?.fijar_transformacion(); setTransf(TRANSF0); setZonas(ZONAS0); };
+    const soltarEsculpido = () => { esculpidor.current?.morph_soltar(); tomado.current = null; setTrazos(esculpidor.current?.trazos ?? 0); };
+    const deshacerEsculpido = () => { if (esculpidor.current?.deshacer()) { redibujar(); setTrazos(esculpidor.current.trazos); setTransf(TRANSF0); setZonas(ZONAS0); } };
+    /** La cáscara esculpida vuelve a ser LA cáscara, y se mide entera de nuevo (espesor, cemento, antagonista). */
+    const terminarEsculpido = async () => {
+        const e = esculpidor.current;
+        if (!e) return;
+        const s = e.terminar();
+        e.free(); esculpidor.current = null;
+        setModoEsculpir(null); setVivo(null); setTransf(TRANSF0); setZonas(ZONAS0);
+        setArmando(true);
+        try { await medirCascara(s); } finally { setArmando(false); }
+    };
+    const descartarEsculpido = () => { esculpidor.current?.free(); esculpidor.current = null; setModoEsculpir(null); setVivo(null); setTransf(TRANSF0); setZonas(ZONAS0); };
+
+    const paso = PASOS.find((p) => p.id === activo)!;
+    // UNA CARILLA NO LLEVA CORONA DE BIBLIOTECA NI AJUSTE DE CONTACTOS: copia el Pre-Op. Esos dos pasos quedan «no aplica»
+    // y no bloquean «Sólido»; antes había que colocar y confirmar una corona que después no se usaba.
+    const noAplica: ReadonlySet<PasoCadId> = useMemo(() => new Set<PasoCadId>(tipo === 'carilla' ? ['corona', 'oclusion'] : []), [tipo]);
+    const listosEf = useMemo(() => new Set<PasoCadId>([...listos, ...noAplica]), [listos, noAplica]);
+    const bloqueo = useMemo(() => motivoBloqueo(paso, listosEf), [paso, listosEf]);
+    const resMargen = resultadoDelMargen(margen, clics.length, !!malla, trazando);
+    if (errorMargen) resMargen.avisos = [errorMargen, ...resMargen.avisos];
+    const res = bloqueo ? null
+        : activo === 'caso' ? resultadoDelCaso(catalogo)
+            : activo === 'margen' ? resMargen
+                : activo === 'corona'
+                    ? resultadoDeLaCorona(corona, !!margen?.aprueba, colocando, !!antagonista)
+                    : activo === 'oclusion'
+                    ? resultadoDeLaOclusion(oclusion, !!corona?.stl, ajustando, errorOclusion)
+                    : activo === 'solido'
+                        ? (puenteMedido ? resultadoDelPuente(puenteMedido, tramo?.orden ?? []) : resultadoDelSolido(solido, tipo === 'carilla' ? !!margen?.aprueba : !!corona?.stl, armando, errorSolido, tipo === 'carilla'))
+                        : activo === 'modelo'
+                        ? (() => {
+                            const r = resultadoDelModelo(modelo, !!malla, armandoModelo, errorModelo);
+                            return troquel ? { aprueba: r.aprueba && troquel.aprueba, avisos: [...r.avisos, ...troquel.avisos], cotas: [...r.cotas, ...cotasDelTroquel(troquel)] } : r;
+                        })()
+                        : resultadoDelEnvio(envio, enviando, errorEnvio);
+
+    const confirmar = () => {
+        setListos((s) => new Set(s).add(activo));
+        const sig = PASOS.slice(PASOS.findIndex((p) => p.id === activo) + 1).find((p) => !noAplica.has(p.id));
+        if (sig) setActivo(sig.id);
+    };
+
+    const progreso: Progreso = {
+        archivos: !!catalogo && catalogo.identificadas.length + catalogo.sin_identificar.length > 0,
+        arcadaAbierta: !!malla,
+        anclajes: clics.length,
+        margenAprueba: !!margen?.aprueba,
+        piezaDeclarada: giro !== null,
+        coronaColocada: !!corona?.archivo,
+        contactosAjustados: !!oclusion,
+        fuenteMaterial: fuenteDelMaterial(material).length > 0,
+        solidoGenerado: !!solido,
+        solidoAprueba: !!solido?.aprueba,
+        modeloArmado: !!modelo,
+        troquelCortado: !!troquel,
+        pedidoCompleto: !!(pedidoLab.material && pedidoLab.color.trim()),
+        casoEnviado: !!envio?.aprueba,
+        confirmados: listos,
+    };
+
+    return (
+        <div className={`estudio${oscuro ? ' oscuro' : ''} fixed inset-0 z-40 bg-app text-body flex flex-col`}>
+            <header data-tour="cabecera" className="entra relative mx-4 mt-3 h-[58px] rounded-[20px] flex items-center gap-3 pl-3 pr-4 text-white overflow-hidden shrink-0"
+                    style={{ background: 'linear-gradient(120deg, #0a2b74 0%, #0d3d9e 45%, #1d5fd6 100%)', boxShadow: '0 12px 30px -12px rgb(13 61 158 / 0.6)' }}>
+                {/* brillo de la barra: una mancha de luz que la vuelve superficie y no franja plana */}
+                <div className="pointer-events-none absolute -top-16 right-24 w-72 h-40 rounded-full bg-sky-300/25 blur-3xl" />
+                <div className="pointer-events-none absolute -bottom-20 left-40 w-64 h-40 rounded-full bg-indigo-300/20 blur-3xl" />
+                <span className="relative grid place-items-center w-9 h-9 rounded-xl bg-white/15 ring-1 ring-white/25">
+                    <span className="material-symbols-outlined text-[22px]">dentistry</span>
+                </span>
+                <span className="relative text-[17px] font-extrabold tracking-tight">DentalCore</span>
+                <span className="relative px-2 h-[22px] grid place-items-center rounded-md bg-white text-[#0d3d9e] text-[11px] font-extrabold tracking-wider">CAD</span>
+                <span className="relative material-symbols-outlined text-base text-white/50 ml-1">chevron_right</span>
+                <span className="relative text-[14px] font-semibold text-white/85 truncate">
+                    {abierta ? `${abierta.etiqueta} · ${abierta.archivo}` : 'Sin caso abierto'}
+                </span>
+                <div className="flex-1" />
+                <button data-tour="guia" onClick={() => cambiarTour(tour === 'guia' ? null : 'guia')}
+                        title="La guía del paso: qué hacer, para qué sirve, conceptos y errores frecuentes"
+                        className={`relative flex items-center gap-1.5 pl-2.5 pr-3 h-[30px] rounded-full text-[12px] font-bold ring-1 ${
+                            tour === 'guia' ? 'bg-white text-[#0d3d9e] ring-white' : 'bg-white/12 ring-white/25 hover:bg-white/20'}`}>
+                    <span className="material-symbols-outlined text-[17px]">school</span>
+                    Guía
+                </button>
+                <button id="reportar" onClick={() => setReportando(true)} title="Reportar un error o sugerir una mejora: el CAD es de código abierto"
+                        className="relative flex items-center gap-1.5 pl-2.5 pr-3 h-[30px] rounded-full text-[12px] font-bold ring-1 bg-white/12 ring-white/25 hover:bg-white/20">
+                    <span className="material-symbols-outlined text-[17px]">forum</span>
+                    Reportar / sugerir
+                </button>
+                <button id="tema-oscuro" onClick={() => setOscuro((o) => !o)} title={oscuro ? 'Tema claro' : 'Tema oscuro'}
+                        aria-pressed={oscuro}
+                        className="relative grid place-items-center w-[30px] h-[30px] rounded-full bg-white/12 ring-1 ring-white/25 hover:bg-white/20">
+                    <span className="material-symbols-outlined text-[17px]">{oscuro ? 'light_mode' : 'dark_mode'}</span>
+                </button>
+                <button onClick={() => cambiarTour('bienvenida')} title="Volver a ver la bienvenida y el recorrido"
+                        className="relative grid place-items-center w-[30px] h-[30px] rounded-full bg-white/12 ring-1 ring-white/25 hover:bg-white/20">
+                    <span className="material-symbols-outlined text-[17px]">help</span>
+                </button>
+                {/* Se cuenta solo: puentear un paso y olvidarse de sacar el cartel no puede
+                    pasar, porque el cartel sale de la misma lista. */}
+                {motorCaido ? (
+                    <span title={motorCaido}
+                          className="relative flex items-center gap-2 pl-2 pr-3 h-[30px] rounded-full bg-rose-500/25 ring-1 ring-rose-200/40 text-[11.5px] font-bold">
+                        <span className="w-2 h-2 rounded-full bg-rose-300" />
+                        Motor caído
+                    </span>
+                ) : (
+                    <span title={capacidades
+                        ? `Motor en Python ${capacidades.python}. Operaciones: `
+                          + Object.keys(capacidades.operaciones).join(', ')
+                          + (PUENTEADOS.length < PASOS.length ? ' · el resto de los pasos todavía no está conectado (sin números)' : '')
+                        : 'preguntando al Motor…'}
+                          className="relative flex items-center gap-2 pl-2.5 pr-3 h-[30px] rounded-full bg-white/12 ring-1 ring-white/25 text-[11.5px] font-bold"
+                    >
+                        <span className={`w-2 h-2 rounded-full ${capacidades ? (PUENTEADOS.length === PASOS.length ? 'bg-emerald-300 punto-vivo' : 'bg-amber-300') : 'bg-white/50'}`} />
+                        {capacidades ? `Motor conectado · ${PUENTEADOS.length}/${PASOS.length} pasos` : 'buscando el Motor…'}
+                    </span>
+                )}
+                {onCerrar && (
+                    <button onClick={onCerrar} className="relative grid place-items-center w-8 h-8 rounded-lg hover:bg-white/15">
+                        <span className="material-symbols-outlined text-xl">close</span>
+                    </button>
+                )}
+            </header>
+
+            {/* LOS PASOS. Columna vertebral del flujo: sin margen no hay recorte, sin recorte
+                no hay ahuecado. Un tablero plano invita a apretar «exportar» primero. */}
+            <nav data-tour="pasos" className="entra flex items-center justify-center gap-1.5 px-5 py-3 shrink-0" style={{ animationDelay: '60ms' }}>
+                <span data-tour="tipo" className="inline-flex items-center gap-1 mr-3 p-1 rounded-full bg-white/70 shadow-[var(--sombra-isla)]" role="group" aria-label="Qué se diseña">
+                    {([['corona', 'Corona', 'dentistry'], ['carilla', 'Carilla', 'layers'], ['incrustacion', 'Incrustación', 'deployed_code'], ['onlay', 'Onlay', 'select_all']] as const).map(([k, et, ic]) => (
+                        <button key={k} id={`disenar-${k}`} aria-pressed={tipo === k} disabled={armando || !!puenteMedido}
+                                title={({ corona: 'Corona: diente de biblioteca sobre el muñón', carilla: 'Carilla: copia el diente de antes de tallar (Pre-Op)',
+                                    incrustacion: 'Incrustación (inlay): rellena la cavidad dentro de sus paredes; la cara de afuera es la pieza de biblioteca',
+                                    onlay: 'Onlay: como la incrustación pero cubre cúspides' } as const)[k]}
+                                onClick={() => { if (k !== tipo) { setTipo(k); setSolido(null); setErrorSolido(null); } }}
+                                className={`flex items-center gap-1 pl-2 pr-2.5 h-[30px] rounded-full text-[12px] font-bold disabled:opacity-50 ${
+                                    tipo === k ? 'btn-primario' : 'text-muted hover:text-body'}`}>
+                            <span className="material-symbols-outlined text-[16px]">{ic}</span>{et}
+                        </button>
+                    ))}
+                </span>
+                {PASOS.map((p, i) => {
+                    const bloq = noAplica.has(p.id) ? 'Una carilla copia el Pre-Op: no lleva corona de biblioteca ni ajuste de contactos.' : motivoBloqueo(p, listosEf);
+                    const hecho = listos.has(p.id);
+                    const actual = activo === p.id;
+                    return (
+                        <React.Fragment key={p.id}>
+                            {i > 0 && <div className={`w-6 h-[2px] rounded-full ${hecho || listos.has(PASOS[i - 1].id) ? 'bg-gradient-to-r from-emerald-400 to-emerald-500' : 'bg-line'}`} />}
+                            <button
+                                onClick={() => !bloq && setActivo(p.id)}
+                                disabled={!!bloq}
+                                title={bloq ?? p.ayuda}
+                                style={{ ['--tono' as string]: TONO[p.id] }}
+                                className={`levita flex items-center gap-2 pl-1.5 pr-3.5 h-[40px] rounded-full text-[12.5px] font-bold ${
+                                    actual ? 'btn-primario'
+                                        : hecho ? 'bg-white text-body shadow-[var(--sombra-isla)] hover:shadow-[var(--sombra-flota)]'
+                                            : bloq ? 'text-faint cursor-not-allowed'
+                                                : 'bg-white/70 text-muted shadow-[var(--sombra-isla)] hover:text-body hover:bg-white'}`}
+                            >
+                                <span className={`grid place-items-center w-[28px] h-[28px] rounded-full ${
+                                    actual ? 'bg-white/20 text-white' : hecho ? 'bg-emerald-500 text-white' : bloq ? 'bg-surface-muted text-faint' : 'chip-tono'}`}>
+                                    <span className="material-symbols-outlined text-[17px]">{hecho && !actual ? 'check' : p.icono}</span>
+                                </span>
+                                {p.titulo}
+                                {noAplica.has(p.id) && <span className="text-[10px] font-semibold opacity-80">no aplica</span>}
+                                {!PUENTEADOS.includes(p.id) && (
+                                    <span title="Este paso todavía no habla con el Motor: no muestra números ni se puede confirmar."
+                                          className="material-symbols-outlined text-[14px] opacity-60">
+                                        science
+                                    </span>
+                                )}
+                            </button>
+                        </React.Fragment>
+                    );
+                })}
+            </nav>
+
+            <div className="flex-1 min-h-0 flex gap-3 px-5 pb-3">
+                {/* El riel de herramientas del lienzo, 42 px como en el planificador. */}
+                <div data-tour="herramientas" className="entra isla self-start flex flex-col gap-1 p-1.5 shrink-0 !rounded-[18px]" style={{ animationDelay: '120ms' }}>
+                    <button id="herr-medir" title="Medir: clic en dos puntos (distancia) o tres (y el ángulo en el del medio)"
+                            onClick={() => { setMidiendo((m) => !m); setMedida([]); }}
+                            className={`levita grid place-items-center w-[40px] h-[40px] rounded-xl ${midiendo ? 'btn-primario' : 'text-muted hover:text-body hover:bg-surface-muted'}`}>
+                        <span className="material-symbols-outlined text-[20px]">straighten</span>
+                    </button>
+                    <button id="herr-corte" title="Corte: plano de frente a la vista o caja; sólo cambia la vista"
+                            onClick={() => setCortando((c) => !c)}
+                            className={`levita grid place-items-center w-[40px] h-[40px] rounded-xl ${cortando ? 'btn-primario' : 'text-muted hover:text-body hover:bg-surface-muted'}`}>
+                        <span className="material-symbols-outlined text-[20px]">content_cut</span>
+                    </button>
+                    <button id="herr-editar" title="Editar la malla: seleccionar con un polígono o un pedazo suelto, y borrar, recortar, separar o cerrar agujeros"
+                            disabled={!malla || (activo !== 'caso' && activo !== 'margen')}
+                            onClick={() => setEditando((v) => !v)}
+                            className={`levita grid place-items-center w-[40px] h-[40px] rounded-xl disabled:opacity-40 ${editando ? 'btn-primario' : 'text-muted hover:text-body hover:bg-surface-muted'}`}>
+                        <span className="material-symbols-outlined text-[20px]">healing</span>
+                    </button>
+                    <div className="mx-2 my-0.5 h-px bg-line" />
+                    {[['3d_rotation', 'Rotar'], ['pan_tool', 'Encuadrar'],
+                      ['visibility', 'Mostrar y ocultar']].map(([ic, t]) => (
+                        <button key={ic} title={`${t} — todavía sin implementar`}
+                                className="grid place-items-center w-[40px] h-[40px] rounded-xl text-faint/70 cursor-not-allowed">
+                            <span className="material-symbols-outlined text-[20px]">{ic}</span>
+                        </button>
+                    ))}
+                </div>
+
+                {tour === 'guia' && (
+                    <GuiaPaso activo={activo} tono={TONO[activo]} progreso={progreso} onModo={cambiarTour}
+                              onIrA={(p) => !motivoBloqueo(PASOS.find((x) => x.id === p)!, listosEf) && setActivo(p)} />
+                )}
+
+                <div data-tour="lienzo" className="entra flex-1 min-w-0 relative overflow-hidden lienzo-marco lienzo-fondo" style={{ animationDelay: '160ms' }}>
+                    <LienzoCAD
+                        vista={vistaLienzo}
+                        antagonista={antagonista && (activo === 'corona' || activo === 'oclusion' || activo === 'solido')
+                            ? antagonistaVista[antagonista.ruta] ?? null : null}
+                        poseAntagonista={activo === 'solido' ? poseAntagonista : null}
+                        despiece={activo === 'modelo' && separarTroquel && troquel?.archivos && modelo?.arriba
+                            ? modelo.arriba.vector.map((x) => x * SEPARACION_TROQUEL_MM) as [number, number, number] : null}
+                        url={activo === 'modelo' && troquel?.archivos ? archivoDelMotor(troquel.archivos.alojamiento)
+                            : activo === 'modelo' && modelo?.archivo ? archivoDelMotor(modelo.archivo) : malla ? archivoDelMotor(malla.archivo) : CORONA_DEMO}
+                        pieza={activo === 'modelo' ? (troquel?.archivos ? archivoDelMotor(troquel.vista_troqueles ?? troquel.archivos.troquel) : null) : activo === 'solido' && solido?.archivo ? archivoDelMotor(solido.archivo)
+                            : (activo === 'oclusion' || activo === 'solido') && oclusion?.archivo ? archivoDelMotor(oclusion.archivo)
+                            : corona?.archivo && activo !== 'caso' && activo !== 'margen'
+                            ? archivoDelMotor(corona.archivo) : null}
+                        margen={activo === 'modelo' ? (contornoTroquel.length > 1 ? [...contornoTroquel, contornoTroquel[0]] : null) : margen?.puntos}
+                        // Cuando el Motor rechazó un clic no devuelve anclajes: se muestran
+                        // los clics crudos, que es lo único que hay, con el malo en rojo.
+                        contornos={activo === 'modelo' && troquelesHechos.length ? troquelesHechos.map((h) => h.contorno) : null}
+                        anclajes={activo === 'modelo' ? [...troquelesHechos.flatMap((h) => h.contorno), ...contornoTroquel]
+                            : activo === 'corona' ? [contactosMano.mesial ?? corona?.contactos?.mesial?.punto,
+                                contactosMano.distal ?? corona?.contactos?.distal?.punto].filter((p): p is number[] => !!p)
+                            : margen?.anclajes?.length ? margen.anclajes : clics}
+                        rechazado={margen?.clic_rechazado}
+                        piezaViva={activo === 'solido' ? vivo : null}
+                        onEsculpir={activo === 'solido' && vivo && modoEsculpir !== null && modoEsculpir !== 'mover' && modoEsculpir !== 'zonas' ? { tocar: tocarEsculpido, soltar: soltarEsculpido } : null}
+                        onClic={midiendo ? (p) => setMedida((m) => (m.length >= 3 ? [p] : [...m, p]))
+                            : editando && modoSeleccion === 'pedazo' ? (p) => setSeleccion({ punto: p })
+                            : editando && modoSeleccion === 'puente' ? (p) => setPuentePts((b) => [...b, p])
+                            : editando ? null
+                            : activo === 'margen' && malla
+                            ? (p) => { setErrorMargen(null); setClics((c) => [...c, p]); }
+                            : activo === 'corona' && marcandoContacto
+                            ? (p) => { setContactosMano((c) => ({ ...c, [marcandoContacto]: p })); setMarcandoContacto(null); }
+                            : activo === 'modelo' && marcandoTroquel
+                            ? (p) => setContornoTroquel((c) => [...c, p])
+                            : null}
+                        clicSoloEscaneo={!midiendo && activo === 'corona' && !!marcandoContacto}
+                        medicion={midiendo ? medida : null}
+                        poligono={editando && !midiendo && modoSeleccion === 'poligono'
+                            ? { onCerrar: (sel) => setSeleccion(sel), onCancelar: () => setSeleccion(null) } : null}
+                        clicEnElVacio={editando && modoSeleccion === 'puente' && puentePts.length ? puentePts[0] as [number, number, number] : null}
+                        marcadas={editando ? (modoSeleccion === 'puente' ? (puentePts.length ? puentePts : null) : marcadas?.puntos ?? null) : null}
+                        corte={cortando}
+                    />
+                    {midiendo && (
+                        <div id="medida" className="absolute top-14 right-3 px-3 py-2 rounded-2xl vidrio text-[12px] tabular-nums">
+                            {medida.length < 2 ? 'Medir: clic en la superficie (2 puntos = distancia, 3 = también el ángulo)'
+                                : (() => {
+                                    const d = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+                                    const [a, b, c] = medida;
+                                    if (!c) return `${d(a, b).toFixed(2)} mm`;
+                                    const u = a.map((x, i) => x - b[i]), v = c.map((x, i) => x - b[i]);
+                                    const ang = (Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (d(a, b) * d(c, b))))) * 180) / Math.PI;
+                                    return `${d(a, b).toFixed(2)} mm · ${d(b, c).toFixed(2)} mm · ángulo ${ang.toFixed(1)}°`;
+                                })()}
+                        </div>
+                    )}
+                    {editando && malla && (
+                        <div id="panel-editar" className={`absolute bottom-3 ${cortando ? 'left-[240px]' : 'left-3'} w-[290px] p-3 rounded-2xl vidrio text-[12px] flex flex-col gap-2.5`}>
+                            <div className="flex items-center gap-2 font-bold text-body">
+                                <span className="material-symbols-outlined text-[18px] text-acento">healing</span>Editar la malla
+                            </div>
+                            <div className="flex gap-1">
+                                {([['poligono', 'Polígono', 'pentagon'], ['pedazo', 'Pedazo', 'scatter_plot'], ['puente', 'Puente', 'conversion_path']] as const).map(([k, t, ic]) => (
+                                    <button key={k} id={`editar-${k}`} onClick={() => setModoSeleccion(k)}
+                                            className={`flex-1 flex items-center justify-center gap-1 h-[30px] rounded-lg font-bold ${modoSeleccion === k ? 'btn-primario' : 'bg-surface text-muted'}`}>
+                                        <span className="material-symbols-outlined text-[16px]">{ic}</span>{t}
+                                    </button>
+                                ))}
+                            </div>
+                            <p className="text-muted leading-snug">
+                                {modoSeleccion === 'poligono'
+                                    ? 'Clic para cada punto, doble clic para cerrar. Mover la vista lo borra: vale para la vista en que se dibujó.'
+                                    : modoSeleccion === 'puente'
+                                    ? 'El primer clic y el último sobre el mismo borde (una muesca del borde del escaneo, un agujero grande): se rellena el tramo más corto entre ellos y lo demás queda abierto. Los clics del medio, por el hueco, dibujan la curva del borde nuevo; sin ellos va recto.'
+                                    : 'Clic sobre un pedazo suelto (una miga, un resto de mejilla): se marca entero.'}
+                            </p>
+                            {modoSeleccion === 'puente' && (
+                                <div className="flex gap-1">
+                                    <button id="editar-puente" disabled={editOcupado || puentePts.length < 2} onClick={() => editar('puente')}
+                                            className="flex-1 h-[30px] rounded-lg btn-primario font-bold disabled:opacity-40">
+                                        {puentePts.length >= 2
+                                            ? (puentePts.length > 2 ? `Rellenar con la curva (${puentePts.length - 2} punto${puentePts.length > 3 ? 's' : ''})` : 'Rellenar entre los dos puntos')
+                                            : `Falta${puentePts.length ? ' 1 clic' : 'n 2 clics'} en el borde`}
+                                    </button>
+                                    <button id="editar-puente-borrar" disabled={!puentePts.length} onClick={() => setPuentePts([])}
+                                            className="h-[30px] px-2 rounded-lg bg-surface text-muted text-[11px] disabled:opacity-40">Empezar de nuevo</button>
+                                </div>
+                            )}
+                            {modoSeleccion === 'poligono' && (
+                                <label className="flex items-center gap-2 text-muted">
+                                    <input id="editar-visible" type="checkbox" checked={soloVisible} onChange={(e) => setSoloVisible(e.target.checked)} />
+                                    Sólo lo que se ve (no lo de atrás)
+                                </label>
+                            )}
+                            <div id="editar-marcadas" className="font-semibold text-body tabular-nums">
+                                {marcadas ? `${marcadas.caras.toLocaleString('es-AR')} triángulos marcados` : 'Nada marcado'}
+                            </div>
+                            <div className="grid grid-cols-3 gap-1">
+                                {([['borrar', 'Borrar'], ['recortar', 'Quedarse'], ['separar', 'Separar']] as const).map(([k, t]) => (
+                                    <button key={k} id={`editar-${k}`} disabled={!marcadas?.caras || editOcupado} onClick={() => editar(k)}
+                                            title={k === 'borrar' ? 'Borra lo marcado' : k === 'recortar' ? 'Se queda con lo marcado y borra el resto' : 'Saca lo marcado a otra malla'}
+                                            className="h-[30px] rounded-lg bg-surface text-body font-bold disabled:opacity-40">{t}</button>
+                                ))}
+                            </div>
+                            <div className="flex items-center gap-1">
+                                <button id="editar-cerrar" disabled={editOcupado || (!marcadas?.caras && !(Number(diametroAgujero.replace(',', '.')) > 0))}
+                                        onClick={() => editar('cerrar_agujeros')}
+                                        title="Con algo marcado: cierra los agujeros de esa zona. Sin selección: los de hasta el diámetro. El borde del escaneo nunca."
+                                        className="flex-1 h-[30px] rounded-lg bg-surface text-body font-bold disabled:opacity-40">Cerrar agujeros</button>
+                                {!marcadas?.caras && (
+                                    <label className="flex items-center gap-1 text-muted">hasta
+                                        <input id="editar-diametro" value={diametroAgujero} onChange={(e) => setDiametroAgujero(e.target.value)}
+                                               placeholder="—" inputMode="decimal" className="w-[46px] h-[30px] px-1.5 rounded-lg bg-surface border border-line text-body text-right" />mm
+                                    </label>
+                                )}
+                            </div>
+                            <div className="flex items-center gap-1">
+                                <button id="editar-alisar" disabled={editOcupado || !marcadas?.caras || !(Number(pasadas) >= 1 && Number(pasadas) <= 100)}
+                                        onClick={() => editar('alisar')}
+                                        title="Alisa lo marcado (Taubin: no hunde la zona). El contorno de la selección queda quieto y empalma con lo de alrededor"
+                                        className="flex-1 h-[30px] rounded-lg bg-surface text-body font-bold disabled:opacity-40">Alisar</button>
+                                <label className="flex items-center gap-1 text-muted">pasadas
+                                    <input id="editar-pasadas" value={pasadas} onChange={(e) => setPasadas(e.target.value.replace(/\D/g, ''))}
+                                           placeholder="1–100" inputMode="numeric" className="w-[54px] h-[30px] px-1.5 rounded-lg bg-surface border border-line text-body text-right" />
+                                </label>
+                            </div>
+                            <div className="flex items-center gap-1">
+                                <button id="editar-sueltos" disabled={editOcupado || !(Number(maxPedazo) >= 1)} onClick={() => editar('quitar_pedazos')}
+                                        title={`Borra los pedazos sueltos más chicos que eso (la arcada, el mayor, nunca). Hoy: ${malla.pedazos} pedazo(s)`}
+                                        className="flex-1 h-[30px] rounded-lg bg-surface text-body font-bold disabled:opacity-40">Quitar sueltos</button>
+                                <label className="flex items-center gap-1 text-muted">de menos de
+                                    <input id="editar-max-pedazo" value={maxPedazo} onChange={(e) => setMaxPedazo(e.target.value.replace(/\D/g, ''))}
+                                           placeholder="—" inputMode="numeric" className="w-[54px] h-[30px] px-1.5 rounded-lg bg-surface border border-line text-body text-right" />
+                                </label>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <button id="editar-deshacer" disabled={!edicion?.deshacer || editOcupado} onClick={() => editar('deshacer')}
+                                        className="flex items-center gap-1 h-[28px] px-2.5 rounded-lg bg-surface text-body font-bold disabled:opacity-40">
+                                    <span className="material-symbols-outlined text-[16px]">undo</span>Deshacer{edicion?.deshacer ? ` (${edicion.deshacer})` : ''}
+                                </button>
+                                {seleccion && <button onClick={() => setSeleccion(null)} className="text-muted hover:text-body">Limpiar selección</button>}
+                            </div>
+                            {edicion && <p id="editar-resultado" className={`leading-snug ${edicion.error ? 'text-riesgo' : 'text-ok'}`}>{edicion.texto}</p>}
+                        </div>
+                    )}
+                    {/* Abajo a la derecha y no arriba a la izquierda: el paso «Caso» ocupa
+                        esa esquina con la lista de archivos y le cortaba la mitad al cartel. */}
+                    <div className="absolute bottom-3 right-3 max-w-[60%] flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-app/80 backdrop-blur text-[11px] font-bold text-muted">
+                        <span className="material-symbols-outlined text-[15px] text-acento">dentistry</span>
+                        {malla
+                            ? `${malla.triangulos.toLocaleString('es-AR')} triángulos · la vista `
+                              + `está a ${(malla.vista_error_max_mm * 1000).toFixed(0)} µm de la `
+                              + `malla de trabajo (${malla.fuente_vista})`
+                            : 'Corona 16 · biblioteca propia (ejemplo)'}
+                    </div>
+                    {/* LOS ANCLAJES. Van sobre el lienzo y no en el riel de la izquierda:
+                        se usan mirando la pieza, y llevar la vista de un lado al otro para
+                        deshacer un clic es lo que hace que uno deje de corregirlos. */}
+                    {activo === 'margen' && malla && (
+                        <div className="absolute top-3 left-3 flex items-center gap-1.5 px-2 h-[34px] rounded-lg bg-app/85 backdrop-blur border border-line">
+                            <span className="material-symbols-outlined text-[16px] text-aviso">
+                                where_to_vote
+                            </span>
+                            <span className="text-[11.5px] font-bold tabular-nums pr-1">
+                                {clics.length} {clics.length === 1 ? 'anclaje' : 'anclajes'}
+                            </span>
+                            {trazando && (
+                                <span className="text-[11px] text-muted pr-1">calculando…</span>
+                            )}
+                            {/* EL MÉTODO DE LA CURVA: Apex (el de producción, medido mejor) o la geodésica (para comparar). */}
+                            <span className="inline-flex rounded-md border border-line overflow-hidden" role="group" aria-label="Método del margen">
+                                {(['apex', 'geodesica'] as const).map((k) => (
+                                    <button key={k} onClick={() => setMetodo(k)} aria-pressed={metodo === k}
+                                            title={k === 'apex' ? 'Spline de Apex sobre la superficie (menos de la mitad de error en el banco)' : 'Geodésica entre anclajes (la de antes, para comparar)'}
+                                            className={`px-1.5 h-[24px] text-[11px] font-bold ${metodo === k ? 'btn-primario' : 'text-muted hover:text-body'}`}>
+                                        {k === 'apex' ? 'Apex' : 'Geodésica'}
+                                    </button>
+                                ))}
+                            </span>
+                            <button
+                                onClick={() => { setErrorMargen(null); setClics((c) => c.slice(0, -1)); }}
+                                disabled={!clics.length}
+                                title="Deshacer el último anclaje"
+                                className="grid place-items-center w-[26px] h-[26px] rounded-md text-muted hover:text-body disabled:text-faint"
+                            >
+                                <span className="material-symbols-outlined text-[17px]">undo</span>
+                            </button>
+                            <button
+                                onClick={() => { setErrorMargen(null); setClics([]); }}
+                                disabled={!clics.length}
+                                title="Vaciar y empezar el margen de nuevo"
+                                className="grid place-items-center w-[26px] h-[26px] rounded-md text-muted hover:text-body disabled:text-faint"
+                            >
+                                <span className="material-symbols-outlined text-[17px]">delete_sweep</span>
+                            </button>
+                        </div>
+                    )}
+
+                    {/* LOS CONTROLES DE LA CORONA. Los dos datos que el margen NO puede dar:
+                        qué pieza es, y hacia dónde mira. Van sobre el lienzo porque se
+                        eligen MIRANDO el resultado. */}
+                    {activo === 'corona' && malla && (
+                        <div className="absolute top-3 left-3 flex items-center gap-2 px-2.5 h-[34px] rounded-lg bg-app/85 backdrop-blur border border-line">
+                            <span className="material-symbols-outlined text-[16px] text-acento">
+                                dentistry
+                            </span>
+                            <select
+                                value={fdi}
+                                onChange={(e) => setFdi(Number(e.target.value))}
+                                className="h-[24px] bg-surface border border-line rounded-md text-[11.5px] font-bold px-1 outline-none"
+                            >
+                                {(biblioteca?.coronas ?? []).map((c) => (
+                                    <option key={c.fdi} value={c.fdi}>Pieza {c.fdi}</option>
+                                ))}
+                            </select>
+                            <span className="w-px h-4 bg-line" />
+                            <span className="text-[11px] text-muted">Giro</span>
+                            <input
+                                type="range" min={0} max={355} step={5} value={giro ?? Math.round((corona?.giro_propuesto_grados ?? 0) / 5) * 5}
+                                onChange={(e) => setGiro(Number(e.target.value))}
+                                className="w-[110px] accent-[color:var(--acento)]"
+                            />
+                            <span className={`text-[11.5px] font-bold tabular-nums w-[68px] ${
+                                giro === null ? 'text-aviso' : ''}`}
+                            >
+                                {giro !== null ? `${giro}°` : corona?.giro_propuesto_grados != null ? `${Math.round(corona.giro_propuesto_grados)}° prop.` : 'sin declarar'}
+                            </span>
+                            {/* el Motor coloca con el giro que propone el contorno de la arcada; queda declarado cuando
+                                alguien lo confirma mirando la corona */}
+                            {giro === null && corona?.giro_propuesto_grados != null && (
+                                <button
+                                    id="confirmar-giro"
+                                    onClick={() => setGiro(corona.giro_propuesto_grados!)}
+                                    className="h-[24px] px-2 rounded-md bg-acento text-white text-[11px] font-bold"
+                                    title="La cara vestibular queda hacia afuera del arco: confirmar este giro"
+                                >
+                                    Confirmar
+                                </button>
+                            )}
+                            <span className="w-px h-4 bg-line" />
+                            <span className="text-[11px] text-muted">Contactos</span>
+                            {(['mesial', 'distal'] as const).map((k) => {
+                                const origen = contactosMano[k] ? 'clic' : corona?.contactos?.[k]?.origen ?? null;
+                                return (
+                                    <button
+                                        key={k}
+                                        id={`contacto-${k}`}
+                                        onClick={() => setMarcandoContacto((m) => (m === k ? null : k))}
+                                        className={`h-[24px] w-[26px] rounded-md text-[11px] font-bold border ${
+                                            marcandoContacto === k ? 'bg-acento text-white border-acento'
+                                            : origen === 'clic' ? 'border-acento text-acento'
+                                            : origen === null ? 'border-aviso text-aviso' : 'border-line'}`}
+                                        title={`${k === 'mesial' ? 'Mesial' : 'Distal'}: ${origen === 'clic' ? 'marcado a mano'
+                                            : origen === 'vecino' ? 'encontrado en el vecino' : 'no se encontró'}. Clic y después clic sobre el vecino, donde toca.`}
+                                    >
+                                        {k === 'mesial' ? 'M' : 'D'}
+                                    </button>
+                                );
+                            })}
+                            {(contactosMano.mesial || contactosMano.distal) && (
+                                <button id="contactos-borrar" onClick={() => setContactosMano({})}
+                                        className="h-[24px] px-1 rounded-md text-[11px] text-muted" title="Volver a los contactos encontrados">
+                                    <span className="material-symbols-outlined text-[15px] align-middle">undo</span>
+                                </button>
+                            )}
+                            {marcandoContacto && (
+                                <span className="text-[11px] text-acento">clic sobre el vecino {marcandoContacto}</span>
+                            )}
+                            {colocando && (
+                                <span className="text-[11px] text-muted">colocando…</span>
+                            )}
+                        </div>
+                    )}
+
+                    {/* De qué arcada sale la dirección oclusal. No es un detalle: con la
+                        equivocada la corona queda al revés y se ve como un diente normal. */}
+                    {/* LAS DISTANCIAS DE LA OCLUSIÓN. Con su fuente (regla del CAD): sin fuente, el Motor se niega. */}
+                    {((activo === 'oclusion' && corona?.stl) || ((activo === 'modelo' || activo === 'enviar') && malla)
+                      || (activo === 'solido' && (corona?.stl || margen?.aprueba))) && (
+                        <button id="panel-plegar" onClick={() => setPanelPlegado((v) => !v)}
+                                title={panelPlegado ? 'Mostrar el panel de cotas' : 'Plegar el panel para ver el modelo'}
+                                aria-label={panelPlegado ? 'Mostrar el panel de cotas' : 'Plegar el panel'}
+                                className={`absolute top-3 z-10 h-8 rounded-lg vidrio inline-flex items-center gap-1 px-2 text-[11px] font-semibold ${panelPlegado ? 'left-3' : 'left-[316px]'}`}>
+                            <span className="material-symbols-outlined text-[16px]">{panelPlegado ? 'left_panel_open' : 'left_panel_close'}</span>
+                            {panelPlegado && 'Panel'}
+                        </button>
+                    )}
+                    {activo === 'oclusion' && corona?.stl && (
+                        <div className={`absolute top-3 left-3 w-[300px] max-h-[calc(100%-1.5rem)] overflow-y-auto p-3 rounded-2xl vidrio space-y-2 text-[12px] ${panelPlegado ? 'hidden' : ''}`}>
+                            <div className="font-bold flex items-center gap-1.5"><span className="material-symbols-outlined text-[16px] text-acento">compare_arrows</span>Distancias buscadas</div>
+                            {([['antagonista_um', 'Al antagonista (µm, 0 = contacto justo)'], ['vecino_um', 'A cada vecino (µm)'],
+                               ['entrada_um', 'Entrada al vecino antes de recortar (µm)']] as const).map(([k, et]) => (
+                                <label key={k} className="flex items-center justify-between gap-2">
+                                    <span className="text-muted">{et}</span>
+                                    <input id={`ocl-${k}`} type="number" step={5} value={distancias[k]}
+                                           onChange={(e) => setDistancias((d) => ({ ...d, [k]: Number(e.target.value) }))}
+                                           className="w-20 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
+                                </label>
+                            ))}
+                            <label className="block">
+                                <span className="text-muted">Fuente (protocolo del laboratorio, pedido del profesional)</span>
+                                <input id="ocl-fuente" value={distancias.fuente} onChange={(e) => setDistancias((d) => ({ ...d, fuente: e.target.value }))}
+                                       placeholder="p. ej. protocolo del laboratorio, versión"
+                                       className="mt-1 w-full h-7 rounded-md bg-surface border border-line px-1.5" />
+                            </label>
+                            <label className="flex items-center gap-2" title="La corona se ajusta contra el antagonista en cada paso de la protrusión y las lateralidades (guiadas por los dientes del paciente), no sólo en céntrica. Usa los valores del «Articulador virtual» (paso Sólido)">
+                                <input id="ocl-movimientos" type="checkbox" checked={conMovimientos} onChange={(e) => setConMovimientos(e.target.checked)} />
+                                <span>También contra los movimientos del articulador</span>
+                            </label>
+                            <label className="block" title="En un pilar de puente, el lado del póntico: del otro lado del hueco hay reborde u otro pilar, y tirar la corona hacia ahí la deforma">
+                                <span className="text-muted">Lado del póntico (sin vecino)</span>
+                                <select id="ocl-sin-vecino" value={sinVecino} onChange={(e) => setSinVecino(e.target.value as '' | 'mesial' | 'distal')}
+                                        className="mt-1 w-full h-7 rounded-md bg-surface border border-line px-1">
+                                    <option value="">ninguno (corona sola)</option>
+                                    <option value="mesial">mesial</option>
+                                    <option value="distal">distal</option>
+                                </select>
+                            </label>
+                            <label className="block" title="Sólo cuenta si en la arcada de enfrente ya hay una corona nueva ajustada: el Motor la suma al antagonista">
+                                <span className="text-muted">Con una corona nueva enfrente, se recorta</span>
+                                <select id="ocl-enfrentadas" value={modoEnfrentadas} onChange={(e) => setModoEnfrentadas(e.target.value as 'esta' | 'mitad' | 'la otra')}
+                                        className="mt-1 w-full h-7 rounded-md bg-surface border border-line px-1">
+                                    <option value="esta">esta (la de enfrente queda fija)</option>
+                                    <option value="mitad">la mitad cada una</option>
+                                    <option value="la otra">la de enfrente (esta no se toca contra ella)</option>
+                                </select>
+                            </label>
+                            {conMovimientos && <div className="text-muted text-[11px]">Toma el montaje y los cóndilos del panel «Articulador virtual» (en «Sólido»); si faltan, el Motor dice cuál.</div>}
+                            <button onClick={() => void ajustarOclusion()} disabled={ajustando}
+                                    className="w-full h-8 rounded-md btn-primario font-bold disabled:opacity-50">
+                                {ajustando ? 'Ajustando…' : 'Ajustar contactos'}
+                            </button>
+                        </div>
+                    )}
+
+                    {/* LA BASE DEL MODELO. Las medidas dependen de la impresora y del laboratorio: con su fuente, o el Motor se niega. */}
+                    {activo === 'modelo' && malla && (
+                        <div id="panel-modelo" className={`absolute top-3 left-3 w-[300px] max-h-[calc(100%-1.5rem)] overflow-y-auto p-3 rounded-2xl vidrio space-y-2 text-[12px] ${panelPlegado ? 'hidden' : ''}`}>
+                            <div className="font-bold flex items-center gap-1.5"><span className="material-symbols-outlined text-[16px] text-acento">view_in_ar</span>Base del modelo</div>
+                            {([['altura_total_mm', 'Altura total (mm)', 1], ['altura_minima_base_mm', 'Base mínima (mm)', 0.5]] as const).map(([k, et, paso]) => (
+                                <label key={k} className="flex items-center justify-between gap-2">
+                                    <span className="text-muted">{et}</span>
+                                    <input id={`mod-${k}`} type="number" step={paso} min={0} value={baseModelo[k]}
+                                           onChange={(e) => setBaseModelo((b) => ({ ...b, [k]: Number(e.target.value) }))}
+                                           className="w-20 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
+                                </label>
+                            ))}
+                            <label className="flex items-center gap-2">
+                                <input id="mod-hueco" type="checkbox" checked={baseModelo.hueco} onChange={(e) => setBaseModelo((b) => ({ ...b, hueco: e.target.checked }))} />
+                                <span>Hueco, con un drenaje por bolsa</span>
+                            </label>
+                            <label className="flex items-center gap-2" title="Superficie que el escáner no midió: se informa agujero por agujero y el troquel no se corta encima">
+                                <input id="mod-tapar_grandes" type="checkbox" checked={baseModelo.tapar_grandes} onChange={(e) => setBaseModelo((b) => ({ ...b, tapar_grandes: e.target.checked }))} />
+                                <span>Tapar también los agujeros grandes</span>
+                            </label>
+                            {baseModelo.hueco && ([['espesor_pared_mm', 'Pared (mm)'], ['drenaje_mm', 'Diámetro del drenaje (mm)']] as const).map(([k, et]) => (
+                                <label key={k} className="flex items-center justify-between gap-2">
+                                    <span className="text-muted">{et}</span>
+                                    <input id={`mod-${k}`} type="number" step={0.5} min={0} value={baseModelo[k]}
+                                           onChange={(e) => setBaseModelo((b) => ({ ...b, [k]: Number(e.target.value) }))}
+                                           className="w-20 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
+                                </label>
+                            ))}
+                            <label className="block">
+                                <span className="text-muted">Fuente (impresora, protocolo del laboratorio)</span>
+                                <input id="mod-fuente" value={baseModelo.fuente} onChange={(e) => setBaseModelo((b) => ({ ...b, fuente: e.target.value }))}
+                                       placeholder="p. ej. guía de la impresora, versión"
+                                       className="mt-1 w-full h-7 rounded-md bg-surface border border-line px-1.5" />
+                            </label>
+                            <button id="mod-armar" onClick={() => void armarModelo()} disabled={armandoModelo}
+                                    className="w-full h-8 rounded-md btn-primario font-bold disabled:opacity-50">
+                                {armandoModelo ? 'Armando…' : 'Armar modelo'}
+                            </button>
+                            {modelo?.aprueba && (
+                                <div id="panel-troquel" className="pt-2 mt-1 border-t border-line space-y-2">
+                                    <div className="font-bold">Troquel</div>
+                                    <div className="flex items-center gap-1.5">
+                                        <button id="tq-marcar" onClick={() => setMarcandoTroquel((x) => !x)}
+                                                className={`flex-1 h-7 rounded-md text-[11px] ${marcandoTroquel ? 'btn-primario' : 'bg-surface text-body'}`}>
+                                            {marcandoTroquel ? 'Marcando: clic alrededor del pilar' : 'Marcar el contorno'}
+                                        </button>
+                                        <span className="tabular-nums text-muted">{contornoTroquel.length}</span>
+                                        <button id="tq-borrar" onClick={() => { setContornoTroquel([]); setTroquelesHechos([]); setTroquel(null); }} className="h-7 px-2 rounded-md bg-surface text-muted text-[11px]">Borrar</button>
+                                    </div>
+                                    <div className="flex items-center gap-1.5" title="Con varios troqueles cada uno lleva el número de su pieza: así se llama el archivo y el laboratorio sabe dónde va">
+                                        <span className="text-muted">Pieza</span>
+                                        <input id="tq-fdi" type="number" min={11} max={48} value={fdiTroquel || fdi}
+                                               onChange={(e) => setFdiTroquel(Number(e.target.value))}
+                                               className="w-14 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
+                                        <button id="tq-otro" disabled={contornoTroquel.length < 3}
+                                                onClick={() => { setTroquelesHechos((h) => [...h, { contorno: contornoTroquel, fdi: fdiTroquel || fdi }]); setContornoTroquel([]); setFdiTroquel(0); setTroquel(null); }}
+                                                className="flex-1 h-7 rounded-md bg-surface text-body text-[11px] disabled:opacity-40">Marcar otro troquel</button>
+                                    </div>
+                                    {troquelesHechos.length > 0 && (
+                                        <div className="text-[11px] text-muted">Ya marcados: {troquelesHechos.map((h) => h.fdi).join(', ')}. El que se está marcando es el {fdiTroquel || fdi}.</div>
+                                    )}
+                                    {([['holgura_mm', 'Holgura (mm)', 0.05], ['dejar_base_mm', 'Base debajo (mm, 0 = pasante)', 0.5]] as const).map(([k, et, paso]) => (
+                                        <label key={k} className="flex items-center justify-between gap-2">
+                                            <span className="text-muted">{et}</span>
+                                            <input id={`tq-${k}`} type="number" step={paso} min={0} value={cotasTroquel[k]}
+                                                   onChange={(e) => setCotasTroquel((c) => ({ ...c, [k]: Number(e.target.value) }))}
+                                                   className="w-20 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
+                                        </label>
+                                    ))}
+                                    <details id="tq-mas" className="space-y-1.5">
+                                        <summary className="cursor-pointer text-muted">Eje cónico, holgura por profundidad, zanja, repisa y fricción</summary>
+                                        {([['conicidad_grados', 'Conicidad (° por lado)', 0.5], ['conicidad_alto_mm', 'Alto de la conicidad (mm, 0 = todo)', 0.5],
+                                           ['dinamica_mm', 'Holgura extra abajo (mm)', 0.01], ['dinamica_desde_mm', '…desde (mm bajo el cuello)', 0.5],
+                                           ['dinamica_hasta_mm', '…hasta (mm bajo el cuello)', 0.5], ['zanja_ancho_mm', 'Zanja: ancho (mm, 0 = sin)', 0.1],
+                                           ['zanja_profundidad_mm', 'Zanja: profundidad (mm)', 0.1], ['repisa_ancho_mm', 'Repisa: ancho (mm, 0 = sin)', 0.1],
+                                           ['repisa_bajo_cuello_mm', 'Repisa: mm bajo el cuello', 0.5],
+                                           ['friccion_barras', 'Barras de fricción (0 = sin)', 1], ['friccion_ancho_mm', '…ancho de cada una (mm)', 0.1],
+                                           ['friccion_holgura_mm', '…hueco en la barra (mm, 0 = toca)', 0.05], ['friccion_desde_mm', '…desde (mm bajo el cuello)', 0.5],
+                                           ['friccion_hasta_mm', '…hasta (mm bajo el cuello)', 0.5],
+                                           ...(cotasTroquel.dejar_base_mm > 0 ? [['holgura_vertical_mm', 'Holgura bajo el piso (mm, 0 = la misma)', 0.05] as const] : [])] as const).map(([k, et, paso]) => (
+                                            <label key={k} className="flex items-center justify-between gap-2">
+                                                <span className="text-muted">{et}</span>
+                                                <input id={`tq-${k}`} type="number" step={paso} min={0} value={cotasTroquel[k]}
+                                                       onChange={(e) => setCotasTroquel((c) => ({ ...c, [k]: Number(e.target.value) }))}
+                                                       className="w-20 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
+                                            </label>
+                                        ))}
+                                        <div className="text-[11px] text-faint">El cuello es lo más bajo de la encía sobre el contorno: por encima no se toca. La zanja va por fuera del margen marcado en «Margen». La repisa es el escalón donde asienta: apoya lo que pasa de la holgura. Las barras de fricción son franjas del alojamiento que se acercan al troquel: lo sujetan sin que roce todo el largo. Todo con la misma fuente que la holgura.</div>
+                                    </details>
+                                    <input id="tq-fuente" value={cotasTroquel.fuente} onChange={(e) => setCotasTroquel((c) => ({ ...c, fuente: e.target.value }))}
+                                           placeholder="fuente de la holgura (impresora)" className="w-full h-7 rounded-md bg-surface border border-line px-1.5" />
+                                    {cotasTroquel.dejar_base_mm > 0 && (<>
+                                        {([['pin_diametro_mm', 'Pin Ø (mm)'], ['pin_holgura_mm', 'Holgura del pin (mm)'], ['ranuras', 'Ranuras por pin (0 = sin)'],
+                                           ...(cotasTroquel.ranuras > 0 ? [['ranura_profundidad_mm', 'Ranura: profundidad (mm)'] as const, ['ranura_alto_mm', 'Ranura: alto (mm)'] as const] : [])] as const).map(([k, et]) => (
+                                            <label key={k} className="flex items-center justify-between gap-2">
+                                                <span className="text-muted">{et}</span>
+                                                <input id={`tq-${k}`} type="number" step={0.05} min={0} value={cotasTroquel[k]}
+                                                       onChange={(e) => setCotasTroquel((c) => ({ ...c, [k]: Number(e.target.value) }))}
+                                                       className="w-20 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
+                                            </label>
+                                        ))}
+                                        <input id="tq-pin_fuente" value={cotasTroquel.pin_fuente} onChange={(e) => setCotasTroquel((c) => ({ ...c, pin_fuente: e.target.value }))}
+                                               placeholder="fuente del pin" className="w-full h-7 rounded-md bg-surface border border-line px-1.5" />
+                                    </>)}
+                                    <button id="tq-cortar" onClick={() => void cortarTroquel()} disabled={cortandoTroquel || contornoTroquel.length < 3}
+                                            className="w-full h-8 rounded-md btn-primario font-bold disabled:opacity-50">
+                                        {cortandoTroquel ? 'Cortando…' : 'Cortar troquel'}
+                                    </button>
+                                    {troquel?.archivos && modelo?.arriba && (
+                                        <button id="tq-separar" onClick={() => setSepararTroquel((v) => !v)}
+                                                className={`w-full h-7 rounded-md border border-line font-semibold ${separarTroquel ? 'btn-primario' : 'bg-surface'}`}>
+                                            {separarTroquel ? 'Volver a ponerlo en su lugar' : `Sacar el troquel (${SEPARACION_TROQUEL_MM} mm hacia arriba, sólo la vista)`}
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {/* EL PEDIDO. El material se elige de la lista del Motor: un material tipeado o adivinado se fabrica igual. */}
+                    {activo === 'enviar' && malla && (
+                        <div id="panel-enviar" className={`absolute top-3 left-3 w-[300px] max-h-[calc(100%-1.5rem)] overflow-y-auto p-3 rounded-2xl vidrio space-y-2 text-[12px] ${panelPlegado ? 'hidden' : ''}`}>
+                            <div className="font-bold flex items-center gap-1.5"><span className="material-symbols-outlined text-[16px] text-acento">outbox</span>Pedido al laboratorio · {puenteMedido && tramo ? `puente ${tramo.orden.flatMap((p, k) => [p, ...(tramo.tramos[k] ?? [])]).join('-')}` : `pieza ${fdi}`}</div>
+                            <label className="flex items-center justify-between gap-2">
+                                <span className="text-muted">Material</span>
+                                <select id="env-material" value={pedidoLab.material} onChange={(e) => setPedidoLab((p) => ({ ...p, material: e.target.value }))}
+                                        className="w-40 h-7 rounded-md bg-surface border border-line px-1.5">
+                                    <option value="">elegir…</option>
+                                    {(capacidades?.materiales_laboratorio ?? []).map((m) => <option key={m} value={m}>{m}</option>)}
+                                </select>
+                            </label>
+                            {([['detalle_material', 'Marca y lote'], ['color', 'Color']] as const).map(([k, et]) => (
+                                <label key={k} className="flex items-center justify-between gap-2">
+                                    <span className="text-muted">{et}</span>
+                                    <input id={`env-${k}`} value={pedidoLab[k]} onChange={(e) => setPedidoLab((p) => ({ ...p, [k]: e.target.value }))}
+                                           className="w-40 h-7 rounded-md bg-surface border border-line px-1.5" />
+                                </label>
+                            ))}
+                            <button id="env-armar" onClick={() => void armarEnvio()} disabled={enviando}
+                                    className="w-full h-8 rounded-md btn-primario font-bold disabled:opacity-50">
+                                {enviando ? 'Armando…' : 'Armar el caso'}
+                            </button>
+                            {EN_ESCRITORIO && envio?.aprueba && envio.destino && (
+                                <button onClick={() => void mostrarCarpeta(envio.destino!)}
+                                        className="w-full h-8 rounded-md border border-line font-bold hover:bg-surface-muted">
+                                    Abrir la carpeta del caso
+                                </button>
+                            )}
+                            {envio?.pedido && <pre id="env-pedido" className="max-h-48 overflow-auto whitespace-pre-wrap text-[10.5px] text-muted bg-surface/60 rounded-md p-2">{envio.pedido}</pre>}
+                        </div>
+                    )}
+
+                    {/* EL MATERIAL DEL SÓLIDO. Cada cota con su fuente (regla del CAD): sin fuente, la cáscara se niega. */}
+                    {activo === 'solido' && (corona?.stl || margen?.aprueba) && (
+                        <div className={`absolute top-3 left-3 w-[300px] max-h-[calc(100%-1.5rem)] overflow-y-auto p-3 rounded-2xl vidrio space-y-2 text-[12px] ${panelPlegado ? 'hidden' : ''}`}>
+                            <div className="flex gap-1">
+                                {([['corona', 'Corona'], ['carilla', 'Carilla'], ['incrustacion', 'Inlay'], ['onlay', 'Onlay']] as const).map(([k, et]) => (
+                                    <button key={k} id={`tipo-${k}`} disabled={armando || !!puenteMedido || (k !== 'carilla' && !corona?.stl)}
+                                            onClick={() => { if (k !== tipo) { setTipo(k); setSolido(null); setErrorSolido(null); } }}
+                                            className={`flex-1 h-7 rounded-md border border-line font-semibold disabled:opacity-50 ${tipo === k ? 'btn-primario' : 'bg-surface'}`}>{et}</button>
+                                ))}
+                            </div>
+                            {cavidad && <div className="text-[11px] text-muted">El margen es el borde de la cavidad. El intradós sigue el piso y las paredes al espaciador; la cara de afuera es la pieza de biblioteca ya en oclusión, recortada en el borde. {tipo === 'onlay' ? 'El onlay cubre cúspides: el espesor mínimo se levanta sobre ellas.' : 'La incrustación queda dentro de las paredes.'}</div>}
+                            {tipo === 'carilla' && <div className="text-[11px] text-muted">El margen rodea la ventana vestibular. La carilla copia el diente de antes de tallar (Pre-Op o encerado), registrado por lo que no se talló, recortado en el margen; el eje de inserción (vestibular) lo propone la cáscara.</div>}
+                            {tipo === 'carilla' && (
+                                <div className="space-y-1.5">
+                                    <div className="font-bold flex items-center gap-1.5"><span className="material-symbols-outlined text-[16px] text-acento">join</span>Pre-Op</div>
+                                    <select id="preop-ruta" value={preopRuta} onChange={(e) => { setPreopRuta(e.target.value); setPreop(null); }}
+                                            className="w-full h-7 rounded-md bg-surface border border-line px-1">
+                                        <option value="">Elegir el escaneo de antes…</option>
+                                        {(catalogo?.identificadas ?? []).filter((p) => p.rol === 'preop' || p.rol === 'encerado')
+                                            .map((p) => <option key={p.ruta} value={p.ruta}>{p.etiqueta || p.archivo}</option>)}
+                                    </select>
+                                    <button id="preop-registrar" onClick={() => void registrarPreop()} disabled={!preopRuta || registrandoPreop || !margen?.aprueba}
+                                            className="w-full h-7 rounded-md bg-surface border border-line font-semibold disabled:opacity-50">
+                                        {registrandoPreop ? 'Registrando…' : 'Registrar contra la arcada tallada'}
+                                    </button>
+                                    {errorPreop && <div className="text-[11px] text-riesgo">{errorPreop}</div>}
+                                    {preop && (
+                                        <div id="preop-resultado" className="text-[11px] space-y-0.5">
+                                            <div className={preop.aprueba ? 'text-ok font-semibold' : 'text-riesgo font-semibold'}>{preop.aprueba ? 'Registrado' : 'No se usa'}</div>
+                                            <div className="text-muted">Lo no tallado: mediana {(preop.medido.mediana_mm * 1000).toFixed(0)} µm · {(preop.medido.bajo_01 * 100).toFixed(0)} % a menos de 0,1 mm · cubre {(preop.medido.cobertura * 100).toFixed(0)} %</div>
+                                            {preop.avisos.map((a) => <div key={a} className="text-riesgo">{a}</div>)}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                            <div className="font-bold flex items-center gap-1.5"><span className="material-symbols-outlined text-[16px] text-acento">deployed_code</span>Cotas del material</div>
+                            <label className="block">
+                                <span className="text-muted">Espesor y conector del fabricante</span>
+                                <select id="mat-fabricante" value="" onChange={(e) => {
+                                    const m = MATERIALES_FABRICANTE[Number(e.target.value)];
+                                    if (!m) return;
+                                    const zona = fdi % 10 <= 3 ? 'anterior' : 'posterior';
+                                    const min = tipo === 'carilla' ? m.carilla : m.corona?.[zona];
+                                    const con = m.conector?.[zona];
+                                    setFabricante(m);
+                                    setNotaFabricante(min ? null : `${m.nombre}: el fabricante no indica ${tipo === 'carilla' ? 'carillas' : 'coronas'}; el espesor no se cambió.`);
+                                    if (min) setMaterial((x) => ({ ...x, espesor_mm: min.mm, incremento_oclusal_mm: min.incremento_oclusal_mm ?? 0, fuente_espesor: min.nota ? `${min.fuente} (${min.nota})` : min.fuente }));
+                                    setConectorPuente(conectorDe(m, zona, tramo ? tramo.orden.length + tramo.ponticos.length : 3));
+                                    if (!con) setNotaFabricante((n) => [n, `${m.nombre}: el fabricante no indica puentes; el conector quedó vacío.`].filter(Boolean).join(' '));
+                                }} className="mt-1 w-full h-7 rounded-md bg-surface border border-line px-1">
+                                    <option value="">Elegir…</option>
+                                    {MATERIALES_FABRICANTE.map((m, i) => <option key={m.nombre} value={i}>{m.nombre}</option>)}
+                                </select>
+                                <span className="block mt-1 text-[11px] text-muted">Carga sólo lo que da el fabricante, para la pieza {fdi} ({fdi % 10 <= 3 ? 'anterior' : 'posterior'}). El espaciador, el margen, la rampa y la fresa no están en sus instrucciones: van con tu fuente.</span>
+                                {notaFabricante && <span id="mat-fabricante-nota" className="block mt-1 text-[11px] text-riesgo font-semibold">{notaFabricante}</span>}
+                            </label>
+                            <label className="block">
+                                <span className="text-muted">Cargar valores de un material (borrador, sin fuente)</span>
+                                <select id="mat-preset" value="" onChange={(e) => {
+                                    const p = presets[Number(e.target.value)];
+                                    if (p) setMaterial({ espaciador_um: Math.round(p.espaciador_mm * 1000), margen_um: Math.round(p.margen_mm * 1000),
+                                        // la carilla tiene su propio mínimo en la lista (más fino que el de la corona)
+                                        rampa_mm: p.rampa_mm, espesor_mm: tipo === 'carilla' ? p.espesor_carilla_mm : p.espesor_mm, fresa_mm: p.fresa_mm, incremento_oclusal_mm: 0, fuente: '', fuente_espesor: '' });
+                                    if (p) setConectorPuente({ area_mm2: p.conector_mm2, fuente: '' });
+                                }} className="mt-1 w-full h-7 rounded-md bg-surface border border-line px-1">
+                                    <option value="">Elegir…</option>
+                                    {presets.map((p, i) => <option key={p.nombre} value={i} title={p.descripcion}>{p.nombre}</option>)}
+                                </select>
+                                <span className="block mt-1 text-[11px] text-muted">Los valores vienen sin fuente: verificalos contra la IFU del fabricante y declarala abajo.</span>
+                            </label>
+                            {([['espaciador_um', 'Espaciador (µm)', 1], ['margen_um', 'Espacio en el margen (µm)', 1], ['rampa_mm', 'Rampa (mm)', 0.1],
+                               ['espesor_mm', 'Espesor mínimo, paredes (mm)', 0.05], ['incremento_oclusal_mm', tipo === 'carilla' ? '+ en el tercio incisal (mm)' : '+ en el tercio oclusal o incisal (mm)', 0.05], ['fresa_mm', 'Radio de fresa (mm, 0 = sin compensar)', 0.05]] as const).map(([k, et, paso]) => (
+                                <label key={k} className="flex items-center justify-between gap-2">
+                                    <span className="text-muted">{et}</span>
+                                    <input id={`mat-${k}`} type="number" step={paso} min={0} value={material[k]}
+                                           onChange={(e) => setMaterial((m) => ({ ...m, [k]: Number(e.target.value) }))}
+                                           className="w-20 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
+                                </label>
+                            ))}
+                            <label className="block">
+                                <span className="text-muted">Fuente del espesor mínimo</span>
+                                <input id="mat-fuente-espesor" value={material.fuente_espesor} onChange={(e) => setMaterial((m) => ({ ...m, fuente_espesor: e.target.value }))}
+                                       placeholder="instrucciones del fabricante, página"
+                                       className="mt-1 w-full h-7 rounded-md bg-surface border border-line px-1.5" />
+                            </label>
+                            <div className="flex items-center justify-between gap-2" title="Opcional. Los CAD de laboratorio usan un mínimo propio en el margen que sube hasta el general; ninguna IFU leída lo da: sin fuente no se usa">
+                                <span className="text-muted">Junto al margen (opcional): mínimo / hasta (mm)</span>
+                                <span className="flex gap-1">
+                                    {(['franja_min_mm', 'franja_transicion_mm'] as const).map((k) => (
+                                        <input key={k} id={`mat-${k}`} type="number" step={0.05} min={0} value={material[k] ?? ''} placeholder="—"
+                                               onChange={(e) => setMaterial((m) => ({ ...m, [k]: e.target.value === '' ? undefined : Number(e.target.value) }))}
+                                               className="w-14 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
+                                    ))}
+                                </span>
+                            </div>
+                            {(material.franja_min_mm || material.franja_transicion_mm) ? (
+                                <input id="mat-fuente-franja" value={material.fuente_franja ?? ''} onChange={(e) => setMaterial((m) => ({ ...m, fuente_franja: e.target.value }))}
+                                       placeholder="fuente del mínimo junto al margen"
+                                       className="w-full h-7 rounded-md bg-surface border border-line px-1.5" />
+                            ) : null}
+                            <label className="block">
+                                <span className="text-muted">Fuente del espaciador, margen, rampa y fresa</span>
+                                <input id="mat-fuente" value={material.fuente} onChange={(e) => setMaterial((m) => ({ ...m, fuente: e.target.value }))}
+                                       placeholder="protocolo del laboratorio o literatura"
+                                       className="mt-1 w-full h-7 rounded-md bg-surface border border-line px-1.5" />
+                            </label>
+                            <button onClick={() => void generarSolido()} disabled={armando}
+                                    className="w-full h-8 rounded-md btn-primario font-bold disabled:opacity-50">
+                                {armando ? 'Armando…' : 'Generar sólido'}
+                            </button>
+                            {solido && cascara.current && ejePropuesto(cascara.current).length === 3 && (() => {
+                                const a = cascara.current.eje, b = ejePropuesto(cascara.current);
+                                const grados = THREE.MathUtils.radToDeg(Math.acos(Math.min(1, Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))));
+                                return (
+                                    <div id="eje-carilla" className="pt-2 mt-1 border-t border-line space-y-1.5">
+                                        <div className="font-bold flex items-center justify-between">Eje de inserción
+                                            <span className="font-semibold text-muted">{grados < 0.05 ? 'el propuesto' : `${grados.toFixed(1)}° del propuesto`}</span></div>
+                                        <div className="flex gap-1">
+                                            {([['izq', 'arrow_back', 'Inclinar a la izquierda'], ['der', 'arrow_forward', 'Inclinar a la derecha'],
+                                               ['arriba', 'arrow_upward', 'Inclinar hacia arriba'], ['abajo', 'arrow_downward', 'Inclinar hacia abajo']] as const).map(([k, ic, t]) => (
+                                                <button key={k} id={`eje-${k}`} title={t} aria-label={t} disabled={armando || modoEsculpir !== null}
+                                                        onClick={() => inclinarEje(k)}
+                                                        className="flex-1 h-7 rounded-md border border-line bg-surface disabled:opacity-50 inline-flex items-center justify-center">
+                                                    <span className="material-symbols-outlined text-[16px]">{ic}</span></button>
+                                            ))}
+                                            <button id="eje-vista" title="Usar la dirección de la vista actual como eje de inserción" disabled={armando || modoEsculpir !== null} onClick={() => inclinarEje('vista')}
+                                                    className="px-2 h-7 rounded-md border border-line bg-surface font-semibold disabled:opacity-50">Desde la vista</button>
+                                            <button id="eje-propuesto" disabled={armando || modoEsculpir !== null || grados < 0.05} onClick={() => inclinarEje(null)}
+                                                    className="px-2 h-7 rounded-md border border-line bg-surface font-semibold disabled:opacity-50">Propuesto</button>
+                                        </div>
+                                        {avisoEje && <div id="aviso-eje" className="text-[11px] text-riesgo font-semibold">{avisoEje}</div>}
+                                        <div className="text-faint text-[11px]">{PASO_EJE}° por toque, hacia donde lo ves en pantalla; «Desde la vista» toma la dirección desde la que estás mirando. {tipo === 'carilla' ? 'La carilla' : 'La corona'} se vuelve a armar y se mide contra el eje nuevo (socavado, cemento, espesor){tipo === 'corona' ? '; «Muñón» en Inspección pinta lo que retiene del tallado contra ese eje' : ''}. Lo que se haya esculpido o reforzado se pierde.</div>
+                                    </div>
+                                );
+                            })()}
+                            {solido && cascara.current && (
+                                <div className="pt-2 mt-1 border-t border-line space-y-2">
+                                    <div className="font-bold">Inspección</div>
+                                    <div className="flex gap-1">
+                                        {([['espesor', 'Espesor'], ['socavado', 'Socavado'], ...(comoCorona ? [['munon', 'Muñón']] as const : []), ['antagonista', 'Antagonista'], ...(articulador?.de === cascara.current ? [['movimientos', 'Movim.']] as const : [])] as const).map(([k, et]) => (
+                                            <button key={k} id={`insp-${k}`} disabled={armando || modoEsculpir !== null}
+                                                    onClick={() => setInspeccion((i) => (i === k ? null : k))}
+                                                    className={`flex-1 h-7 rounded-md border border-line font-semibold disabled:opacity-50 ${inspeccion === k ? 'btn-primario' : 'bg-surface'}`}>{et}</button>
+                                        ))}
+                                    </div>
+                                    {inspeccion && resumenMapa && <div id="insp-resumen" className="text-[11px] text-muted">{resumenMapa}</div>}
+                                    <div className="font-bold">Herramientas sobre la cáscara</div>
+                                    <div className="flex gap-1.5">
+                                        <button onClick={() => void herramienta((s) => s.suavizar(3))} disabled={armando}
+                                                title="Suavizado anatómico: no toca el intradós ni baja del espesor mínimo"
+                                                className="flex-1 h-7 rounded-md bg-surface border border-line font-semibold disabled:opacity-50">Suavizar</button>
+                                        <button onClick={() => void herramienta((s) => {
+                                                    // la carilla por zona corta por el eje largo con el que la midió el Motor; sin él, el mínimo solo
+                                                    const el = solido?.espesor?.eje_largo?.eje;
+                                                    if (tipo === 'carilla') return el?.length === 3 ? s.reforzar_espesor_eje(material.incremento_oclusal_mm, el[0], el[1], el[2]) : s.reforzar_espesor(0);
+                                                    return s.reforzar_espesor(material.incremento_oclusal_mm);
+                                                })} disabled={armando}
+                                                title="Empuja hacia afuera lo que quedó por debajo del espesor mínimo del material"
+                                                className="flex-1 h-7 rounded-md bg-surface border border-line font-semibold disabled:opacity-50">Reforzar espesor</button>
+                                    </div>
+                                    <label className="flex items-center justify-between gap-2">
+                                        <span className="text-muted">Emergencia (µm, + abomba)</span>
+                                        <input id="emergencia-um" type="number" step={25} value={emergencia.um}
+                                               onChange={(e) => setEmergencia((x) => ({ ...x, um: Number(e.target.value) }))}
+                                               className="w-20 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
+                                    </label>
+                                    <input id="emergencia-fuente" value={emergencia.fuente} onChange={(e) => setEmergencia((x) => ({ ...x, fuente: e.target.value }))}
+                                           placeholder="Fuente del perfil (pedido del profesional, protocolo)"
+                                           className="w-full h-7 rounded-md bg-surface border border-line px-1.5" />
+                                    <button onClick={() => void herramienta((s) => s.emergencia(emergencia.um / 1000, emergencia.fuente))} disabled={armando}
+                                            className="w-full h-7 rounded-md bg-surface border border-line font-semibold disabled:opacity-50">Aplicar perfil de emergencia</button>
+                                    {comoCorona && (
+                                        <div id="canal-tornillo" className="pt-2 mt-1 border-t border-line space-y-1.5">
+                                            <div className="font-bold">Corona sobre implante: canal del tornillo</div>
+                                            <label className="flex items-center justify-between gap-2">
+                                                <span className="text-muted">Diámetro (mm)</span>
+                                                <input id="canal-diametro" inputMode="decimal" value={canal.diametro}
+                                                       onChange={(e) => setCanal((x) => ({ ...x, diametro: e.target.value }))}
+                                                       className="w-20 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
+                                            </label>
+                                            <input id="canal-fuente" value={canal.fuente} onChange={(e) => setCanal((x) => ({ ...x, fuente: e.target.value }))}
+                                                   placeholder="Fuente: sistema del implante (fabricante)"
+                                                   className="w-full h-7 rounded-md bg-surface border border-line px-1.5" />
+                                            <button id="canal-abrir" onClick={abrirCanal} disabled={armando || !canal.diametro.trim() || !canal.fuente.trim()}
+                                                    title={implanteProyecto ? 'Por el eje del implante que trae el proyecto' : 'Por el eje de inserción y el centro del margen: es una propuesta, el eje tiene que ser el del implante'}
+                                                    className="w-full h-7 rounded-md bg-surface border border-line font-semibold disabled:opacity-50">Abrir el canal</button>
+                                            <div className="text-[11px] text-muted">
+                                                {implanteProyecto ? `Eje: el del implante del proyecto (${implanteProyecto.archivo}).`
+                                                    : 'Eje: el de inserción por el centro del margen (propuesta; el del implante lo confirma el técnico).'}
+                                            </div>
+                                            {solido.canal && (
+                                                <div className="text-[11px] text-muted">
+                                                    {solido.canal.atraviesa ? 'Atraviesa' : 'NO atraviesa'} · ⌀ {(2 * (solido.canal.radio_min_mm ?? 0)).toFixed(2).replace('.', ',')} mm
+                                                    {solido.canal.pared_min_mm != null && <> · pared {solido.canal.pared_min_mm.toFixed(2).replace('.', ',')} mm</>}
+                                                    {solido.canal.angulo_con_insercion_grados != null && <> · {solido.canal.angulo_con_insercion_grados.toFixed(1).replace('.', ',')}° del eje de inserción</>}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                    {antagonista && malla && (
+                                        <PanelArticulador malla={malla.malla} antagonista={antagonista.archivo.replace(/\.[^.]+$/, '')} fdi={fdi}
+                                                          posiciones={cascara.current.posiciones} deshabilitado={armando || modoEsculpir !== null}
+                                                          onResultado={(x) => setArticulador(x && cascara.current ? { r: x, de: cascara.current } : null)}
+                                                          onPose={setPoseAntagonista} />
+                                    )}
+                                    <div className="pt-2 mt-1 border-t border-line font-bold">Esculpir</div>
+                                    <div className="grid grid-cols-3 gap-1">
+                                        {([[0, 'Agregar'], [1, 'Quitar'], [2, 'Suavizar'], ['morph', 'Morph'], ['mover', 'Mover'], ['zonas', 'Zonas']] as const).map(([k, et]) => (
+                                            <button key={String(k)} onClick={() => void empezarEsculpido(k)} aria-pressed={modoEsculpir === k}
+                                                    className={`h-7 rounded-md border text-[11px] font-semibold ${modoEsculpir === k ? 'btn-primario border-acento' : 'bg-surface border-line'}`}>{et}</button>
+                                        ))}
+                                    </div>
+                                    <label className="flex items-center justify-between gap-2">
+                                        <span className="text-muted">Radio {pincel.radio.toFixed(1)} mm</span>
+                                        <input id="pincel-radio" type="range" min={0.5} max={4} step={0.1} value={pincel.radio}
+                                               onChange={(e) => setPincel((x) => ({ ...x, radio: Number(e.target.value) }))} className="w-28" />
+                                    </label>
+                                    <label className="flex items-center justify-between gap-2">
+                                        <span className="text-muted">Fuerza {Math.round(pincel.fuerza * 1000)} µm</span>
+                                        <input id="pincel-fuerza" type="range" min={0.005} max={0.1} step={0.005} value={pincel.fuerza}
+                                               onChange={(e) => setPincel((x) => ({ ...x, fuerza: Number(e.target.value) }))} className="w-28" />
+                                    </label>
+                                    {vivo && modoEsculpir === 'mover' && (
+                                        <div className="space-y-1">
+                                            {([['tz', 'Subir / bajar (mm)', -2, 2, 0.05], ['tx', 'Correr en X (mm)', -2, 2, 0.05], ['ty', 'Correr en Y (mm)', -2, 2, 0.05],
+                                               ['rz', 'Girar sobre el eje (°)', -20, 20, 0.5], ['ancho', 'Escala del ancho', 0.8, 1.2, 0.01], ['alto', 'Escala del alto', 0.8, 1.2, 0.01]] as const).map(([k, et, lo, hi, st]) => (
+                                                <label key={k} className="flex items-center justify-between gap-2">
+                                                    <span className="text-muted">{et} <b className="tabular-nums text-body">{transf[k]}</b></span>
+                                                    <input id={`transf-${k}`} type="range" min={lo} max={hi} step={st} value={transf[k]}
+                                                           onChange={(e) => transformar({ ...transf, [k]: Number(e.target.value) })} className="w-24" />
+                                                </label>
+                                            ))}
+                                            <div className="text-faint text-[11px]">En el marco de la pieza (Z = eje de inserción). El borde junto al margen y el intradós quedan fijos.</div>
+                                            <button onClick={fijarTransformacion} className="w-full h-7 rounded-md bg-surface border border-line font-semibold">Fijar y seguir</button>
+                                        </div>
+                                    )}
+                                    {vivo && modoEsculpir === 'zonas' && (
+                                        <div className="space-y-1">
+                                            {([['cuspides', 'Cúspides: subir / bajar (mm)', 1.5], ['fosa', 'Fosa: llenar / ahondar (mm)', 1.2], ['ecuador', 'Ecuador: abombar / adelgazar (mm)', 1.2]] as const).map(([k, et, lim]) => (
+                                                <label key={k} className="flex items-center justify-between gap-2">
+                                                    <span className="text-muted">{et} <b className="tabular-nums text-body">{zonas[k]}</b></span>
+                                                    <input id={`zonas-${k}`} type="range" min={-lim} max={lim} step={0.05} value={zonas[k]}
+                                                           onChange={(e) => modelarZonas({ ...zonas, [k]: Number(e.target.value) })} className="w-24" />
+                                                </label>
+                                            ))}
+                                            <div className="text-faint text-[11px]">Por zonas de la anatomía, en el marco de la pieza. El borde junto al margen y el intradós quedan fijos, y nada baja del espesor mínimo.</div>
+                                            <button onClick={fijarTransformacion} className="w-full h-7 rounded-md bg-surface border border-line font-semibold">Fijar y seguir</button>
+                                        </div>
+                                    )}
+                                    {vivo && (
+                                        <>
+                                            <div className="text-faint text-[11px]">Arrastrá sobre la corona; afuera de ella, la vista gira. Ni el pincel ni el morph tocan el intradós ni bajan del espesor mínimo.</div>
+                                            <div className="flex gap-1.5">
+                                                <button onClick={deshacerEsculpido} disabled={!trazos}
+                                                        className="flex-1 h-7 rounded-md bg-surface border border-line font-semibold disabled:opacity-50">Deshacer ({trazos})</button>
+                                                <button onClick={descartarEsculpido}
+                                                        className="flex-1 h-7 rounded-md bg-surface border border-line font-semibold">Descartar</button>
+                                            </div>
+                                            <button onClick={() => void terminarEsculpido()} disabled={armando}
+                                                    className="w-full h-8 rounded-md btn-primario font-bold disabled:opacity-50">Terminar y medir</button>
+                                        </>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {/* EL PUENTE: pilares guardados → tramo validado por el Motor → «Armar puente» (`armarPuente`). Cada cota con su fuente. */}
+                    {activo === 'solido' && tipo === 'corona' && !midiendo && (oclusion?.stl || pilaresFdi.length > 0) && (
+                        <div id="panel-puente" className="absolute top-3 right-3 w-[300px] max-h-[calc(100%-1.5rem)] overflow-y-auto p-3 rounded-2xl vidrio space-y-2 text-[12px]">
+                            <div className="font-bold flex items-center gap-1.5"><span className="material-symbols-outlined text-[16px] text-acento">link</span>Puente</div>
+                            <div className="text-[11px] text-muted">Diseñá cada pilar como una corona (margen, corona, oclusión) y guardalo. Los dientes entre pilares de la misma arcada son los pónticos (uno o varios por hueco; puede haber pilar intermedio).</div>
+                            <button id="puente-guardar" onClick={() => void guardarPilar()} disabled={!oclusion?.stl || armandoPuente}
+                                    className="w-full h-7 rounded-md bg-surface border border-line font-semibold disabled:opacity-50">Guardar el {fdi} como pilar</button>
+                            {pilaresFdi.length > 0 && (
+                                <div className="flex flex-wrap gap-1">
+                                    {pilaresFdi.map((f) => (
+                                        <span key={f} className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-surface border border-line font-semibold">
+                                            pilar {f}
+                                            <button onClick={() => quitarPilar(f)} disabled={armandoPuente} title="Quitar" className="text-muted hover:text-body">×</button>
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
+                            {pilaresFdi.length >= 2 && !tramo && <div className="text-[11px] text-riesgo">Los pilares tienen que estar en la misma arcada y con al menos un diente entre dos de ellos (el póntico).</div>}
+                            {tramo && planPuente && (
+                                <div id="puente-plan" className={`text-[11px] ${planPuente.aprueba ? 'text-ok' : 'text-riesgo'}`}>
+                                    {tramo.orden.flatMap((f, k) => [f, ...(tramo.tramos[k] ?? [])]).join('-')} (póntico{tramo.ponticos.length > 1 ? 's' : ''} {tramo.ponticos.join(', ')}): {planPuente.aprueba ? 'el Motor aprueba el tramo' : planPuente.avisos.join(' ')}
+                                </div>
+                            )}
+                            {tramo && (
+                                <>
+                                    <label className="flex items-center justify-between gap-2">
+                                        <span className="text-muted">Área mínima del conector (mm²)</span>
+                                        <input id="puente-area" type="number" step={0.5} min={0} value={conectorPuente.area_mm2}
+                                               onChange={(e) => setConectorPuente((c) => ({ ...c, area_mm2: Number(e.target.value) }))}
+                                               className="w-20 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
+                                    </label>
+                                    <input id="puente-area-fuente" value={conectorPuente.fuente} onChange={(e) => setConectorPuente((c) => ({ ...c, fuente: e.target.value }))}
+                                           placeholder="Fuente del área (IFU del material, literatura)"
+                                           className="w-full h-7 rounded-md bg-surface border border-line px-1.5" />
+                                    <label className="flex items-center gap-1.5">
+                                        <input id="puente-encia" type="checkbox" checked={enciaPuente.usar} onChange={(e) => setEnciaPuente((x) => ({ ...x, usar: e.target.checked }))} />
+                                        <span>Apoyar el póntico sobre la encía</span>
+                                    </label>
+                                    {enciaPuente.usar && (
+                                        <>
+                                            <label className="flex items-center justify-between gap-2">
+                                                <span className="text-muted">Separación (mm, − comprime)</span>
+                                                <input id="puente-encia-mm" type="number" step={0.05} min={-0.6} max={0.6} value={enciaPuente.separacion_mm}
+                                                       onChange={(e) => setEnciaPuente((x) => ({ ...x, separacion_mm: Number(e.target.value) }))}
+                                                       className="w-20 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
+                                            </label>
+                                            <input id="puente-encia-fuente" value={enciaPuente.fuente} onChange={(e) => setEnciaPuente((x) => ({ ...x, fuente: e.target.value }))}
+                                                   placeholder="Fuente de la separación (protocolo, literatura)"
+                                                   className="w-full h-7 rounded-md bg-surface border border-line px-1.5" />
+                                        </>
+                                    )}
+                                    <div className="text-[11px] text-faint">Usa las cotas del material de la izquierda y las distancias de «Oclusión».</div>
+                                    <button id="puente-armar" onClick={() => void armarElPuente()} disabled={armandoPuente || !planPuente?.aprueba}
+                                            className="w-full h-8 rounded-md btn-primario font-bold disabled:opacity-50">{armandoPuente ? 'Armando el puente…' : 'Armar puente'}</button>
+                                </>
+                            )}
+                            {errorPuente && <div className="text-[11px] text-riesgo">{errorPuente}</div>}
+                            {pasosPuente.length > 0 && (
+                                <ol id="puente-pasos" className="space-y-1 pt-1 border-t border-line">
+                                    {pasosPuente.map((x, i) => (
+                                        <li key={i}>
+                                            <div className={`font-semibold ${x.ok ? 'text-ok' : 'text-riesgo'}`}>{x.ok ? '✓' : '✗'} {x.titulo}</div>
+                                            <div className="text-[11px] text-muted break-words">{x.detalle}</div>
+                                        </li>
+                                    ))}
+                                </ol>
+                            )}
+                        </div>
+                    )}
+
+                    {activo === 'corona' && antagonista && (
+                        <div className="absolute top-[52px] left-3 flex items-center gap-1.5 px-2.5 h-[26px] rounded-lg bg-app/85 backdrop-blur border border-line text-[11px] text-muted">
+                            <span className="material-symbols-outlined text-[14px]">
+                                compare_arrows
+                            </span>
+                            Oclusal desde
+                            <span className="font-bold text-body">{antagonista.etiqueta}</span>
+                        </div>
+                    )}
+
+                    {/* El paso «Caso» TAPA el lienzo hasta que hay una malla abierta: antes
+                        de elegir un archivo no hay geometría del paciente que mostrar, y poner
+                        una de ejemplo mientras se decide cuál es la arcada es enseñar la pieza
+                        equivocada en la única pantalla donde se mira geometría. Con una malla
+                        abierta se corre a una columna, porque ahí sí hay qué ver. Mientras se edita
+                        la malla se va: al lado del editor dejaba 60 px de lienzo a 1024 de ancho y el
+                        editor salía cortado por el borde (11/12). */}
+                    {activo === 'caso' && !(editando && malla) && (
+                        <CasoCAD
+                            angosta={!!malla}
+                            carpeta={carpeta} onCarpeta={setCarpeta}
+                            catalogo={catalogo} error={errorCaso} cargando={leyendo} subiendo={subiendo}
+                            abierta={abierta?.ruta ?? null}
+                            onCatalogar={() => { casoSubido.current = null; void catalogar(); }} onSubir={(a) => void subir(a)}
+                            onNuevo={nuevoCaso} onAbrir={abrir}
+                            onAbrirConMargen={(q) => {
+                                const pieza = catalogo && [...catalogo.identificadas, ...catalogo.sin_identificar].find((x) => x.archivo === q.escaneo);
+                                if (!pieza || !q.margen) return;
+                                setFdi(q.fdi);
+                                if (q.tipo === 'carilla' || q.tipo === 'corona') setTipo(q.tipo); else if (q.tipo === 'incrustacion') setTipo('incrustacion');
+                                setMargenProyecto({ archivo: pieza.archivo, puntos: q.margen });
+                                void abrir(pieza);
+                            }}
+                        />
+                    )}
+                </div>
+
+                <PanelPasoCAD
+                    paso={tipo === 'carilla' && paso.ayudaCarilla ? { ...paso, ayuda: paso.ayudaCarilla } : paso}
+                    tono={TONO[paso.id]}
+                    resultado={res}
+                    bloqueo={bloqueo}
+                    confirmado={listos.has(activo)}
+                    onConfirmar={confirmar}
+                />
+            </div>
+
+            {/* LA BARRA DEL PORTÓN. Siempre visible, en todos los pasos. */}
+            <div data-tour="porton" className="entra flex items-stretch gap-3 px-5 pb-4 shrink-0" style={{ animationDelay: '220ms' }}>
+                {porton(solido, envio, puenteMedido).map((m) => (
+                    <div key={m.t} title={m.d}
+                         className="isla levita flex-1 flex items-center gap-3 pl-2 pr-4 h-[52px] !rounded-2xl">
+                        <span className={`grid place-items-center w-9 h-9 rounded-xl ${m.ok === null ? 'bg-surface-muted text-faint' : m.ok ? 'bg-emerald-50 text-ok ring-1 ring-emerald-200' : 'bg-rose-50 text-riesgo ring-1 ring-rose-200'}`}>
+                            <span className="material-symbols-outlined text-[19px]">
+                                {m.ok === null ? 'hourglass_empty' : m.ok ? 'check_circle' : 'error'}
+                            </span>
+                        </span>
+                        <span className="flex-1 min-w-0">
+                            <span className="block text-[10px] font-bold uppercase tracking-[0.08em] text-faint truncate">{m.t}</span>
+                            <span className={`block text-[15px] font-extrabold tabular-nums leading-tight ${m.ok === null ? 'text-faint' : 'text-body'}`}>{m.v}</span>
+                        </span>
+                    </div>
+                ))}
+            </div>
+            {tour === 'bienvenida' && <BienvenidaCAD onModo={cambiarTour} />}
+            {tour === 'recorrido' && <RecorridoCAD onModo={cambiarTour} />}
+            {reportando && (
+                <ReportarCAD paso={PASOS.find((p) => p.id === activo)?.titulo ?? activo}
+                             motor={motorCaido ? 'caído' : capacidades ? `Python ${capacidades.python}` : 'sin respuesta'}
+                             onCerrar={() => setReportando(false)} />
+            )}
+        </div>
+    );
+};

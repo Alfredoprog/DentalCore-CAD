@@ -1,0 +1,20 @@
+# El Motor. Se instala sobre un venv creado con --system-site-packages:
+#
+#   python3 -m venv --system-site-packages .venv
+#   .venv/bin/pip install -r requisitos.txt
+#
+numpy==2.4.4
+scipy==1.17.1
+trimesh==5.0.0
+scikit-image==0.26.0
+DracoPy==2.0.0
+# La geodésica de la línea de margen. MIT, y corre en py3.14 — que es la razón por la que se
+# eligió sobre las alternativas: `openmesh` de Python está muerto y `open3d` no pasa de 3.12.
+potpourri3d==1.4.0
+# Lo que el Motor importa además (servidor: matplotlib.path para el polígono; simplificar_malla: fast-simplification;
+# trimesh usa rtree y networkx en las consultas de proximidad y en los componentes). Sin esto el instalador arma igual
+# y la operación falla recién al usarla.
+matplotlib==3.11.1
+fast-simplification==0.2.0
+rtree==1.4.1
+networkx==3.6.1

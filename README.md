@@ -1,0 +1,89 @@
+# DentalCore CAD
+
+**El CAD odontológico de código abierto, construido por la comunidad.**
+
+Diseño de coronas, carillas, puentes, férulas, barras sobre implantes y modelos con troqueles. Gratuito, libre y
+mejorado por odontólogos, técnicos dentales y desarrolladores.
+
+> **Misión:** democratizar el acceso al diseño digital odontológico con un software libre, gratuito y construido
+> colaborativamente por la comunidad dental y tecnológica.
+
+---
+
+## Qué lo hace distinto: se niega antes que mentir
+
+> Un número con pinta clínica es más peligroso que un campo vacío, porque el campo vacío se ve.
+
+- **Cada valor clínico lleva su fuente.** Espesor mínimo por material, espaciador de cemento, diámetro de fresa,
+  holgura del troquel: sin una fuente declarada, el módulo no trabaja. No hay valores por defecto.
+- **Mide lo que entrega.** Antes de exportar, el Motor vuelve a medir el sólido: estanqueidad, espesor real, cemento,
+  contactos, conectores, retenciones. Si algo no cierra, **no exporta y dice por qué**.
+- **Cada algoritmo se prueba contra una forma conocida** (esferas, conos, planos), no sólo contra casos que «se ven bien».
+
+## Qué incluye
+
+| Área | Estado |
+|---|---|
+| Línea de margen (geodésica sobre la malla, edición punto por punto) | ✅ |
+| Corona desde biblioteca, adaptada al margen, en oclusión con antagonista y vecinos | ✅ |
+| Sólido: espaciador de cemento, espesor por material, bloqueo de retenciones | ✅ |
+| Carillas | ✅ |
+| Puentes y pónticos (eje común, conectores medidos) | ✅ · pilares contiguos en curso |
+| Férulas, barras sobre implantes, modelo imprimible con troqueles y pines | ✅ |
+| Validación y exportación STL con negativa explícita | ✅ |
+| App de escritorio (Windows y Mac) | ✅ beta, sin firma de código |
+
+La hoja de ruta pública está en [ROADMAP.md](ROADMAP.md) y lo que falta resolver, con su porqué, en
+[docs/general-deuda.md](docs/general-deuda.md).
+
+> ⚠️ **Estado: beta.** DentalCore CAD **no está certificado como producto médico** en ninguna jurisdicción. Toda
+> restauración diseñada con él es responsabilidad del profesional que la indica y la fabrica.
+
+## Cómo está hecho
+
+| Carpeta | Qué es |
+|---|---|
+| `Motor/` | Python. La geometría y las mediciones: margen, colocación, sólido, oclusión, fabricabilidad, modelo, troquel, exportación. Pruebas en `Motor/pruebas/`. |
+| `Frontend/` | La interfaz: React + TypeScript + Tailwind + three.js, organizada por funcionalidad. |
+| `Geometria/` | Rust, compilado a WebAssembly: núcleo geométrico (corona, conectores, esculpido, biblioteca). Viene de Apex DentalCraft; ver [Geometria/NOTICE.md](Geometria/NOTICE.md). |
+| `Desktop/` | La app de escritorio (Tauri) y el empaquetado del Motor. Ver [docs/general-lanzamiento.md](docs/general-lanzamiento.md). |
+| `docs/` | Protocolo del Motor, arquitectura, deuda técnica. |
+
+## Probarlo (desarrolladores)
+
+Requisitos: Python 3.12+, Node 20+, Rust con el target `wasm32-unknown-unknown` y `wasm-bindgen-cli`.
+
+```bash
+python3 -m venv --system-site-packages .venv
+.venv/bin/pip install -r requisitos.txt
+cd Frontend && npm install
+npm run geometria      # compila el núcleo Rust a WebAssembly
+npm run dev            # abre el CAD; el Motor arranca solo como proceso hijo
+```
+
+Pruebas del Motor:
+
+```bash
+./Motor/pruebas/todas.sh
+```
+
+## Cómo participar
+
+- **Odontólogos y técnicos:** no hace falta saber programar. Reportá errores y pedí funcionalidades desde el propio
+  CAD o abriendo un *issue* con las plantillas de este repositorio. Tu experiencia clínica es lo que más falta.
+- **Desarrolladores:** leé [CONTRIBUTING.md](CONTRIBUTING.md). Las prioridades están en [ROADMAP.md](ROADMAP.md).
+- **Investigadores:** cada umbral clínico lleva su fuente publicada. Si tenés una mejor, abrí un *issue*.
+
+Toda participación se rige por el [Código de conducta](CODE_OF_CONDUCT.md).
+
+## Modelo abierto (open core)
+
+El CAD es y va a seguir siendo **libre y gratuito**, bajo **AGPL-3.0**. DentalCore ofrece por separado servicios
+opcionales (asistencia con IA, integraciones con laboratorios y escáneres) para quien los necesite; el núcleo no
+depende de ellos.
+
+## Licencia
+
+[GNU Affero General Public License v3.0](LICENSE). Quien distribuya el CAD, o lo ofrezca modificado como servicio en
+red, tiene que publicar su código fuente bajo la misma licencia. El código de `Geometria/` proviene de Apex DentalCraft
+(GPL-3.0) y se combina según la sección 13 de la GPL-3.0: ver [NOTICE.md](NOTICE.md).

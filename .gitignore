@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+node_modules/
+dist/
+src-tauri/target/
+# app de escritorio: el Motor congelado y lo que arma Tauri
+Desktop/motor-dist/
+Desktop/motor-build/
+Desktop/src-tauri/gen/
+Desktop/src-tauri/target/
