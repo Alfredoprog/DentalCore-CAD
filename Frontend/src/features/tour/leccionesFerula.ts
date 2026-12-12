@@ -34,8 +34,7 @@ export const LECCIONES_FERULA: PasoGuia<ProgresoFerula>[] = [
         titulo: 'Arcada y antagonista',
         icono: 'folder_open',
         objetivo: 'Cargar los escaneos, elegir la arcada que va a llevar la férula y, si lo tenés, el antagonista.',
-        // videos (a grabar): «Cargar el caso y abrir la arcada» · «Elegir el antagonista» · «Bajar hasta tocar y Apoyar la mordida»
-        videos: [],
+        videos: [{ src: 'tour/ferula-arcada.mp4', titulo: 'Cargar la arcada, el antagonista y apoyar la mordida' }],
         queHacer: [
             { texto: CARGAR, hecho: (p) => p.archivos },
             { texto: 'Tocá la ficha de la arcada que va a llevar la férula (la que la tiene puesta, no la de enfrente). A la izquierda aparece «1 · Arcada y antagonista».',
@@ -68,8 +67,7 @@ export const LECCIONES_FERULA: PasoGuia<ProgresoFerula>[] = [
         titulo: 'Eje y borde',
         icono: 'straighten',
         objetivo: 'Decidir por dónde entra la férula (el eje de inserción) y hasta dónde baja sobre los dientes (el borde).',
-        // videos (a grabar): «Proponer eje y borde» · «Revisar el borde girando» · «Marcar el borde a mano»
-        videos: [],
+        videos: [{ src: 'tour/ferula-eje.mp4', titulo: 'Proponer eje y borde, y revisarlo' }],
         queHacer: [
             { texto: 'El campo «Bajo las cúspides» (en mm) es hasta dónde baja el borde que se propone, medido desde las puntas de las cúspides. Viene vacío a propósito: poné el que pida tu protocolo (el programa acepta de 0,5 a 10 mm). «Proponer» se habilita cuando lo completás.' },
             { texto: 'Tocá «Proponer». El programa deduce el eje del plano de la arcada (y del antagonista, si está) y propone un borde. Si hay un aviso, leelo.',
@@ -101,8 +99,7 @@ export const LECCIONES_FERULA: PasoGuia<ProgresoFerula>[] = [
         titulo: 'Cotas',
         icono: 'tune',
         objetivo: 'Escribir las medidas de la férula, cada una del material y de la indicación, con su fuente.',
-        // videos (a grabar): «Completar las seis medidas y la fuente» · «Aplanar el posterior» · «Cerrar por el arco del articulador»
-        videos: [],
+        videos: [{ src: 'tour/ferula-cotas.mp4', titulo: 'Completar las cotas y su fuente' }],
         queHacer: [
             { texto: 'Completá los seis campos en mm: Separador, Retención, Espesor oclusal, Espesor periférico, Impronta y Mínimo del material. Pasá el mouse sobre cada uno para ver qué es. Ninguno trae valor: salen de las instrucciones del fabricante del material, de la literatura o del protocolo de tu laboratorio.',
               hecho: (p) => p.cotasCompletas },
@@ -139,8 +136,7 @@ export const LECCIONES_FERULA: PasoGuia<ProgresoFerula>[] = [
         titulo: 'Diseñar',
         icono: 'verified',
         objetivo: 'Generar la férula, leer lo que midió el programa y bajar el STL.',
-        // videos (a grabar): «Diseñar y leer los avisos» · «Revisar la férula con Capas» · «Marcar la rampa canina» · «Comprobar con el articulador» · «Proponer la rampa con el articulador»
-        videos: [],
+        videos: [{ src: 'tour/ferula-disenar.mp4', titulo: 'Diseñar, leer los avisos y bajar el STL' }],
         queHacer: [
             { texto: 'Tocá «4 · Diseñar». Si está gris, falta algo: el eje («Proponer»), un borde de al menos 3 puntos, alguna de las seis medidas o la fuente. Tarda unos segundos.',
               hecho: (p) => p.disenada },

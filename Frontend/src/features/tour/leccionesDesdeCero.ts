@@ -15,8 +15,7 @@ export const DESDE_CERO: PasoGuia<null>[] = [
         titulo: 'Qué es el CAD/CAM dental',
         icono: 'school',
         objetivo: 'Entender qué hace este programa y en qué parte del trabajo entra.',
-        // videos (a grabar): «Del escaneo al archivo para el laboratorio, en un minuto» · «Las pantallas del programa»
-        videos: [],
+        videos: [{ src: 'tour/inicio-trabajos.mp4', titulo: 'Las pantallas del programa y el menú Trabajos' }],
         queHacer: [
             { texto: 'Leé «Para qué sirve»: en tres líneas está todo el camino de un trabajo.' },
             { texto: 'Mirá la barra de arriba de la pantalla de diseño: los pasos (Caso, Margen, Corona, Oclusión, Sólido, Modelo, Enviar) se hacen de izquierda a derecha.' },
@@ -43,8 +42,7 @@ export const DESDE_CERO: PasoGuia<null>[] = [
         titulo: 'El escaneo y el archivo STL',
         icono: 'deployed_code',
         objetivo: 'Saber qué archivos llegan del escáner y cuál es cuál.',
-        // videos (a grabar): «Qué trae la carpeta de un caso» · «Arcada, antagonista y mordida, uno al lado del otro»
-        videos: [],
+        videos: [{ src: 'tour/caso-subir.mp4', titulo: 'Cargar los archivos del caso y ver cuál es cuál' }],
         queHacer: [
             { texto: 'Pedí al consultorio (o exportá del escáner) la carpeta del caso: suele traer una arcada superior, una inferior y uno o más registros de mordida.' },
             { texto: 'Cargala en la pantalla que vas a usar: arrastrá los archivos al recuadro, o «Elegir archivos» o «Carpeta».' },
@@ -71,8 +69,7 @@ export const DESDE_CERO: PasoGuia<null>[] = [
         titulo: 'Moverse en 3D',
         icono: '3d_rotation',
         objetivo: 'Girar, desplazar y acercar el modelo con el mouse o el trackpad, y no confundir girar con marcar.',
-        // videos (a grabar): «Girar, desplazar y acercar con el mouse» · «Lo mismo con el trackpad» · «Clic para marcar contra arrastrar para girar» · «Capas: ocultar y transparentar»
-        videos: [],
+        videos: [{ src: 'tour/caso-3d.mp4', titulo: 'Girar, desplazar y acercar el modelo' }],
         queHacer: [
             { texto: 'Mouse: botón izquierdo y arrastrar = girar. Botón derecho y arrastrar = desplazar. Rueda = acercar y alejar.' },
             { texto: 'Trackpad: apretá y arrastrá con un dedo = girar. Dos dedos hacia arriba o abajo, o pellizcar = acercar y alejar. Mantené Mayúscula (Shift) apretada y arrastrá = desplazar.' },
@@ -99,8 +96,7 @@ export const DESDE_CERO: PasoGuia<null>[] = [
         titulo: 'Qué trabajo es cada uno',
         icono: 'dentistry',
         objetivo: 'Saber para qué sirve cada trabajo y en qué pantalla se hace.',
-        // videos (a grabar): «Un ejemplo terminado de cada trabajo» · «Dónde se elige cada uno»
-        videos: [],
+        videos: [{ src: 'tour/inicio-trabajos.mp4', titulo: 'Dónde se elige cada trabajo' }],
         queHacer: [
             { texto: 'Corona, carilla, incrustación y onlay: pantalla de diseño, eligiendo el tipo arriba a la izquierda de los pasos.' },
             { texto: 'Puente: pantalla de diseño, con «Corona»; cada pilar se diseña como una corona y en «Sólido» se arma el puente.' },
@@ -133,8 +129,7 @@ export const DESDE_CERO: PasoGuia<null>[] = [
         titulo: 'Cómo piensa el programa',
         icono: 'rule',
         objetivo: 'Entender por qué pide fuentes, qué es una propuesta y qué hacer con un aviso.',
-        // videos (a grabar): «Un campo sin fuente y el aviso que aparece» · «Confirmar una propuesta» · «Leer un aviso y corregir»
-        videos: [],
+        videos: [{ src: 'tour/ferula-cotas.mp4', titulo: 'Cotas con su fuente: nada viene cargado' }, { src: 'tour/barra-cotas.mp4', titulo: 'Leer un aviso: qué no aprobó y por qué' }],
         queHacer: [
             { texto: 'Cuando un campo de medida está vacío, no es un error del programa: esa medida la tenés que escribir vos, con su fuente.' },
             { texto: 'Cuando algo dice «propuesta» o «prop.», miralo y confirmalo o corregilo.' },

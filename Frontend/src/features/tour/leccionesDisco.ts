@@ -24,8 +24,7 @@ export const LECCIONES_DISCO: PasoGuia<ProgresoDisco>[] = [
         titulo: 'Casos',
         icono: 'checklist',
         objetivo: 'Elegir qué trabajos van a este disco.',
-        // videos (a grabar): «Elegir los casos enviados» · «Sumar la carpeta de otro caso»
-        videos: [],
+        videos: [{ src: 'tour/disco-anidar.mp4', titulo: 'Sumar casos, cotas del disco y acomodar' }],
         queHacer: [
             { texto: 'La lista muestra los casos que salieron por «Enviar» en la pantalla de diseño, en esta computadora. Tildá los que van en este disco.',
               hecho: (p) => p.casos > 0 },
@@ -52,8 +51,7 @@ export const LECCIONES_DISCO: PasoGuia<ProgresoDisco>[] = [
         titulo: 'Disco',
         icono: 'album',
         objetivo: 'Declarar el disco y la separación, acomodar las piezas y revisar lo que midió el programa.',
-        // videos (a grabar): «Completar el disco y la fuente» · «Conectores de sostén» · «Acomodar y leer el resultado»
-        videos: [],
+        videos: [{ src: 'tour/disco-conectores.mp4', titulo: 'Conectores de sostén y archivos para la fresadora' }],
         queHacer: [
             { texto: 'Completá en mm el «Diámetro del disco» y el «Alto del disco» (los del disco que vas a usar) y la «Separación entre piezas» (la fresa más el conector de sostén).',
               hecho: (p) => p.disco },

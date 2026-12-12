@@ -26,8 +26,7 @@ export const LECCIONES_ENCERADO: PasoGuia<ProgresoEncerado>[] = [
         titulo: 'Arcada y antagonista',
         icono: 'folder_open',
         objetivo: 'Cargar los escaneos y elegir la arcada que se va a encerar.',
-        // videos (a grabar): «Cargar el caso y abrir la arcada» · «Elegir el antagonista»
-        videos: [],
+        videos: [{ src: 'tour/encerado-arcada.mp4', titulo: 'Cargar la arcada y la vista oclusal' }],
         queHacer: [
             { texto: 'Si el lienzo muestra el recuadro para soltar archivos, arrastrá ahí los escaneos (o tocá «Elegir archivos» o «Carpeta»). Lo que abriste en la pantalla de diseño no pasa solo a ésta.',
               hecho: (p) => p.archivos },
@@ -55,8 +54,7 @@ export const LECCIONES_ENCERADO: PasoGuia<ProgresoEncerado>[] = [
         titulo: 'Poner piezas',
         icono: 'add_circle',
         objetivo: 'Poner los dientes de biblioteca sobre la arcada, de a uno o de a pares.',
-        // videos (a grabar): «Poner una pieza con simetría» · «Ver la pieza con Capas» · «Marcar la línea media» · «Guardar y abrir el encerado»
-        videos: [],
+        videos: [{ src: 'tour/encerado-poner.mp4', titulo: 'Poner una pieza con simetría y guardar' }],
         queHacer: [
             { texto: 'Elegí la pieza en la grilla (numeración FDI). Las que ya pusiste quedan sombreadas.' },
             { texto: '«Simetría bilateral» viene tildada: al poner una pieza pone también la del otro lado (por ejemplo, el 11 y el 21). La primera vez tarda unos segundos.' },
@@ -87,8 +85,7 @@ export const LECCIONES_ENCERADO: PasoGuia<ProgresoEncerado>[] = [
         titulo: 'Mover',
         icono: 'open_with',
         objetivo: 'Ajustar la posición, el giro, el tamaño y la forma de la pieza elegida.',
-        // videos (a grabar): «Mover, girar y cambiar el tamaño» · «Mover en cadena» · «Esculpir: agregar, quitar, alisar»
-        videos: [],
+        videos: [{ src: 'tour/encerado-mover.mp4', titulo: 'Mover, cambiar el tamaño, cadena y pincel' }],
         queHacer: [
             { texto: 'Este bloque («3 · Mover la …») aparece cuando la pieza elegida en la grilla ya está puesta. Para mover otra, elegila en la grilla.' },
             { texto: 'En «Paso» escribí cuánto se mueve cada toque. El mismo número vale como milímetros al correr; multiplicado por 10, como grados al girar y como porcentaje al cambiar el tamaño.' },
@@ -116,8 +113,7 @@ export const LECCIONES_ENCERADO: PasoGuia<ProgresoEncerado>[] = [
         titulo: 'Medir y exportar',
         icono: 'straighten',
         objetivo: 'Medir lo que agrega cada pieza, si choca con el antagonista o con sus vecinas, y bajar los STL.',
-        // videos (a grabar): «Medir y leer los resultados» · «Bajar los STL»
-        videos: [],
+        videos: [{ src: 'tour/encerado-medir.mp4', titulo: 'Cargar el antagonista, medir y bajar los STL' }],
         queHacer: [
             { texto: 'Tocá «4 · Medir y exportar».', hecho: (p) => p.medido },
             { texto: 'En «Medido sobre la malla», por cada pieza: cuánto agrega sobre el escaneo y, con antagonista, si se mete en él.' },
@@ -143,8 +139,7 @@ export const LECCIONES_ENCERADO: PasoGuia<ProgresoEncerado>[] = [
         titulo: 'Modelo con el encerado',
         icono: 'view_in_ar',
         objetivo: 'Armar el modelo imprimible con las piezas unidas, para hacer la llave del mock-up.',
-        // videos (a grabar): «Completar la base y armar el modelo» · «Bajar el STL del modelo»
-        videos: [],
+        videos: [{ src: 'tour/encerado-modelo.mp4', titulo: 'Armar el modelo con el encerado' }],
         queHacer: [
             { texto: 'Completá «Altura total» y «Base mínima» en mm. Salen de la impresora o del protocolo del laboratorio; pasá el mouse sobre cada una para ver qué es.' },
             { texto: 'Escribí la fuente (impresora, laboratorio…) y tocá «Armar el modelo».', hecho: (p) => p.modelo },

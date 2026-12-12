@@ -34,7 +34,6 @@ colaborativamente por la comunidad dental y tecnológica mundial.*
 | Qué | Por qué | Cómo |
 |---|---|---|
 | **Biblioteca de coronas libre por defecto** | `Frontend/public/coronas/` son diseños de laboratorio de origen ajeno: no se publican (están en `excluir-cad.txt`). Sin ellos el paso Corona del repo público no tiene biblioteca | Tres caminos, lo decide Alfredo: (a) la de 32 dientes de Apex (GPL-3.0, ya en `Geometria/`) — se publica sin problema, pero es **generada por código**, no anatómica; (b) la LXT (inferior, ya cargada) con **permiso escrito** del colega para redistribuirla bajo una licencia libre — hoy es uso libre «dicho, sin documento»; (c) una biblioteca propia, modelada por un técnico de la comunidad y publicada CC-BY. Las de laboratorio quedan como biblioteca local opcional |
-| **Videos del recorrido** | `Frontend/public/tour/` se grabaron sobre casos del banco; hay que confirmar que no muestran pacientes | Regrabar con `scripts/grabar_tour.mjs` sobre un caso propio o anonimizado |
 | **Instrucciones para agentes** | `AI_CONTEXT.md` tiene reglas internas (repos de otros, Modal): no sale | Un `AI_CONTEXT.md` público con la regla del Motor y el orden de decisión, sin lo interno |
 | **App de escritorio** | El público objetivo no instala Python, Node y Rust | Ver abajo |
 

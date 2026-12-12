@@ -26,8 +26,7 @@ export const LECCIONES_BARRA: PasoGuia<ProgresoBarra>[] = [
         titulo: 'Escaneo',
         icono: 'folder_open',
         objetivo: 'Cargar y abrir el escaneo de la encía con los implantes (o con sus scanbodies).',
-        // videos (a grabar): «Cargar el caso y abrir el escaneo de los implantes» · «Revisar que se ven todas las plataformas»
-        videos: [],
+        videos: [{ src: 'tour/barra-escaneo.mp4', titulo: 'Cargar el escaneo con los implantes' }],
         queHacer: [
             { texto: 'Si el lienzo muestra el recuadro para soltar archivos, arrastrá ahí los escaneos (o tocá «Elegir archivos» o «Carpeta»). Si tenés el STL del scanbody del fabricante o un encerado de los dientes, cargalos también: se eligen después.',
               hecho: (p) => p.archivos },
@@ -55,8 +54,7 @@ export const LECCIONES_BARRA: PasoGuia<ProgresoBarra>[] = [
         titulo: 'Implantes',
         icono: 'ads_click',
         objetivo: 'Marcar cada implante, en orden de la arcada, para que el programa sepa dónde va cada pilar.',
-        // videos (a grabar): «Marcar las plataformas en orden» · «Marcar con scanbody: completar sus datos y alinear»
-        videos: [],
+        videos: [{ src: 'tour/barra-implantes.mp4', titulo: 'Marcar los implantes en orden' }],
         queHacer: [
             { texto: 'Al abrir el escaneo ya se está marcando (el botón dice «Listo»).' },
             { texto: 'Sin scanbody: hacé clic en el centro de la plataforma de cada implante, en orden de la arcada, de un extremo al otro, sin saltear ninguno.',
@@ -87,8 +85,7 @@ export const LECCIONES_BARRA: PasoGuia<ProgresoBarra>[] = [
         titulo: 'Cotas',
         icono: 'tune',
         objetivo: 'Elegir la forma de la barra, escribir sus medidas con la fuente, diseñarla y revisar lo medido.',
-        // videos (a grabar): «Elegir el perfil y completar las medidas» · «Perfil del catálogo» · «Estructura secundaria» · «Reducir desde el encerado» · «Diseñar y leer lo medido»
-        videos: [],
+        videos: [{ src: 'tour/barra-cotas.mp4', titulo: 'Perfil, cotas, diseñar y leer los avisos' }],
         queHacer: [
             { texto: 'Elegí la forma del corte de la barra: Rectangular, Redonda, Ovalada, Hader o «Del catálogo» (pegás el contorno exacto del fabricante, un punto por línea: «lateral vertical» en mm).' },
             { texto: 'Completá las medidas (pasá el mouse para ver qué es cada una): alto y ancho de la sección (en la redonda, sólo el ancho), radio de las esquinas (sólo rectangular; vacío = esquinas vivas), separación a la encía, área mínima del conector y diámetro del pilar. En Hader, también el ancho del alma.' },
