@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CasoCAD } from './CasoCAD';
 import { LienzoCAD } from './LienzoCAD';
 import { PanelPasoCAD } from './PanelPasoCAD';
 import { BienvenidaCAD, GuiaPaso, RecorridoCAD, TOUR_VISTO } from '../tour/TourCAD';
 import { ReportarCAD } from '../comunidad/ReportarCAD';
 import type { ModoTour } from '../tour/TourCAD';
+import { TRABAJOS, irA } from '../navegacion/pantallas';
 import type { Progreso } from '../tour/leccionesCad';
 import { PASOS, motivoBloqueo } from './pasosCad';
 import type { PasoCadId, ResultadoPaso } from './pasosCad';
@@ -1451,6 +1453,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                     {abierta ? `${abierta.etiqueta} · ${abierta.archivo}` : 'Sin caso abierto'}
                 </span>
                 <div className="flex-1" />
+                <MenuTrabajos />
                 <button data-tour="guia" onClick={() => cambiarTour(tour === 'guia' ? null : 'guia')}
                         title="La guía del paso: qué hacer, para qué sirve, conceptos y errores frecuentes"
                         className={`relative flex items-center gap-1.5 pl-2.5 pr-3 h-[30px] rounded-full text-[12px] font-bold ring-1 ${
@@ -2082,10 +2085,10 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                     {activo === 'solido' && (corona?.stl || margen?.aprueba) && (
                         <div className={`absolute top-3 left-3 w-[300px] max-h-[calc(100%-1.5rem)] overflow-y-auto p-3 rounded-2xl vidrio space-y-2 text-[12px] ${panelPlegado ? 'hidden' : ''}`}>
                             <div className="flex gap-1">
-                                {([['corona', 'Corona'], ['carilla', 'Carilla'], ['incrustacion', 'Inlay'], ['onlay', 'Onlay']] as const).map(([k, et]) => (
+                                {([['corona', 'Corona'], ['carilla', 'Carilla'], ['incrustacion', 'Incrustación'], ['onlay', 'Onlay']] as const).map(([k, et]) => (
                                     <button key={k} id={`tipo-${k}`} disabled={armando || !!puenteMedido || (k !== 'carilla' && !corona?.stl)}
                                             onClick={() => { if (k !== tipo) { setTipo(k); setSolido(null); setErrorSolido(null); } }}
-                                            className={`flex-1 h-7 rounded-md border border-line font-semibold disabled:opacity-50 ${tipo === k ? 'btn-primario' : 'bg-surface'}`}>{et}</button>
+                                            className={`flex-1 h-7 px-0.5 rounded-md border border-line font-semibold text-[11px] disabled:opacity-50 ${tipo === k ? 'btn-primario' : 'bg-surface'}`}>{et}</button>
                                 ))}
                             </div>
                             {cavidad && <div className="text-[11px] text-muted">El margen es el borde de la cavidad. El intradós sigue el piso y las paredes al espaciador; la cara de afuera es la pieza de biblioteca ya en oclusión, recortada en el borde. {tipo === 'onlay' ? 'El onlay cubre cúspides: el espesor mínimo se levanta sobre ellas.' : 'La incrustación queda dentro de las paredes.'}</div>}
@@ -2487,5 +2490,53 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                              onCerrar={() => setReportando(false)} />
             )}
         </div>
+    );
+};
+
+/** Las otras pantallas de trabajo (férula, barra, encerado, disco): el instalador no tiene barra de direcciones. */
+const MenuTrabajos: React.FC = () => {
+    // La cabecera recorta lo que se sale (`overflow-hidden`, por el brillo) y tiene `transform` (la entrada): el menú va
+    // por un portal al `.estudio` (ahí viven las variables del tema; en `body` saldría con los colores del modo oscuro
+    // del sistema), `fixed` debajo del botón.
+    const [abierto, setAbierto] = useState<{ top: number; right: number; en: Element } | null>(null);
+    useEffect(() => {
+        if (!abierto) return;
+        const cerrar = () => setAbierto(null);
+        window.addEventListener('click', cerrar);
+        return () => window.removeEventListener('click', cerrar);
+    }, [abierto]);
+    return (
+        <span className="relative">
+            <button id="menu-trabajos" onClick={(e) => {
+                        e.stopPropagation();
+                        const r = e.currentTarget.getBoundingClientRect();
+                        const en = e.currentTarget.closest('.estudio') ?? document.body;
+                        setAbierto((a) => (a ? null : { top: r.bottom + 8, right: innerWidth - r.right, en }));
+                    }} aria-expanded={!!abierto}
+                    title="Otros trabajos: férula, barra sobre implantes, encerado, disco de fresado"
+                    className={`relative flex items-center gap-1.5 pl-2.5 pr-2 h-[30px] rounded-full text-[12px] font-bold ring-1 ${
+                        abierto ? 'bg-white text-[#0d3d9e] ring-white' : 'bg-white/12 ring-white/25 hover:bg-white/20'}`}>
+                <span className="material-symbols-outlined text-[17px]">apps</span>
+                Trabajos
+                <span className="material-symbols-outlined text-[17px]">expand_more</span>
+            </button>
+            {abierto && createPortal(
+                <div style={{ top: abierto.top, right: abierto.right }} className="fixed z-50 w-[300px] p-1.5 rounded-2xl bg-surface ring-1 ring-line shadow-2xl text-body">
+                    {TRABAJOS.map((t) => (
+                        <button key={t.id} id={`trabajo-${t.id}`} onClick={() => irA(t.id)}
+                                className="w-full flex items-center gap-3 p-2 rounded-xl text-left hover:bg-surface-muted">
+                            <span className="grid place-items-center w-9 h-9 rounded-xl bg-sky-50 text-acento">
+                                <span className="material-symbols-outlined text-[20px]">{t.icono}</span>
+                            </span>
+                            <span className="min-w-0">
+                                <span className="block text-[13px] font-bold">{t.titulo}</span>
+                                <span className="block text-[11.5px] text-muted">{t.detalle}</span>
+                            </span>
+                        </button>
+                    ))}
+                </div>,
+                abierto.en,
+            )}
+        </span>
     );
 };

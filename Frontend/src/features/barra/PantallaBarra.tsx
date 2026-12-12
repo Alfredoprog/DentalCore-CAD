@@ -9,9 +9,12 @@
  *    sin fuente). La pantalla muestra lo que el Motor MIDIÓ sobre la malla y sus avisos tal cual.
  */
 import { useMemo, useState } from 'react';
+import { VolverAlDiseno } from '../navegacion/pantallas';
 import { archivoDelMotor, pedir, subirAlMotor, type BarraDisenada, type Catalogo, type MallaAbierta, type PiezaCaso } from '../../motor';
 import { CasoCAD } from '../diseno/CasoCAD';
 import { LienzoCAD } from '../diseno/LienzoCAD';
+import { BotonGuia, GuiaTrabajo, useGuiaAbierta } from '../tour/GuiaTrabajo';
+import { LECCIONES_BARRA, pasoBarra, type ProgresoBarra } from '../tour/leccionesBarra';
 
 const COTAS: { k: string; etiqueta: string; ayuda: string; unidad: string }[] = [
     { k: 'alto_mm', etiqueta: 'Alto de la sección', ayuda: 'del perfil de la barra (catálogo del fabricante)', unidad: 'mm' },
@@ -140,11 +143,20 @@ export function PantallaBarra() {
         && (perfil !== 'puntos' || (puntos.length >= 3 && puntos.every((q) => q.length === 2 && q.every(Number.isFinite))))
         && (!conSecundaria || (sec.holgura.trim() !== '' && sec.espesor.trim() !== '' && sec.fuente.trim() !== ''))
         && (!enc.ruta || (enc.espacio.trim() !== '' && enc.fuente.trim() !== '')), [cotas, fuente, perfil, alma, conSecundaria, sec, enc, puntos]);
+    const [guia, setGuia] = useGuiaAbierta('barra');
+    const progresoGuia: ProgresoBarra = {
+        archivos: !!catalogo && catalogo.identificadas.length + catalogo.sin_identificar.length > 0, escaneo: !!encia,
+        implantes: implantes.length, cotasListas, disenada: !!barra, aprueba: !!barra?.aprueba,
+    };
 
     return (
         <div className="h-screen flex bg-app text-ink text-[13px]">
             <div className="w-[360px] shrink-0 p-4 space-y-3 overflow-auto border-r border-line">
-                <div className="font-extrabold text-[16px]">Barra sobre implantes</div>
+                <VolverAlDiseno actual="barra" />
+                <div className="flex items-center gap-2">
+                    <div className="flex-1 font-extrabold text-[16px]">Barra sobre implantes</div>
+                    <BotonGuia abierta={guia} onClick={() => setGuia(!guia)} />
+                </div>
                 {!encia && <div className="text-muted">Elegí el escaneo de la encía con los implantes (o sus scanbodies).</div>}
 
                 {encia && (
@@ -305,6 +317,9 @@ export function PantallaBarra() {
                     </div>
                 )}
             </div>
+
+            {guia && <GuiaTrabajo titulo="Barra" lecciones={LECCIONES_BARRA} progreso={progresoGuia} sugerido={pasoBarra(progresoGuia)}
+                                  onCerrar={() => setGuia(false)} />}
 
             <div className="flex-1 relative">
                 {encia ? (

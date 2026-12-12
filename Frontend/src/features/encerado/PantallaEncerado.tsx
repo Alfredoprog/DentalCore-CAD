@@ -12,11 +12,15 @@
  * La pantalla no decide nada: muestra lo que devuelve el Motor, avisos incluidos.
  */
 import { useMemo, useState } from 'react';
+import { VolverAlDiseno } from '../navegacion/pantallas';
 import { archivoDelMotor, pedir, subirAlMotor, type Catalogo, type Encerado, type MallaAbierta, type ModeloImprimible, type PiezaCaso } from '../../motor';
 import { CasoCAD } from '../diseno/CasoCAD';
 import { LienzoCAD } from '../diseno/LienzoCAD';
+import { BotonGuia, GuiaTrabajo, useGuiaAbierta } from '../tour/GuiaTrabajo';
+import { LECCIONES_ENCERADO, pasoEncerado, type ProgresoEncerado } from '../tour/leccionesEncerado';
 
 const SUPERIORES = [17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27];
+const INFERIORES = [47, 46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36, 37];
 const archivo = (p: PiezaCaso) => p.ruta.split('/').pop() ?? p.ruta;
 const esMalla = (p: PiezaCaso) => /\.(stl|ply|obj)$/i.test(p.ruta);
 const mm = (x: number | null | undefined, d = 2) => (x == null ? '—' : `${x.toFixed(d).replace('.', ',')} mm`);
@@ -50,6 +54,11 @@ export function PantallaEncerado() {
 
     const piezas = useMemo(() => (catalogo ? [...catalogo.identificadas, ...catalogo.sin_identificar] : []), [catalogo]);
     const puestas = encerado?.piezas ?? [];
+    const [guia, setGuia] = useGuiaAbierta('encerado');
+    const progresoGuia: ProgresoEncerado = {
+        archivos: piezas.length > 0, arcada: !!arcada, antagonista: !!antagonista, piezas: puestas.length,
+        medido: !!encerado?.medidas, modelo: !!modelo, modeloAprueba: !!modelo?.aprueba,
+    };
 
     const catalogar = async (dir = carpeta) => {
         setLeyendo(true); setErrorCaso(null);
@@ -121,7 +130,11 @@ export function PantallaEncerado() {
     return (
         <div className="h-screen flex bg-app text-ink text-[13px]">
             <div className="w-[360px] shrink-0 p-4 space-y-3 overflow-auto border-r border-line">
-                <div className="font-extrabold text-[16px]">Encerado diagnóstico</div>
+                <VolverAlDiseno actual="encerado" />
+                <div className="flex items-center gap-2">
+                    <div className="flex-1 font-extrabold text-[16px]">Encerado diagnóstico</div>
+                    <BotonGuia abierta={guia} onClick={() => setGuia(!guia)} />
+                </div>
                 {!arcada && <div className="text-muted">Elegí la arcada que se encera.</div>}
 
                 {arcada && (
@@ -144,7 +157,7 @@ export function PantallaEncerado() {
                     <div className="p-3 rounded-xl bg-surface border border-line space-y-2">
                         <div className="font-bold">2 · Poner piezas</div>
                         <div className="grid grid-cols-7 gap-1">
-                            {SUPERIORES.map((f) => {
+                            {[...SUPERIORES, ...INFERIORES].map((f) => {
                                 const puesta = puestas.find((p) => p.fdi === f);
                                 return (
                                     <button key={f} id={`encerado-fdi-${f}`} onClick={() => setFdi(f)} title={puesta ? puesta.origen : 'sin poner'}
@@ -152,7 +165,7 @@ export function PantallaEncerado() {
                                 );
                             })}
                         </div>
-                        <div className="text-muted text-[11px]">La biblioteca trae la arcada superior; la inferior todavía no.</div>
+                        <div className="text-muted text-[11px]">Arriba las superiores, abajo las inferiores: elegí las de la arcada que cargaste.</div>
                         <label className="flex items-center gap-1.5">
                             <input id="encerado-simetria" type="checkbox" checked={simetria} onChange={(e) => setSimetria(e.target.checked)} />
                             Simetría bilateral (el contralateral por el espejo de la arcada)
@@ -310,6 +323,9 @@ export function PantallaEncerado() {
                     </div>
                 )}
             </div>
+
+            {guia && <GuiaTrabajo titulo="Encerado" lecciones={LECCIONES_ENCERADO} progreso={progresoGuia} sugerido={pasoEncerado(progresoGuia)}
+                                  onCerrar={() => setGuia(false)} />}
 
             <div className="flex-1 relative">
                 {arcada ? (

@@ -16,17 +16,19 @@ import { PantallaFerula } from './features/ferula/PantallaFerula';
 import { PantallaDisco } from './features/disco/PantallaDisco';
 import { PantallaBarra } from './features/barra/PantallaBarra';
 import { PantallaEncerado } from './features/encerado/PantallaEncerado';
+import { usePantalla } from './features/navegacion/pantallas';
 
-// Hoy el CAD ES la pantalla de diseño: no hay lista de casos ni navegación todavía. Cuando la
-// haya, esto pasa a ser el router y `PantallaCAD` deja de montarse sola.
+// `?pantalla=…` elige la pantalla; dentro de la app se cambia con `irA` (features/navegacion), sin recargar.
+const Raiz = () => {
+    const p = usePantalla();
+    return p === 'biblioteca' ? <PantallaBibliotecaApex /> : p === 'margen' ? <PantallaMargenApex />
+        : p === 'prueba-solido' ? <PruebaSolido /> : p === 'prueba-puente' ? <PruebaPuente /> : p === 'prueba-carilla' ? <PruebaCarilla /> : p === 'plan' ? <PantallaPlan /> : p === 'ferula' ? <PantallaFerula /> : p === 'barra' ? <PantallaBarra /> : p === 'disco' ? <PantallaDisco /> : p === 'encerado' ? <PantallaEncerado /> : <PantallaCAD />;
+};
+
 createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
         {/* `?pantalla=biblioteca`: la biblioteca de Apex generada en WebAssembly (fase 0 de docs/general-apex.md). */}
         {/* `?pantalla=margen`: el margen con el código de Apex, medido contra el banco (fase 1). */}
-        {(() => {
-            const p = new URLSearchParams(location.search).get('pantalla');
-            return p === 'biblioteca' ? <PantallaBibliotecaApex /> : p === 'margen' ? <PantallaMargenApex />
-                : p === 'prueba-solido' ? <PruebaSolido /> : p === 'prueba-puente' ? <PruebaPuente /> : p === 'prueba-carilla' ? <PruebaCarilla /> : p === 'plan' ? <PantallaPlan /> : p === 'ferula' ? <PantallaFerula /> : p === 'barra' ? <PantallaBarra /> : p === 'disco' ? <PantallaDisco /> : p === 'encerado' ? <PantallaEncerado /> : <PantallaCAD />;
-        })()}
+        <Raiz />
     </React.StrictMode>,
 );

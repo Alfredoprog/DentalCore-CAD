@@ -57,6 +57,13 @@
 /* Toda la escala oscura sale del mismo hue que el primario (216°). La base es #0f2c57: el
    navy de marca puro como fondo de pantalla entera tiraba a negro. Acá la card va MÁS OSCURA
    que el fondo, al revés que en claro: sobre un tema oscuro, hundir lee mejor que elevar. */
+/* En oscuro `--acento` es celeste claro (#d1e2ff): un botón `bg-acento text-white` quedaba blanco sobre celeste
+   y no se leía (pantallas de Trabajos: Proponer, Diseñar, Poner…). Ahí el texto va oscuro. Dentro del estudio el acento
+   es #4c86f5 y el blanco sí se lee, así que no se toca. */
+.dark .bg-acento.text-white:not(.estudio *) {
+    color: rgb(var(--app));
+}
+
 .dark {
     --app: 15 44 87; /* #0f2c57 */
     --surface: 13 39 77; /* #0d274d — la card se hunde */

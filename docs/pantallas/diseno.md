@@ -23,6 +23,25 @@ todos existen y están medidos.
 El orden no es decorativo: sin margen no hay recorte, sin recorte no hay ahuecado, sin ahuecado
 no hay espesor que medir. Un paso bloqueado dice qué falta, no «no disponible».
 
+## Trabajos y guía
+
+- **«Trabajos»** (menú en la barra de arriba, `navegacion/pantallas.tsx`) abre férula, barra, encerado y disco.
+  Antes sólo se llegaba escribiendo `?pantalla=` en la dirección, y la app instalada no tiene barra de
+  direcciones. `irA` cambia `?pantalla` con `history.pushState`, así que «atrás» vuelve. Cada pantalla tiene
+  «Diseño» para volver y atajos a las otras tres. El menú se dibuja en un portal dentro de `.estudio`: la
+  barra tiene `overflow-hidden` y una transformación que lo recortaban, y fuera de `.estudio` pierde los
+  colores del tema.
+- **La guía** de cada pantalla está en `tour/`:
+  - `leccionesCad.ts` cubre los siete pasos de esta pantalla, con corona, carilla, incrustación/onlay y puente.
+  - `leccionesFerula|Barra|Encerado|Disco.ts` tienen un bloque por cada bloque numerado de su pantalla.
+    `GuiaTrabajo.tsx` es la columna que comparten.
+  - `leccionesDesdeCero.ts` es el capítulo para quien nunca usó un CAD: qué es, STL, moverse en 3D, cada
+    trabajo, cómo piensa el programa y un glosario.
+  - Cada lección tiene «Qué hacer», «Para qué sirve», «Conceptos» y «Errores comunes». La lista de clips por
+    grabar está en un comentario arriba de cada `videos: []`.
+- **En oscuro** `--acento` es celeste claro, así que un `bg-acento text-white` fuera de `.estudio` lleva texto
+  oscuro (`index.css`).
+
 ## Condicionales
 
 - **Un paso sin sus requisitos** queda deshabilitado y su tooltip dice cuál falta y por qué este

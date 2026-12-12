@@ -7,8 +7,11 @@
  * lo muestra tal cual, y las que no entran, con su motivo.
  */
 import { useState } from 'react';
+import { VolverAlDiseno } from '../navegacion/pantallas';
 import { archivoDelMotor, pedir, type DiscoAnidado } from '../../motor';
 import { LienzoCAD } from '../diseno/LienzoCAD';
+import { BotonGuia, GuiaTrabajo, useGuiaAbierta } from '../tour/GuiaTrabajo';
+import { LECCIONES_DISCO, pasoDisco, type ProgresoDisco } from '../tour/leccionesDisco';
 
 const mm = (x: number | null | undefined, d = 2) => (x == null ? '—' : `${x.toFixed(d).replace('.', ',')} mm`);
 const num = (t: string) => Number(t.replace(',', '.'));
@@ -44,11 +47,20 @@ export function PantallaDisco() {
     };
     const alternar = (d: string) => { setElegidos((e) => (e.includes(d) ? e.filter((y) => y !== d) : [...e, d])); setR(null); };
     const casos = [...new Set([...enviados, ...elegidos])];
+    const [guia, setGuia] = useGuiaAbierta('disco');
+    const progresoGuia: ProgresoDisco = {
+        casos: elegidos.length, disco: [disco.diametro, disco.alto, disco.separacion].every((t) => t.trim() !== '' && Number.isFinite(num(t))),
+        fuente: disco.fuente.trim() !== '', acomodado: !!r, aprueba: !!r?.aprueba,
+    };
 
     return (
         <div className="h-screen flex bg-app text-ink text-[13px]">
             <div className="w-[360px] shrink-0 p-4 space-y-3 overflow-auto border-r border-line">
-                <div className="font-extrabold text-[16px]">Disco de fresado</div>
+                <VolverAlDiseno actual="disco" />
+                <div className="flex items-center gap-2">
+                    <div className="flex-1 font-extrabold text-[16px]">Disco de fresado</div>
+                    <BotonGuia abierta={guia} onClick={() => setGuia(!guia)} />
+                </div>
 
                 <div className="p-3 rounded-xl bg-surface border border-line space-y-1.5">
                     <div className="font-bold">1 · Casos</div>
@@ -136,6 +148,8 @@ export function PantallaDisco() {
                     </div>
                 )}
             </div>
+            {guia && <GuiaTrabajo titulo="Disco" lecciones={LECCIONES_DISCO} progreso={progresoGuia} sugerido={pasoDisco(progresoGuia)}
+                                  onCerrar={() => setGuia(false)} />}
             <div className="flex-1 relative">
                 {r?.archivo
                     ? <LienzoCAD url={archivoDelMotor(r.archivo)} onClic={null} />

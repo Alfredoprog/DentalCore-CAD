@@ -13,10 +13,13 @@
  * férulas de un CAD de laboratorio; los valores no se toman de ningún programa.
  */
 import { useMemo, useState } from 'react';
+import { VolverAlDiseno } from '../navegacion/pantallas';
 import { archivoDelMotor, pedir, subirAlMotor, type Catalogo, type FerulaDisenada, type FerulaPropuesta, type MallaAbierta, type MedidaMordida, type MordidaAsentada,
     type PiezaCaso } from '../../motor';
 import { CasoCAD } from '../diseno/CasoCAD';
 import { LienzoCAD } from '../diseno/LienzoCAD';
+import { BotonGuia, GuiaTrabajo, useGuiaAbierta } from '../tour/GuiaTrabajo';
+import { LECCIONES_FERULA, pasoFerula, type ProgresoFerula } from '../tour/leccionesFerula';
 
 const COTAS: { k: string; etiqueta: string; ayuda: string }[] = [
     { k: 'separador_mm', etiqueta: 'Separador', ayuda: 'espacio entre el diente y el intradós' },
@@ -53,7 +56,8 @@ export function PantallaFerula() {
     const [arcada, setArcada] = useState<{ pieza: PiezaCaso; malla: MallaAbierta } | null>(null);
     const [antagonista, setAntagonista] = useState<MallaAbierta | null>(null);
     const [rutaAntagonista, setRutaAntagonista] = useState('');
-    const [profundidad, setProfundidad] = useState('3');
+    // sin número de entrada: cuánto bajar desde las cúspides lo decide el técnico (no hay una cifra publicada que valga para todos)
+    const [profundidad, setProfundidad] = useState('');
     const [eje, setEje] = useState<[number, number, number] | null>(null);
     const [ejeDeDonde, setEjeDeDonde] = useState('');
     const [borde, setBorde] = useState<number[][]>([]);
@@ -73,7 +77,7 @@ export function PantallaFerula() {
     // cerrar el antagonista girando sobre los cóndilos (usa el montaje de abajo); con apertura incisal, hasta esa
     const [porArco, setPorArco] = useState(false);
     const [aperturaInc, setAperturaInc] = useState('');
-    const [art, setArt] = useState({ en: 'mandibula', bonwill: '', balkwill: '', fMontaje: '', guia: '', bennett: '', fCondilos: '', recorrido: '3' });
+    const [art, setArt] = useState({ en: 'mandibula', bonwill: '', balkwill: '', fMontaje: '', guia: '', bennett: '', fCondilos: '', recorrido: '' });
     const [cotas, setCotas] = useState<Record<string, string>>({});
     const [fuente, setFuente] = useState('');
     const [ocupado, setOcupado] = useState<string | null>(null);
@@ -149,7 +153,7 @@ export function PantallaFerula() {
         }
     };
     // la rampa desde el camino del canino: con el primer clic (donde apoya) y el montaje y los cóndilos de abajo
-    const [propRampa, setPropRampa] = useState({ movimiento: 'lateral_derecha', recorrido: '3', sobra: '', fuente: '' });
+    const [propRampa, setPropRampa] = useState({ movimiento: 'lateral_derecha', recorrido: '', sobra: '', fuente: '' });
     const proponerRampa = async () => {
         if (!arcada || !antagonista || rampa.length < 1) return;
         setOcupado(rampaCotas.ancho.trim() ? 'Siguiendo el canino y comprobando la rampa con el articulador (varios diseños)…' : 'Siguiendo el canino con el articulador…');
@@ -194,14 +198,23 @@ export function PantallaFerula() {
         setFerula(r.resultado); setAviso(r.resultado.avisos);
     };
 
-    const cotasListas = COTAS.every(({ k }) => (cotas[k] ?? '').trim() !== '' && Number.isFinite(Number(cotas[k].replace(',', '.'))))
-        && fuente.trim() !== '';
+    const cotasCompletas = COTAS.every(({ k }) => (cotas[k] ?? '').trim() !== '' && Number.isFinite(Number(cotas[k].replace(',', '.'))));
+    const cotasListas = cotasCompletas && fuente.trim() !== '';
+    const [guia, setGuia] = useGuiaAbierta('ferula');
+    const progresoGuia: ProgresoFerula = {
+        archivos: piezas.length > 0, arcada: !!arcada, antagonista: !!antagonista, mordidaAsentada: !!mordida, eje: !!eje,
+        puntosBorde: borde.length, cotasCompletas, fuente: fuente.trim() !== '', disenada: !!ferula, aprueba: !!ferula?.aprueba,
+    };
     const curva = borde.length > 1 ? [...borde, borde[0]] : null;
 
     return (
         <div className="h-screen flex bg-app text-ink text-[13px]">
             <div className="w-[360px] shrink-0 p-4 space-y-3 overflow-auto border-r border-line">
-                <div className="font-extrabold text-[16px]">Férula</div>
+                <VolverAlDiseno actual="ferula" />
+                <div className="flex items-center gap-2">
+                    <div className="flex-1 font-extrabold text-[16px]">Férula</div>
+                    <BotonGuia abierta={guia} onClick={() => setGuia(!guia)} />
+                </div>
 
                 {!arcada && <div className="text-muted">Elegí la arcada sobre la que va la férula (la que la lleva, no la de enfrente).</div>}
 
@@ -252,10 +265,10 @@ export function PantallaFerula() {
                         <div className="font-bold">2 · Eje y borde</div>
                         <div className="flex gap-1.5 items-center">
                             <span className="text-muted">Bajo las cúspides</span>
-                            <input id="ferula-profundidad" value={profundidad} onChange={(e) => setProfundidad(e.target.value)}
+                            <input id="ferula-profundidad" value={profundidad} placeholder="mm" onChange={(e) => setProfundidad(e.target.value)}
                                    className="w-14 h-7 rounded-md bg-app border border-line px-1.5 tabular-nums" />
                             <span className="text-muted">mm</span>
-                            <button id="ferula-proponer" disabled={!!ocupado} onClick={() => void proponer()}
+                            <button id="ferula-proponer" disabled={!!ocupado || profundidad.trim() === ''} title={profundidad.trim() === '' ? 'Completá cuántos mm bajo las cúspides' : undefined} onClick={() => void proponer()}
                                     className="ml-auto h-7 px-2 rounded-md bg-acento text-white font-bold disabled:opacity-50">Proponer</button>
                         </div>
                         {eje && (
@@ -350,7 +363,7 @@ export function PantallaFerula() {
                                 <input id="ferula-prop-fuente" value={propRampa.fuente} placeholder="fuente de la sobra (protocolo del lab)" onChange={(e) => setPropRampa((x) => ({ ...x, fuente: e.target.value }))}
                                        className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
                                 {rampaCotas.angulo.trim() === '' && <div className="text-muted">Falta el ángulo de la rampa (el campo «°» de abajo, se usa para seguir al canino sobre ella).</div>}
-                                <button id="ferula-prop-rampa" disabled={!!ocupado || !propRampa.fuente.trim() || propRampa.sobra.trim() === '' || rampaCotas.angulo.trim() === ''} onClick={() => void proponerRampa()}
+                                <button id="ferula-prop-rampa" disabled={!!ocupado || !propRampa.fuente.trim() || propRampa.recorrido.trim() === '' || propRampa.sobra.trim() === '' || rampaCotas.angulo.trim() === ''} onClick={() => void proponerRampa()}
                                         className="w-full h-7 rounded-md border border-acento text-acento font-bold disabled:opacity-40">Proponer con el articulador</button>
                             </div>
                         )}
@@ -409,7 +422,7 @@ export function PantallaFerula() {
                         <input id="ferula-fuente" value={fuente} placeholder="Fuente (IFU del material, literatura…)"
                                onChange={(e) => { setFuente(e.target.value); olvidarDiseno(); }}
                                className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
-                        <button id="ferula-disenar" disabled={!!ocupado || !eje || borde.length < 3 || !cotasListas}
+                        <button id="ferula-disenar" disabled={!!ocupado || !eje || borde.length < 3 || !cotasListas || (conArt && art.recorrido.trim() === '')}
                                 onClick={() => void disenar()}
                                 className="w-full h-8 rounded-md bg-acento text-white font-bold disabled:opacity-50">4 · Diseñar</button>
                     </div>
@@ -454,6 +467,9 @@ export function PantallaFerula() {
                     </div>
                 )}
             </div>
+
+            {guia && <GuiaTrabajo titulo="Férula" lecciones={LECCIONES_FERULA} progreso={progresoGuia} sugerido={pasoFerula(progresoGuia)}
+                                  onCerrar={() => setGuia(false)} />}
 
             <div className="flex-1 relative">
                 {arcada ? (
