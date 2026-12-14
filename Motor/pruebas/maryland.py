@@ -137,7 +137,7 @@ for t, llega in ((0.45, False), (0.85, True)):
                  Ala(3.0, 0.7, 0.05, BANCO), Conector(A, BANCO), oclusal=[0, 0, 1])
     ve = rc["medidas"]["alas"][0]["se_ve_de_frente_mm2"]
     if llega:
-        ok(abs(ve - esperado) / esperado < 0.25 and not rc["aprueba"] and any("se ve de frente" in x for x in rc["avisos"]),
+        ok(abs(ve - esperado) / esperado < 0.25 and not rc["aprueba"] and any("se ve desde vestibular" in x for x in rc["avisos"]),
            f"cuña, clic a 1,7 mm del filo: se ve de frente la banda que pasa el filo ({esperado:.2f} mm²), avisa y no aprueba",
            f"{ve} · {rc['avisos']}")
     else:
@@ -267,7 +267,7 @@ else:
        "real, dos alas (11 y 13) por la operación: una pieza cerrada", f"{r2['avisos']}")
     zo = np.asarray(q["marco"], float)[:, 2]
     ok(m2["alas"][1]["se_ve_de_frente_mm2"] > 1.0 and m2["alas"][0]["se_ve_de_frente_mm2"] == 0
-       and any("la segunda ala se ve de frente" in x for x in r2["avisos"]) and not r2["aprueba"],
+       and any("la segunda ala se ve desde vestibular" in x for x in r2["avisos"]) and not r2["aprueba"],
        "real, dos alas: con el clic a 2 mm de la cúspide el ala del 13 se ve de frente (la del 11 no) y no aprueba",
        f"{[x['se_ve_de_frente_mm2'] for x in m2['alas']]}")
     # el mismo caso con el clic del 13 más hacia la encía (la punta a 4,5 mm o más) y hacia el póntico (en la línea ángulo

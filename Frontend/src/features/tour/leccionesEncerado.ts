@@ -198,7 +198,7 @@ export const LECCIONES_ENCERADO: PasoGuia<ProgresoEncerado>[] = [
             'Hacer clic junto al borde incisal: el ala queda corta.',
             'Poner valores sin la fuente de ESE material: la zirconia y el disilicato de litio piden conectores distintos.',
             'Marcar la segunda ala en el mismo diente: se niega; va en el otro vecino del póntico.',
-            'Marcar el clic cerca de la punta del canino: el ala llega al borde y su espesor lo pasa (se ve de frente y entra en la mordida). El programa mide cuánto se ve y avisa: marcalo más hacia la encía o achicá la extensión.',
+            'Marcar el clic cerca de la punta del canino o pegado al póntico: el ala pasa el borde o se ve por la tronera. El programa mide cuánto se ve desde vestibular y avisa: marcalo más hacia la encía y más lejos del póntico, o achicá la extensión.',
         ],
     },
 ];

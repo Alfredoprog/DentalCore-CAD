@@ -359,15 +359,18 @@ def disenar(V, F, clic, pontico, ala: Ala, conector: Conector, paso=0.05, oclusa
     Vm, Fm = a_malla(sol)
     mm = trimesh.Trimesh(Vm, Fm, process=True)
     mm = sin_restos(mm, paso)
-    # el ala que se ve de frente: donde la cara de adentro llega al borde sin girar 55° (la punta del canino, una cara
-    # palatina inclinada) el espesor sobresale: se ve y entra en la mordida. Mirando desde vestibular (la normal del ala
+    # el ala que se ve desde vestibular (el criterio de diseño: el ala no se tiene que ver de frente). Donde la cara de
+    # adentro llega al borde sin girar 55° (la punta del canino, una cara palatina inclinada) el espesor sobresale: se ve
+    # y entra en la mordida; junto al póntico, se ve por la tronera. Mirando desde vestibular (la normal del ala
     # dada vuelta; horizontal si se conoce la oclusal, como la mira el odontólogo), un vóxel del ala está escondido si
     # el rayo hacia el que mira cruza el diente o el póntico; lo que no, se ve. Se mide el área que se ve, proyectada.
     # (Probado y descartado: comparar con lo más oclusal del diente alrededor —en una bola la arista en pendiente de la
     # cúspide daba la mitad; en franjas de frente se mezclaban el hueco y el diente de al lado—)
     from distancia import columnas
-    Vz = np.vstack([np.asarray(sub.vertices), Vp])
-    Fz = np.vstack([np.asarray(sub.faces), Fp + len(sub.vertices)])
+    # contra la arcada ENTERA: con el pedazo de alrededor de las alas (la caja ± 3 mm) faltaban triángulos en el borde de
+    # la caja y el rayo se escapaba por ahí (el 23 de un caso «se veía» 0,4 mm² con la extensión en 2)
+    Vz = np.vstack([np.asarray(arco.vertices), Vp])
+    Fz = np.vstack([np.asarray(arco.faces), Fp + len(arco.vertices)])
     for nombre, x, a in zip(nombres, por_ala, alas):
         mira = -np.asarray(a["n0"], float)
         if oclusal is not None:
@@ -379,6 +382,12 @@ def disenar(V, F, clic, pontico, ala: Ala, conector: Conector, paso=0.05, oclusa
         Rm = np.vstack([e1, np.cross(mira, e1), mira])          # local: x, y en la vista; z hacia el que mira
         vox = a["vox_ala"]
         vox = vox[g[tuple(vox.T)]] if len(vox) else vox
+        if not len(vox):
+            x["se_ve_de_frente_mm2"] = 0.0
+            continue
+        # la unión con el conector no cuenta: ahí el conector se ve igual por la tronera (es el diseño, no el ala)
+        Pv = lo + vox * paso
+        vox = vox[cKDTree(a["eje"]).query(Pv)[0] > smax + ala.espesor_mm + ala.cemento_mm]
         if not len(vox):
             x["se_ve_de_frente_mm2"] = 0.0
             continue
@@ -399,8 +408,9 @@ def disenar(V, F, clic, pontico, ala: Ala, conector: Conector, paso=0.05, oclusa
         se_ve = float(n_cel) * paso ** 2
         x["se_ve_de_frente_mm2"] = round(se_ve, 2)
         if n_cel > 20:                                        # 20 celdas de un vóxel: la cuantización
-            avisos.append(f"{nombre} se ve de frente: {se_ve:.1f} mm² asoman por fuera del diente (en la punta o el borde, "
-                          f"el espesor lo pasa y entra en la mordida). Marcá el clic más lejos del borde o achicá la extensión.")
+            avisos.append(f"{nombre} se ve desde vestibular: {se_ve:.1f} mm² quedan a la vista, por encima del borde (el "
+                          f"espesor lo pasa y entra en la mordida) o por la tronera junto al póntico. Marcá el clic más lejos "
+                          f"del borde y del póntico, o achicá la extensión.")
     secciones = [x["conector_seccion_min_mm2"] for x in por_ala if x["conector_seccion_min_mm2"] is not None]
     medidas = {
         "area_adhesion_mm2": round(sum(a["area"] for a in alas), 1),

@@ -554,13 +554,36 @@ if (trabajo === 'encerado' && process.env.MARYLAND) {
         await espera(1500);
         await sub('Lo <b>medido</b>, por ala: superficie de adhesión, espesor, el cemento real y la sección más angosta del conector con su alto y ancho, y si el ala se ve de frente<small>después de recortar todo lo que quedaría dentro del diente</small>');
         await señalar(page.locator('#maryland-medidas'), 4200);
-        await sub(M.ala2 ? `Por palatino: un <b>ala</b> sobre el ${M.vecino} y otra sobre el ${M.vecino2}, cada una con su <b>conector</b> hasta el póntico`
+        // si un ala se ve desde vestibular, lo que hace el odontólogo: achicar la extensión y volver a armar
+        const seVe = async () => /se ve desde vestibular/.test(await page.locator('#maryland-medidas').textContent());
+        if (M.ala2 && /segunda ala se ve desde vestibular/.test(await page.locator('#maryland-medidas').textContent())) {
+            await sub(`<b>No aprueba</b>: el ala del ${M.vecino2} se ve desde vestibular. Se saca: con <b>un ala sola</b> el puente dura más<small>94,4 % contra 73,9 % a diez años: ver el manual</small>`);
+            await clicEn(page.locator('#maryland-quitar-segunda'));
+            await clicEn(page.locator('#maryland-armar'));
+            await page.locator('#maryland-medidas').waitFor({ state: 'detached', timeout: 60000 }).catch(() => {});
+            await aguardar(page.locator('#maryland-medidas').waitFor({ timeout: 600000 }));
+            await espera(1500);
+            await señalar(page.locator('#maryland-medidas'), 3000);
+        }
+        for (const radio of ['2,5', '2']) {
+            if (!(await seVe())) break;
+            await sub(`<b>No aprueba</b>: el ala se ve desde vestibular. Se achica la extensión a ${radio} mm y se vuelve a armar`);
+            await escribir(page.locator('#maryland-radio'), radio);
+            await clicEn(page.locator('#maryland-armar'));
+            await page.locator('#maryland-medidas').waitFor({ state: 'detached', timeout: 60000 }).catch(() => {});
+            await aguardar(page.locator('#maryland-medidas').waitFor({ timeout: 600000 }));
+            await espera(1500);
+            await señalar(page.locator('#maryland-medidas'), 3000);
+        }
+        if (DEPURAR) console.error('maryland:', (await page.locator('#maryland-medidas').textContent()).slice(0, 160));
+        const dosAlas = (await page.locator('#maryland-medidas').textContent()).includes('Ala 2');
+        await sub(dosAlas ? `Por palatino: un <b>ala</b> sobre el ${M.vecino} y otra sobre el ${M.vecino2}, cada una con su <b>conector</b> hasta el póntico`
             : `Por palatino: el <b>ala</b> sobre el ${M.vecino} y el <b>conector</b> que da la vuelta hasta el póntico`);
         await espera(3000);
         await girarVista();
         await espera(1500);
         await vista(M.frente, 58, M.arribaFrente, M.offFrente);
-        await sub(M.ala2 ? `De frente sólo se ve el <b>${M.fdi}</b>: las alas quedan escondidas detrás del ${M.vecino} y del ${M.vecino2}`
+        await sub(dosAlas ? `De frente sólo se ve el <b>${M.fdi}</b>: las alas quedan escondidas detrás del ${M.vecino} y del ${M.vecino2}`
             : `De frente sólo se ve el <b>${M.fdi}</b>: el ala queda escondida detrás del ${M.vecino}`);
         await espera(3000);
         await sub('<b>Descargar STL</b> del puente');
