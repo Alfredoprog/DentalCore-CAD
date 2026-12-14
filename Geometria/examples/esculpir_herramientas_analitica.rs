@@ -22,9 +22,13 @@
 //!    x > 0. A r = 2 de ese lado el peso es 1 − smoothstep(0, 2, 1) = 0,5; del lado x < 0 (sin pintar) es 0: la banda
 //!    automática no actúa cuando hay una pintada. En el borde de afuera (r = 3) se apaga.
 //! 8. ABRASIÓN INCISAL 0,3 en la pieza: lo más alto (7,0) queda en 6,7 y todo lo que estaba por debajo de 6,7 queda igual.
+//! 9. SUBDIVIDIR una losa gruesa (grilla de 0,5 mm, arriba externa en z = 1, abajo intradós en z = 0) en una bola de
+//!    radio 1,5 en el centro: los vértices de antes no se mueven, los nuevos van todos arriba, el área de arriba no
+//!    cambia, no queda ninguna arista suelta nueva (cada una entre dos triángulos, como antes) y lejos de la bola nada
+//!    cambia. Pasando el pincel, las aristas de la bola llegan a ≤ 0,2 en pocas pasadas y ahí para (el piso de 0,1).
 //! `cargo run --release --example esculpir_herramientas_analitica`
 use dentalcore_cad_geometria::geometry::mesh::TriMeshData;
-use dentalcore_cad_geometria::geometry::sculpt::{abrasion, abrasion_incisal, frenar_espesor, pesos_fijos, pesos_tirar, pesos_tirar_con, puntos_para_fijar, respetar_fijos, CrownSculptor, SculptMode};
+use dentalcore_cad_geometria::geometry::sculpt::{subdividir_en_bola, abrasion, abrasion_incisal, frenar_espesor, pesos_fijos, pesos_tirar, pesos_tirar_con, puntos_para_fijar, respetar_fijos, CrownSculptor, SculptMode};
 use glam::Vec3;
 use std::f32::consts::PI;
 
@@ -278,6 +282,48 @@ fn main() {
     let abajo = ai.positions.iter().zip(&p0.positions).filter(|(_, q)| q.z <= top0 - 0.3).map(|(p, q)| p.distance(*q)).fold(0.0f32, f32::max);
     ok((top_i - (top0 - 0.3)).abs() < 1e-5 && abajo == 0.0, "abrasión incisal 0,3: lo más alto queda 0,3 más abajo y lo de abajo igual",
        format!("{top0:.4} → {top_i:.4} · abajo {abajo}"));
+
+    // ══ 9. SUBDIVIDIR ══
+    let g = 21usize;
+    let mut sv = Vec::new();
+    for z in [0.0f32, 1.0] { for j in 0..g { for i in 0..g { sv.push(Vec3::new(-5.0 + 0.5 * i as f32, -5.0 + 0.5 * j as f32, z)); } } }
+    let mut st: Vec<[u32; 3]> = Vec::new();
+    for (capa, abajo) in [(0usize, true), (1, false)] {
+        let o = (capa * g * g) as u32;
+        for j in 0..g - 1 { for i in 0..g - 1 {
+            let (a, b, c, d) = (o + (j * g + i) as u32, o + (j * g + i + 1) as u32, o + ((j + 1) * g + i + 1) as u32, o + ((j + 1) * g + i) as u32);
+            if abajo { st.push([a, c, b]); st.push([a, d, c]); } else { st.push([a, b, c]); st.push([a, c, d]); }
+        } }
+    }
+    let mut losa2 = TriMeshData::new(sv, st);
+    losa2.is_external = (0..2 * g * g).map(|i| i >= g * g).collect();
+    losa2.compute_normals();
+    let area_arriba = |m: &TriMeshData| m.indices.iter().filter(|t| t.iter().all(|&v| m.is_external[v as usize])).map(|t| {
+        let (a, b, c) = (m.positions[t[0] as usize], m.positions[t[1] as usize], m.positions[t[2] as usize]); 0.5 * (b - a).cross(c - a).length() }).sum::<f32>();
+    let sueltas = |m: &TriMeshData| { let mut h: std::collections::HashMap<(u32, u32), u32> = Default::default();
+        for t in &m.indices { for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] { *h.entry(if a < b { (a, b) } else { (b, a) }).or_default() += 1; } }
+        (h.values().filter(|&&c| c == 1).count(), h.values().filter(|&&c| c > 2).count()) };
+    let c9 = Vec3::new(0.0, 0.0, 1.0);
+    let (s1, k1) = subdividir_en_bola(&losa2, c9, 1.5, 0.1);
+    let n9 = losa2.positions.len();
+    let quietos = s1.positions[..n9] == losa2.positions[..];
+    let arriba_nuevos = s1.positions[n9..].iter().all(|p| (p.z - 1.0).abs() < 1e-6) && s1.is_external[n9..].iter().all(|&e| e);
+    let da = (area_arriba(&s1) - area_arriba(&losa2)).abs() / area_arriba(&losa2);
+    let lejos = |m: &TriMeshData| m.indices.iter().filter(|t| t.iter().all(|&v| m.positions[v as usize].truncate().length() > 2.6)).count();
+    ok(k1 > 0 && quietos && arriba_nuevos, "subdividir: lo de antes no se mueve y lo nuevo va todo arriba (no en el intradós)", format!("{k1} vértices nuevos"));
+    ok(da < 1e-5 && sueltas(&s1) == sueltas(&losa2) && lejos(&s1) == lejos(&losa2),
+       "la forma no cambia: mismo área arriba, ninguna arista suelta nueva, lejos de la bola igual",
+       format!("Δárea {da:.1e} · sueltas {:?} contra {:?} · lejos {} contra {}", sueltas(&s1), sueltas(&losa2), lejos(&s1), lejos(&losa2)));
+    let (mut s2, mut pasadas) = (s1.clone(), 1);
+    loop { let (m, k) = subdividir_en_bola(&s2, c9, 1.5, 0.1); if k == 0 || pasadas > 12 { break; } s2 = m; pasadas += 1; }
+    let largo_max = s2.indices.iter().flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]).filter(|&(a, b)| s2.is_external[a as usize] && s2.is_external[b as usize])
+        .filter(|&(a, b)| (0.5 * (s2.positions[a as usize] + s2.positions[b as usize])).distance(c9) < 1.5)
+        .map(|(a, b)| s2.positions[a as usize].distance(s2.positions[b as usize])).fold(0.0f32, f32::max);
+    let (_, k3) = subdividir_en_bola(&s2, c9, 1.5, 0.1);
+    ok(largo_max <= 0.2 + 1e-5 && k3 == 0 && pasadas <= 6, "pasando el pincel, las aristas de la bola llegan a ≤ 0,2 y ahí para (el piso de 0,1)",
+       format!("{largo_max:.3} en {pasadas} pasadas · una más parte {k3}"));
+    ok(da < 1e-5 && (area_arriba(&s2) - area_arriba(&losa2)).abs() / area_arriba(&losa2) < 1e-5 && sueltas(&s2) == sueltas(&losa2),
+       "y después de todas las pasadas la forma sigue igual", format!("{:?}", sueltas(&s2)));
 
     println!("{}", if fallos == 0 { "TODO OK".to_string() } else { format!("{} FALLAS", fallos) });
     std::process::exit(if fallos == 0 { 0 } else { 1 });

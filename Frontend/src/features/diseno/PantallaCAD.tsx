@@ -576,6 +576,7 @@ const TITULO_ESCULPIR: Record<string, string> = {
     '3': 'Lleva la superficie al plano medio del pincel, sin pasarlo: para nivelar una faceta o un contacto',
     '4': 'Rellena una muesca o un hueco hasta el plano del borde sano que lo rodea, sin abultar alrededor',
     '5': 'Punta de cuchillo: talla un surco en V, para marcar fisuras y surcos (usalo con radio chico)',
+    '6': 'Más triángulos bajo el pincel, sin cambiar la forma: para agregar o tallar mucho en un lugar (Ctrl con Agregar hace lo mismo)',
     morph: 'Toma la superficie y la arrastra (Shift: sólo a lo largo de la normal)',
     tirar: 'Pintá lo que se mueve y lo que queda quieto, y después tirá: la banda elástica acompaña en degradé',
     mover: 'Mueve, gira y escala la anatomía con el borde junto al margen fijo',
@@ -726,7 +727,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const canalDe = useRef(new WeakMap<Solido, { origen: number[]; eje: number[]; diametro_mm: number; fuente: string }>());
     // EL ESCULPIDO (fase 4): el pincel y el morph de Apex sobre una copia de la cáscara, dibujada en vivo.
     const esculpidor = useRef<Esculpidor | null>(null);
-    const [modoEsculpir, setModoEsculpir] = useState<0 | 1 | 2 | 3 | 4 | 5 | 'morph' | 'mover' | 'zonas' | 'tirar' | null>(null);
+    const [modoEsculpir, setModoEsculpir] = useState<0 | 1 | 2 | 3 | 4 | 5 | 6 | 'morph' | 'mover' | 'zonas' | 'tirar' | null>(null);
     /** PINTAR Y TIRAR: qué hace el gesto (pintar lo que se mueve, lo quieto, borrar, o tirar) y el ancho de la banda elástica. */
     const [subTirar, setSubTirar] = useState<'movil' | 'elastico' | 'quieto' | 'borrar' | 'tirar'>('movil');
     const [banda, setBanda] = useState(1.5);
@@ -1537,7 +1538,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     }, [activo, inspeccion, solido, articulador]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // ── esculpir ────────────────────────────────────────────────────────────────────────────────────────────────
-    const empezarEsculpido = async (modo: 0 | 1 | 2 | 3 | 4 | 5 | 'morph' | 'mover' | 'zonas' | 'tirar') => {
+    const empezarEsculpido = async (modo: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 'morph' | 'mover' | 'zonas' | 'tirar') => {
         setModoEsculpir(modo);
         if (esculpidor.current || !cascara.current) return;
         const rs = await geometria();
@@ -1586,7 +1587,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
         });
     };
     /** Shift invierte como en el pincel de cera de los CAD de laboratorio: Agregar ↔ Quitar, y Suavizar → Aplanar. */
-    const modoConTeclas = (m: 0 | 1 | 2 | 3 | 4 | 5, shift: boolean): 0 | 1 | 2 | 3 | 4 | 5 => (!shift ? m : m === 0 ? 1 : m === 1 ? 0 : m === 2 ? 3 : m);
+    const modoConTeclas = (m: 0 | 1 | 2 | 3 | 4 | 5 | 6, shift: boolean): 0 | 1 | 2 | 3 | 4 | 5 | 6 => (!shift ? m : m === 0 ? 1 : m === 1 ? 0 : m === 2 ? 3 : m);
     const tocarEsculpido = (p: [number, number, number] | null, q: [number, number, number], inicio: boolean, teclas: { shift: boolean; ctrl: boolean }) => {
         const e = esculpidor.current;
         if (!e || modoEsculpir === null || modoEsculpir === 'mover' || modoEsculpir === 'zonas') return;
@@ -1611,7 +1612,11 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                 else if (tomado.current) e.morph_mover(q[0] - tomado.current[0], q[1] - tomado.current[1], q[2] - tomado.current[2], teclas.shift);
             } else {
                 if (inicio) { e.empezar_trazo(); setRehechos(0); }
-                if (p) e.pincel(p[0], p[1], p[2], modoConTeclas(modoEsculpir, teclas.shift), pincel.radio, pincel.fuerza);
+                if (p) {
+                    // Ctrl (o Cmd) con Agregar: primero más triángulos bajo el pincel, para que lo agregado no salga facetado
+                    if (teclas.ctrl && modoEsculpir === 0) e.pincel(p[0], p[1], p[2], 6, pincel.radio, 0);
+                    e.pincel(p[0], p[1], p[2], modoConTeclas(modoEsculpir, teclas.shift), pincel.radio, pincel.fuerza);
+                }
             }
             redibujar();
         } catch (err) { setErrorSolido(err instanceof Error ? err.message : String(err)); }
@@ -2877,7 +2882,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                     )}
                                     <div className="pt-2 mt-1 border-t border-line font-bold">Esculpir</div>
                                     <div className="grid grid-cols-3 gap-1">
-                                        {([[0, 'Agregar'], [1, 'Quitar'], [2, 'Suavizar'], [3, 'Aplanar'], [4, 'Rellenar'], [5, 'Cuchillo'], ['morph', 'Morph'], ['tirar', 'Pintar y tirar'], ['mover', 'Mover'], ['zonas', 'Zonas']] as const).map(([k, et]) => (
+                                        {([[0, 'Agregar'], [1, 'Quitar'], [2, 'Suavizar'], [3, 'Aplanar'], [4, 'Rellenar'], [5, 'Cuchillo'], [6, 'Subdividir'], ['morph', 'Morph'], ['tirar', 'Pintar y tirar'], ['mover', 'Mover'], ['zonas', 'Zonas']] as const).map(([k, et]) => (
                                             <button key={String(k)} id={`esculpir-${k}`} onClick={() => void empezarEsculpido(k)} aria-pressed={modoEsculpir === k}
                                                     title={TITULO_ESCULPIR[String(k)]}
                                                     className={`h-7 rounded-md border text-[11px] font-semibold ${modoEsculpir === k ? 'btn-primario border-acento' : 'bg-surface border-line'}`}>{et}</button>

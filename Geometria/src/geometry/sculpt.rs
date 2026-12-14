@@ -1968,3 +1968,59 @@ pub fn abrasion_incisal(base: &TriMeshData, origen: Vec3, eje: Vec3, mm: f32) ->
     out.compute_normals();
     out
 }
+
+/// SUBDIVIDIR (14/12): parte por la mitad las aristas de la cara externa más largas que `2·largo_min_mm` cuyo punto medio
+/// cae a menos de `radio_mm` de `centro`, y rearma los triángulos sin dejar vértices colgados (cada triángulo con 1, 2 o
+/// 3 aristas partidas se divide en 2, 3 o 4). Los vértices nuevos van en el medio de la arista: la forma no cambia, sólo
+/// hay más triángulos donde se va a agregar o tallar mucho. El intradós no se toca. Devuelve la malla y cuántos vértices
+/// sumó. `largo_min_mm` es de la herramienta (no se parte lo que quedaría más corto que eso).
+pub fn subdividir_en_bola(mesh: &TriMeshData, centro: Vec3, radio_mm: f32, largo_min_mm: f32) -> (TriMeshData, u32) {
+    use std::collections::HashMap;
+    let mut pos = mesh.positions.clone();
+    let n0 = pos.len();
+    let ext: Vec<bool> = if mesh.is_external.len() == n0 { mesh.is_external.clone() } else { vec![true; n0] };
+    let mut is_ext = ext.clone();
+    let lim2 = (2.0 * largo_min_mm) * (2.0 * largo_min_mm);
+    let mut mid: HashMap<(u32, u32), u32> = HashMap::new();
+    for t in &mesh.indices {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            let k = if a < b { (a, b) } else { (b, a) };
+            if mid.contains_key(&k) || !ext[a as usize] || !ext[b as usize] {
+                continue;
+            }
+            let (pa, pb) = (pos[a as usize], pos[b as usize]);
+            let m = 0.5 * (pa + pb);
+            if pa.distance_squared(pb) > lim2 && m.distance(centro) < radio_mm {
+                mid.insert(k, pos.len() as u32);
+                pos.push(m);
+                is_ext.push(true);
+            }
+        }
+    }
+    let nuevos = (pos.len() - n0) as u32;
+    if nuevos == 0 {
+        return (mesh.clone(), 0);
+    }
+    let get = |x: u32, y: u32| mid.get(&if x < y { (x, y) } else { (y, x) }).copied();
+    let mut tris = Vec::with_capacity(mesh.indices.len() + 3 * nuevos as usize);
+    for &[a, b, c] in &mesh.indices {
+        match (get(a, b), get(b, c), get(c, a)) {
+            (None, None, None) => tris.push([a, b, c]),
+            (Some(m), None, None) => { tris.push([a, m, c]); tris.push([m, b, c]); }
+            (None, Some(m), None) => { tris.push([b, m, a]); tris.push([m, c, a]); }
+            (None, None, Some(m)) => { tris.push([c, m, b]); tris.push([m, a, b]); }
+            (Some(m0), Some(m1), None) => { tris.push([b, m1, m0]); tris.push([a, m0, c]); tris.push([m0, m1, c]); }
+            (None, Some(m0), Some(m1)) => { tris.push([c, m1, m0]); tris.push([b, m0, a]); tris.push([m0, m1, a]); }
+            (Some(m0), None, Some(m1)) => { tris.push([a, m0, m1]); tris.push([m0, b, c]); tris.push([m0, c, m1]); }
+            (Some(m0), Some(m1), Some(m2)) => {
+                tris.push([a, m0, m2]); tris.push([m0, b, m1]); tris.push([m2, m1, c]); tris.push([m0, m1, m2]);
+            }
+        }
+    }
+    let mut out = mesh.clone();
+    out.positions = pos;
+    out.indices = tris;
+    out.is_external = is_ext;
+    out.compute_normals();
+    (out, nuevos)
+}

@@ -305,6 +305,29 @@ export const PruebaSolido: React.FC = () => {
             anota({ titulo: '11f. Abrasión 0,3 mm de las cúspides, y volver',
                 ok: nAb >= 3 && bajoA > 0.2 && bajoA <= 0.3 + 1e-3 && intraA === 0 && !!ha && (ha.espesor?.bajo_minimo ?? 1) === 0 && vueltaA === 0,
                 detalle: ha ? `${nAb} puntas · lo más alto bajó ${(1000 * bajoA).toFixed(0)} µm (sobre el eje de la cáscara) · el intradós ${(1000 * intraA).toFixed(1)} µm · el Motor: espesor mín ${(1000 * (ha.espesor?.min_mm ?? 0)).toFixed(0)} µm (${ha.espesor?.bajo_minimo} bajo) · al volver a 0 quedan ${(1000 * vueltaA).toFixed(3)} µm` : (rab as { ok: false; error: string }).error });
+            // 11g. SUBDIVIDIR bajo el pincel en la cúspide más alta: suma vértices sin mover ninguno de los de antes, el
+            // intradós sigue igual, la pieza sigue estanca para el Motor y deshacer vuelve a la malla de antes (con sus
+            // vértices); después el pincel anda sobre la malla nueva
+            const pg = e.posiciones, ng = pg.length / 3;
+            const Kg = [pg[3 * k], pg[3 * k + 1], pg[3 * k + 2]];
+            e.empezar_trazo();
+            for (let i = 0; i < 4; i++) e.pincel(Kg[0], Kg[1], Kg[2], 6, 1.5, 0);
+            const ps = e.posiciones;
+            let movidos = 0;
+            for (let i = 0; i < pg.length; i++) movidos = Math.max(movidos, Math.abs(ps[i] - pg[i]));
+            const nuevosG = ps.length / 3 - ng;
+            e.pincel(Kg[0], Kg[1], Kg[2], 0, 1.5, 0.03);
+            const sg = e.terminar();
+            const rg = await medirS(sg);
+            sg.free();
+            const hg = rg.ok ? rg.resultado : null;
+            e.deshacer();
+            const pdg = e.posiciones;
+            let difG = pdg.length === pg.length ? 0 : Infinity;
+            if (difG === 0) for (let i = 0; i < pg.length; i++) difG = Math.max(difG, Math.abs(pdg[i] - pg[i]));
+            anota({ titulo: '11g. Subdividir bajo el pincel, agregar y deshacer',
+                ok: nuevosG > 0 && movidos === 0 && !!hg && !!hg.estanca && (hg.espesor?.bajo_minimo ?? 1) === 0 && difG === 0,
+                detalle: hg ? `${nuevosG} vértices nuevos · los de antes se movieron ${(1000 * movidos).toFixed(3)} µm · después de agregar, el Motor: estanca ${hg.estanca ? 'sí' : 'no'}, ${hg.espesor?.bajo_minimo} bajo el mínimo · deshacer vuelve a ${pdg.length / 3} vértices (antes ${ng}), ${(1000 * difG).toFixed(3)} µm` : (rg as { ok: false; error: string }).error });
             e.free();
             // 12. EL MAPA DE ESPESOR (fase 7, #13) sobre la cáscara reforzada: el Motor midió 0 puntos bajo el mínimo lejos del
             // margen. El mapa de Apex (rayos por la normal; los de respaldo ×0,98) se equivoca hacia lo FINO: −1,2 % en la
