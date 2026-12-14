@@ -245,6 +245,14 @@ o = op(est, {"malla": "reb", "eje": [0, 0, 1], "cotas": {"cubre_mm": 2, "separac
 ok(not o["aprueba"] and "fuente" in o["avisos"][0], "sin fuente, la operación se niega", o["avisos"][0][:60])
 o = op({**est, "encerados": {}}, {"malla": "reb", "eje": [0, 0, 1], "cotas": {"cubre_mm": 2, "separacion_mm": 0.5, "fuente": FU}})
 ok(not o["aprueba"], "sin unidades en el encerado, la operación lo dice", o["avisos"][0][:70])
+# las unidades del puente de la pantalla (sin encerado): las mismas dos, mandadas como posiciones e índices
+uu = {11: unidad(-4), 21: unidad(4)}
+pz = [{"fdi": f, "posiciones": np.asarray(u["V"]).ravel().tolist(), "indices": np.asarray(u["F"]).ravel().tolist()} for f, u in uu.items()]
+o_enc = op(est, {"malla": "reb", "eje": [0, 0, 1], "cotas": {"cubre_mm": 2, "separacion_mm": 0.5, "fuente": FU}})
+o_pz = op({**est, "encerados": {}}, {"malla": "reb", "eje": [0, 0, 1], "piezas": pz, "cotas": {"cubre_mm": 2, "separacion_mm": 0.5, "fuente": FU}})
+ok(o_pz["aprueba"] and abs(o_pz["volumen_mm3"] - o_enc["volumen_mm3"]) < 1e-6 and o_pz["medido"]["separacion"] == o_enc["medido"]["separacion"],
+   "con las piezas del puente (sin encerado) sale la misma encía que con el encerado", f"{o_pz['volumen_mm3']} vs {o_enc['volumen_mm3']} · {o_pz['avisos']}")
+json.dumps(o_pz)
 
 # ══ 5. Los 14 dientes de la biblioteca montados sobre un reborde (el analítico de la prótesis total) ═══════════════
 # La herradura de `pruebas/protesis_total.py` (cresta conocida, paladar a 2 mm) con `protesis_total.montar`: dientes de
@@ -283,6 +291,31 @@ ok(rf2["estanca"] and mf2["pedazos"] == 1 and rf2["entera_estanca"] and min(cub2
    "herradura festoneada: estanca, una pieza, el medio de cada cuello cubierto 3 mm y en las 13 troneras la papila sube "
    "los 2 mm pedidos (o hasta el contacto, si los dientes se tocan más abajo)",
    f"medio {sorted(round(x, 2) for x in cub2)} · papila {[(p['entre'], p['sube_mm'], p['contacto_mm']) for p in mf2['papilas']]} · {rf2['avisos']}")
+
+# las mismas 14 piezas como las manda la pantalla del puente (sin marco): el Motor saca el marco de las vecinas y las
+# eminencias tienen que salir igual que con el marco del montaje (por vestibular, 1 mm a mitad de camino)
+ok(all(np.asarray(p["marco"]).shape == (3, 3) for p in mo["piezas"].values()), "el montaje trae el marco de cada diente")
+est_h = {"salida": tempfile.mkdtemp(), "mallas": {"herr": (Vr, Fr)}, "margenes": {}, "rutas": {}, "encerados": {}}
+pz_h = [{"fdi": f, "posiciones": np.asarray(p["V"]).ravel().tolist(), "indices": np.asarray(p["F"]).ravel().tolist()} for f, p in mo["piezas"].items()]
+oh = op(est_h, {"malla": "herr", "eje": eje.tolist(), "piezas": pz_h, "cotas": {"cubre_mm": 3, "separacion_mm": 1, "eminencia_mm": 1, "fuente": FU}})
+emi_h = {p["fdi"]: p.get("eminencia_mm") for p in oh["medido"]["piezas"]}
+ok(oh["estanca"] and all(x is not None and abs(x - 1.0) < 0.05 for x in emi_h.values()) and len(emi_h) == 14,
+   "herradura desde la pantalla del puente: el marco sale de las vecinas y las 14 eminencias sobresalen 1,0", f"{emi_h} · {oh['avisos']}")
+# contraprueba: el vestibular de las vecinas coincide con el del montaje en los 14 (con la normal del contorno de la
+# arcada, el 17 y el 27 se torcían 90°: apuntaban a distal y la eminencia igual medía 1, porque se mide en su dirección)
+pm = {f: {"V": p["V"], "F": p["F"]} for f, p in mo["piezas"].items()}
+ep.marcos_del_puente(pm, eje, None)
+angs = {f: round(float(np.degrees(np.arccos(np.clip(pm[f]["marco"][:, 0] @ np.asarray(p["marco"], float)[:, 0], -1, 1)))), 1)
+        for f, p in mo["piezas"].items()}
+ok(max(angs.values()) < 15, "contraprueba: el vestibular sacado de las vecinas y el del montaje difieren menos de 15° en los 14", str(angs))
+dets = {f: (round(float(np.linalg.det(pm[f]["marco"])), 3), round(float(np.linalg.det(np.asarray(p["marco"], float))), 3)) for f, p in mo["piezas"].items()}
+ok(all(abs(a_ - b_) < 0.05 for a_, b_ in dets.values()), "los marcos calculados tienen la misma mano que los del montaje en cada lado", str(dets))
+p3u = {16: {"V": mo["piezas"][16]["V"], "F": mo["piezas"][16]["F"]}}
+try:
+    ep.marcos_del_puente(p3u, eje, None)
+    ok(False, "una unidad sin vecinas ni arcada se niega")
+except ValueError as e:
+    ok(True, "una unidad sin vecinas ni arcada se niega", str(e)[:70])
 
 # contraprueba real: con papila de 3, entre el 17 y el 16 los dientes se tocan a 2,43 sobre la línea de la encía
 rf3 = ep.disenar(Vr, Fr, eje, piezas, ep.CotasEncia(3.0, 1.0, FU, papila_mm=3.0))

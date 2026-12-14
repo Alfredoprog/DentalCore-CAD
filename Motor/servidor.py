@@ -4210,8 +4210,10 @@ def _llave_etapas(estado, a):
 @operacion("encia_puente", "la encía artificial del puente (fijo, sobre implantes) debajo de los dientes del encerado, con las troneras llenas y la separación al reborde medida — encia_puente.disenar")
 def _encia_puente(estado, a):
     """`malla` (el reborde), `eje` (del reborde hacia la boca), `cotas` {cubre_mm, separacion_mm, papila_mm?, fuente},
-    `paso_mm` (0,2). Con `papila_mm`, la línea de la encía festoneada: sube esa altura hasta la punta de cada papila. Las unidades son las del encerado de esa arcada (el montaje de la prótesis o el encerado diagnóstico). Escribe
-    la encía sola, los dientes y el puente entero con su encía en STL."""
+    `paso_mm` (0,2). Con `papila_mm`, la línea de la encía festoneada: sube esa altura hasta la punta de cada papila. Las unidades son las del encerado de esa arcada (el montaje de la prótesis o el encerado diagnóstico), o
+    `piezas` [{fdi, posiciones, indices}]: las unidades del puente armado en la pantalla del puente; su marco (vestibular,
+    mesial, oclusal) sale de las vecinas del puente (`encia_puente.marcos_del_puente`), sólo si se piden eminencias o
+    depresiones (lo único que lo usa). Escribe la encía sola, los dientes y el puente entero con su encía en STL."""
     import encia_puente as ep
     from exportar_draco import codificar
     from exportar_stl import escribir_stl
@@ -4219,10 +4221,24 @@ def _encia_puente(estado, a):
     nombre = a.get("malla")
     if nombre not in estado["mallas"]:
         return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada. Se carga con `abrir_malla`."]}
-    piezas = (estado.get("encerados", {}).get(nombre) or {}).get("piezas") or {}
+    V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+    if a.get("piezas"):
+        piezas = {int(q["fdi"]): {"V": np.asarray(q["posiciones"], float).reshape(-1, 3),
+                                  "F": np.asarray(q["indices"], np.int64).reshape(-1, 3)} for q in a["piezas"]}
+        c = a.get("cotas") or {}
+        if float(c.get("eminencia_mm") or 0) > 0 or float(c.get("depresion_mm") or 0) > 0:
+            from caso import geometria_arcada
+            e = estado.setdefault("encerados", {}).setdefault(nombre, {"piezas": {}, "S": None, "geo": None})
+            if e.get("geo") is None and len(piezas) == 1:
+                e["geo"] = geometria_arcada(V, F)
+            try:
+                ep.marcos_del_puente(piezas, a["eje"], e.get("geo"))
+            except ValueError as err:
+                return {"aprueba": False, "avisos": [str(err)]}
+    else:
+        piezas = (estado.get("encerados", {}).get(nombre) or {}).get("piezas") or {}
     if not piezas:
         return {"aprueba": False, "avisos": ["no hay dientes en esta arcada: primero «Montar los dientes» (o el encerado)."]}
-    V, F = (np.asarray(x) for x in estado["mallas"][nombre])
     try:
         eje = np.asarray(a["eje"], float)
         c = a["cotas"]

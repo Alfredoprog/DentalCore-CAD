@@ -20,7 +20,7 @@ import * as THREE from 'three';
 import { MATERIALES_FABRICANTE, type MaterialFabricante } from '../solido/materialesFabricante';
 import { montajeYRecorridos, PanelArticulador } from '../solido/PanelArticulador';
 import type {
-    AnclajeDisenado, Articulador, Biblioteca, Capacidades, CasoEnviado, EstructuraReducida, PernoMunon, Tallada, Telescopica, Catalogo, TroquelCortado, Corona, MallaAbierta, Margen, Oclusion, ModeloImprimible, PiezaCaso, PlanUnidades, PreopRegistrado, PuenteMedido, SolidoMedido,
+    AnclajeDisenado, Articulador, EnciaPuente, Biblioteca, Capacidades, CasoEnviado, EstructuraReducida, PernoMunon, Tallada, Telescopica, Catalogo, TroquelCortado, Corona, MallaAbierta, Margen, Oclusion, ModeloImprimible, PiezaCaso, PlanUnidades, PreopRegistrado, PuenteMedido, SolidoMedido,
 } from '../../motor';
 
 /** Los dientes de cada arcada en orden (los de `Motor/unidades.py`): el póntico es el que queda entre los dos pilares. */
@@ -787,6 +787,12 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const [conectorPuente, setConectorPuente] = useState({ area_mm2: 0, fuente: '' });
     const [notaFabricante, setNotaFabricante] = useState<string | null>(null);
     const [enciaPuente, setEnciaPuente] = useState({ usar: false, separacion_mm: 0, fuente: '' });
+    // la encía rosa del puente (`encia_puente`): las cotas las pone quien diseña, con su fuente; sin valores por defecto
+    const [enciaRosa, setEnciaRosa] = useState({ cubre_mm: '', separacion_mm: '', papila_mm: '', fuente: '' });
+    const [enciaRosaHecha, setEnciaRosaHecha] = useState<EnciaPuente | null>(null);
+    const [errorEnciaRosa, setErrorEnciaRosa] = useState<string | null>(null);
+    const [armandoEnciaRosa, setArmandoEnciaRosa] = useState(false);
+    const [verEnciaRosa, setVerEnciaRosa] = useState(false);
     const [pasosPuente, setPasosPuente] = useState<PasoPuente[]>([]);
     const [armandoPuente, setArmandoPuente] = useState(false);
     const [errorPuente, setErrorPuente] = useState<string | null>(null);
@@ -1345,7 +1351,22 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const soltarPuente = () => {
         const a = puenteArmado.current;
         if (a) { a.f.free(); a.solidos.forEach((x) => x.free()); puenteArmado.current = null; }
-        setPuenteMedido(null);
+        setPuenteMedido(null); setEnciaRosaHecha(null); setVerEnciaRosa(false); setErrorEnciaRosa(null);
+    };
+
+    const armarEnciaRosa = async () => {
+        const a = puenteArmado.current;
+        const arcada = tramo ? pilaresPuente.current.find((x) => x.fdi === tramo.orden[0])?.malla : undefined;
+        if (!a || !arcada) { setErrorEnciaRosa('Primero hay que armar el puente.'); return; }
+        const n = (x: string) => Number(x.replace(',', '.'));
+        const cotas: Record<string, unknown> = { cubre_mm: n(enciaRosa.cubre_mm), separacion_mm: n(enciaRosa.separacion_mm), fuente: enciaRosa.fuente };
+        if (enciaRosa.papila_mm.trim()) cotas.papila_mm = n(enciaRosa.papila_mm);
+        setErrorEnciaRosa(null); setEnciaRosaHecha(null); setArmandoEnciaRosa(true);
+        const r = await pedir<EnciaPuente>('encia_puente', { malla: arcada, eje: Array.from(a.eje), piezas: a.piezas, cotas });
+        setArmandoEnciaRosa(false);
+        if (!r.ok) { setErrorEnciaRosa(r.error); return; }
+        setEnciaRosaHecha(r.resultado);
+        if (r.resultado.archivo) setVerEnciaRosa(true);
     };
 
     /** Guarda el pilar actual (el diente de «Corona», con su corona ya en oclusión) para el puente. */
@@ -1965,6 +1986,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                     <LienzoCAD
                         vista={vistaLienzo}
                         ejeOclusal={corona?.oclusal ?? null}
+                        materiales={verEnciaRosa && enciaRosaHecha?.archivo && activo === 'solido' ? { pieza: 'encia' } : undefined}
                         antagonista={antagonista && (activo === 'corona' || activo === 'oclusion' || activo === 'solido')
                             ? antagonistaVista[antagonista.ruta] ?? null : null}
                         poseAntagonista={activo === 'solido' ? poseAntagonista : null}
@@ -1972,7 +1994,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                             ? modelo.arriba.vector.map((x) => x * SEPARACION_TROQUEL_MM) as [number, number, number] : null}
                         url={activo === 'modelo' && troquel?.archivos ? archivoDelMotor(troquel.archivos.alojamiento)
                             : activo === 'modelo' && modelo?.archivo ? archivoDelMotor(modelo.archivo) : malla ? archivoDelMotor(malla.archivo) : CORONA_DEMO}
-                        pieza={activo === 'modelo' ? (troquel?.archivos ? archivoDelMotor(troquel.vista_troqueles ?? troquel.archivos.troquel) : null) : activo === 'solido' && tipo === 'perno' ? (perno?.archivo ? archivoDelMotor(perno.archivo) : null) : activo === 'solido' && tipo === 'telescopica' ? (tele ? archivoDelMotor(tele[verTele].archivo) : null) : activo === 'solido' && anclaje?.archivo ? archivoDelMotor(anclaje.archivo) : activo === 'solido' && solido?.archivo ? archivoDelMotor(solido.archivo)
+                        pieza={verEnciaRosa && enciaRosaHecha?.archivo && activo === 'solido' ? archivoDelMotor(enciaRosaHecha.archivo) : activo === 'modelo' ? (troquel?.archivos ? archivoDelMotor(troquel.vista_troqueles ?? troquel.archivos.troquel) : null) : activo === 'solido' && tipo === 'perno' ? (perno?.archivo ? archivoDelMotor(perno.archivo) : null) : activo === 'solido' && tipo === 'telescopica' ? (tele ? archivoDelMotor(tele[verTele].archivo) : null) : activo === 'solido' && anclaje?.archivo ? archivoDelMotor(anclaje.archivo) : activo === 'solido' && solido?.archivo ? archivoDelMotor(solido.archivo)
                             : (activo === 'oclusion' || activo === 'solido') && oclusion?.archivo ? archivoDelMotor(oclusion.archivo)
                             : corona?.archivo && activo !== 'caso' && activo !== 'margen'
                             ? archivoDelMotor(corona.archivo) : null}
@@ -1985,7 +2007,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                 contactosMano.distal ?? corona?.contactos?.distal?.punto].filter((p): p is number[] => !!p)
                             : margen?.anclajes?.length ? margen.anclajes : clics}
                         rechazado={margen?.clic_rechazado}
-                        piezaViva={activo === 'solido' ? vivo : null}
+                        piezaViva={activo === 'solido' && !(verEnciaRosa && enciaRosaHecha?.archivo) ? vivo : null}
                         onEsculpir={activo === 'solido' && vivo && modoEsculpir !== null && modoEsculpir !== 'mover' && modoEsculpir !== 'zonas' ? { tocar: tocarEsculpido, soltar: soltarEsculpido, rueda: ruedaEsculpido } : null}
                         onClic={midiendo ? (p) => setMedida((m) => (m.length >= 3 ? [p] : [...m, p]))
                             : editando && modoSeleccion === 'pedazo' ? (p) => setSeleccion({ punto: p })
@@ -3173,6 +3195,44 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                         </li>
                                     ))}
                                 </ol>
+                            )}
+                            {puenteMedido && (
+                                <div id="encia-rosa" className="space-y-1 pt-1 border-t border-line">
+                                    <div className="font-semibold">Encía rosa del puente</div>
+                                    <div className="text-[11px] text-faint">Cuando se perdió encía y hueso: la encía artificial debajo de los dientes del puente, hasta el reborde.</div>
+                                    {([['cubre_mm', 'Encía sobre el cuello (mm)'], ['separacion_mm', 'Separación al reborde (mm)'], ['papila_mm', 'Papila, festoneado (mm, opcional)']] as const).map(([k, et]) => (
+                                        <label key={k} className="flex items-center justify-between gap-2">
+                                            <span className="text-muted">{et}</span>
+                                            <input id={`encia-rosa-${k}`} inputMode="decimal" value={enciaRosa[k]} onChange={(e) => setEnciaRosa((x) => ({ ...x, [k]: e.target.value }))}
+                                                   className="w-20 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
+                                        </label>
+                                    ))}
+                                    <input id="encia-rosa-fuente" value={enciaRosa.fuente} onChange={(e) => setEnciaRosa((x) => ({ ...x, fuente: e.target.value }))}
+                                           placeholder="Fuente de las cotas (protocolo, literatura)"
+                                           className="w-full h-7 rounded-md bg-surface border border-line px-1.5" />
+                                    <button id="encia-rosa-armar" onClick={() => void armarEnciaRosa()}
+                                            disabled={armandoEnciaRosa || !enciaRosa.cubre_mm.trim() || !enciaRosa.separacion_mm.trim() || !enciaRosa.fuente.trim()}
+                                            className="w-full h-8 rounded-md btn-primario font-bold disabled:opacity-50">{armandoEnciaRosa ? 'Armando la encía (alrededor de un minuto)…' : 'Armar la encía'}</button>
+                                    {errorEnciaRosa && <div className="text-[11px] text-riesgo">{errorEnciaRosa}</div>}
+                                    {enciaRosaHecha && (
+                                        <div id="encia-rosa-resultado" className="space-y-1">
+                                            <div className={`font-semibold ${enciaRosaHecha.aprueba ? 'text-ok' : 'text-riesgo'}`}>
+                                                {enciaRosaHecha.aprueba ? '✓ el Motor la aprueba' : '✗ el Motor no la aprueba'} · {enciaRosaHecha.estanca ? 'estanca' : 'NO estanca'}{enciaRosaHecha.volumen_mm3 != null ? ` · ${enciaRosaHecha.volumen_mm3} mm³` : ''}
+                                            </div>
+                                            {enciaRosaHecha.medido?.separacion && (
+                                                <div className="text-[11px] text-muted">separación al reborde: mínima {enciaRosaHecha.medido.separacion.min_mm.toFixed(2)} mm, mediana {enciaRosaHecha.medido.separacion.mediana_mm.toFixed(2)} mm · {enciaRosaHecha.medido.pedazos} pedazo(s)</div>
+                                            )}
+                                            {enciaRosaHecha.avisos.map((x, i) => <div key={i} className="text-[11px] text-riesgo break-words">{x}</div>)}
+                                            {enciaRosaHecha.archivo && (
+                                                <label className="flex items-center gap-1.5">
+                                                    <input id="encia-rosa-ver" type="checkbox" checked={verEnciaRosa} onChange={(e) => setVerEnciaRosa(e.target.checked)} />
+                                                    <span>Ver la encía rosa (en lugar del puente)</span>
+                                                </label>
+                                            )}
+                                            {enciaRosaHecha.stl && <div className="text-[11px] text-faint break-words">STL: {enciaRosaHecha.stl.encia} · {enciaRosaHecha.stl.entera}</div>}
+                                        </div>
+                                    )}
+                                </div>
                             )}
                         </div>
                     )}

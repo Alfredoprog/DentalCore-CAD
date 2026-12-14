@@ -186,6 +186,45 @@ def debajo_festoneado(f: dict, cubre_mm: float, papila_mm: float, paso_mm: float
     return _debajo_de(X, Y, Zt.reshape(X.shape), R, piso)
 
 
+def marcos_del_puente(piezas: dict, eje, geo: dict | None) -> None:
+    """El marco (vestibular, mesial, oclusal) de cada unidad de un puente que llega sin él (la pantalla del puente): el
+    mesial sale de la vecina del puente hacia la línea media (la de número anterior; en los centrales, el contralateral),
+    o desde la distal si ésa no está; el vestibular, con la misma regla que el encerado (marco derecho con el mesial
+    según el lado, `caso.mesial_en_y`). La normal del contorno de la arcada (`geo`) sólo para una unidad sin vecinas: en
+    el extremo de un contorno abierto se tuerce hasta 90° (medido en el 17 y el 27 de la herradura)."""
+    from caso import mesial_en_y, vestibular_desde_arcada
+    z = np.asarray(eje, float)
+    z = z / np.linalg.norm(z)
+    cen = {f: np.asarray(q["V"], float).mean(0) for f, q in piezas.items()}
+
+    def hacia_la_media(f):
+        c, d = divmod(f, 10)
+        return (c * 10 + d - 1) if d > 1 else {1: 21, 2: 11, 3: 41, 4: 31}.get(c)
+
+    def hacia_afuera(f):
+        c, d = divmod(f, 10)
+        return c * 10 + d + 1 if d < 8 else None
+
+    for f, q in piezas.items():
+        fm, fd = hacia_la_media(f), hacia_afuera(f)
+        if fm in cen:
+            m = cen[fm] - cen[f]
+        elif fd in cen:
+            m = cen[f] - cen[fd]
+        elif geo is not None:
+            v = vestibular_desde_arcada(geo, cen[f])[0]
+            v = v - float(v @ z) * z
+            v = v / np.linalg.norm(v)
+            q["marco"] = np.column_stack([v, mesial_en_y(f) * np.cross(z, v), z])
+            continue
+        else:
+            raise ValueError(f"la {f} no tiene vecinas en el puente ni arcada de la que sacar el vestibular.")
+        m = m - float(m @ z) * z
+        m = m / np.linalg.norm(m)
+        v = mesial_en_y(f) * np.cross(m, z)
+        q["marco"] = np.column_stack([v, mesial_en_y(f) * np.cross(z, v), z])
+
+
 def vestibular(pieza: dict, R) -> np.ndarray:
     """La dirección vestibular de la pieza en el plano de la arcada (columna 0 de su marco: vestibular, mesial, oclusal)."""
     if pieza.get("marco") is None:

@@ -54,7 +54,9 @@ export interface PedidoPuente {
     /** El póntico sobre la encía: la arcada (su controlador) y la separación con su fuente. Sin esto queda flotando. */
     encia?: { ctl: ControladorMargen; malla: string; separacion_mm: number; fuente: string };
 }
-export interface PuenteArmado { f: PuenteFusionado; solidos: Solido[]; medido: PuenteMedido; eje: Float32Array; conectores: number[] }
+/** `piezas`: cada unidad antes de la fusión (pilares, pilares unidos con el número del primero, pónticos ya ocluidos), para
+ *  la encía rosa (`encia_puente`). */
+export interface PuenteArmado { f: PuenteFusionado; solidos: Solido[]; medido: PuenteMedido; eje: Float32Array; conectores: number[]; piezas: { fdi: number; posiciones: number[]; indices: number[] }[] }
 
 export const um = (x?: number | null) => `${(1000 * (x ?? 0)).toFixed(0)} µm`;
 const ternas = (a: ArrayLike<number>) => Array.from({ length: a.length / 3 }, (_, i) => [a[3 * i], a[3 * i + 1], a[3 * i + 2]]);
@@ -427,6 +429,7 @@ async function armarConEje(rs: Rs, p: PedidoPuente, anota: (x: PasoPuente) => bo
     const conectoresOk = (g!.conectores ?? []).every((c) => !c.cortado && (c.minima_mm2 ?? 0) >= c.declarada_mm2 && !c.rendijas?.nuevas);
     anota({ titulo: 'Resultado del puente', ok: pen <= 0.06 && conectoresOk && !!g!.estanco,
         detalle: `${g!.aprueba ? 'el Motor lo aprueba' : 'el Motor NO lo aprueba: ' + g!.avisos.join(' ')} · antagonista ${um(pen)}${pen > 0.02 ? ' (lo que queda se corrige esculpiendo: el Motor no lo aprueba)' : ''} · volumen ${g!.volumen_mm3?.toFixed(0)} mm³` });
-    return { armado: { f: f!, solidos, medido: g!, eje, conectores }, probados: orden.slice(0, usado + 1),
+    const piezas = unidades.map((u) => ({ fdi: u.fdi, posiciones: Array.from(u.pos), indices: Array.from(u.ind) }));
+    return { armado: { f: f!, solidos, medido: g!, eje, conectores, piezas }, probados: orden.slice(0, usado + 1),
         quedan: usado < orden.length - 1, nombre: candidatos[orden[usado]].nombre };
 }

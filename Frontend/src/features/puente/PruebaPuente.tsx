@@ -16,7 +16,7 @@
 import React, { useState } from 'react';
 import { LienzoCAD } from '../diseno/LienzoCAD';
 import { archivoDelMotor, pedir } from '../../motor';
-import type { Corona, MallaAbierta, Margen, Oclusion, PuenteMedido } from '../../motor';
+import type { Corona, EnciaPuente, MallaAbierta, Margen, Oclusion, PuenteMedido } from '../../motor';
 import { armarPuente, um, type PilarPuente } from './armarPuente';
 import { geometria } from '../../geometria/geometria';
 import type { ControladorMargen } from '../../geometria/pkg/dentalcore_cad_geometria.js';
@@ -185,6 +185,15 @@ export const PruebaPuente: React.FC = () => {
             try { solidos[0].emergencia(0.1, 'prueba').free(); pilarOk = true; } catch { /* lo dice el detalle */ }
             anota({ titulo: '7. Perfil de emergencia: sobre el puente unido se niega, sobre el pilar corre', ok: negado.includes('más de un margen') && pilarOk,
                 detalle: `${negado || 'NO se negó'} · sobre el pilar ${pilarOk ? 'corre' : 'NO corre'}` });
+            // 8. la encía rosa debajo del puente recién armado, con sus unidades (sin encerado). Contraprueba: este puente va
+            // sobre pilares tallados y apoya en la encía (no perdió tejido), así que el Motor tiene que negarse y decir que el
+            // diente está más cerca del reborde que la encía. El caso que sí la lleva (14 dientes sobre un reborde) se mide
+            // en Motor/pruebas/encia_puente.py
+            const re = await pedir<EnciaPuente>('encia_puente', { malla: pilares[0].arc.malla, eje: Array.from(armado.eje), piezas: armado.piezas,
+                cotas: { cubre_mm: 2, separacion_mm: 0.5, eminencia_mm: 0.5, fuente: 'arnés del banco, NO clínico (prueba interna)' } });
+            const en = re.ok ? re.resultado : null;
+            anota({ titulo: '8. Encía rosa sobre un puente apoyado en la encía: el Motor la arma y se niega a aprobarla, con el porqué', ok: !!en && !en.aprueba && en.avisos.some((x) => x.includes('más cerca que la encía')),
+                detalle: en ? `${en.aprueba ? 'el Motor la aprueba' : 'el Motor no la aprueba'} · ${en.medido.pedazos} pedazo(s) · separación mín ${en.medido.separacion?.min_mm.toFixed(2)} mm · eminencias ${en.medido.piezas.map((x) => `${x.fdi}: ${x.eminencia_mm?.toFixed(2)}`).join(', ')} · ${en.avisos.join(' ')}` : (re.ok ? '' : re.error) });
             setLienzo({ url: archivoDelMotor(pilares[0].arc.archivo), vivo: { posiciones: mas.t.posiciones, indices: mas.t.indices, version: 1 }, oclusal: pilares[0].cor.oclusal ?? undefined });
         } catch (e) {
             anota({ titulo: 'Error', ok: false, detalle: (e as Error).message });
