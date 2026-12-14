@@ -2088,3 +2088,50 @@ pub fn siguen_cerca(m: &TriMeshData, col: &MeshCollider, holgura_mm: f32, tolera
         .filter(|&i| matches!(lado_de(col, m.positions[i], holgura_mm.abs() + 2.0), Some((s, _)) if s < holgura_mm - tolerancia_mm))
         .count() as u32
 }
+
+/// DISCO DE CORTE (14/12): un plano por `origen` con normal `normal` (hacia afuera de la pieza), limitado a un disco de
+/// `radio_mm` alrededor de su eje: lo de la cara externa que pasa el plano dentro del disco vuelve al plano. Afuera del
+/// disco y del lado de adentro no se toca nada. El espesor mínimo se repone afuera (`frenar_espesor`). Valores absolutos
+/// desde `base`.
+pub fn cortar_disco(base: &TriMeshData, origen: Vec3, normal: Vec3, radio_mm: f32) -> (TriMeshData, u32) {
+    let mut out = base.clone();
+    let n = normal.normalize_or_zero();
+    if n == Vec3::ZERO {
+        return (out, 0);
+    }
+    let k = out.positions.len();
+    let has_ext = out.is_external.len() == k;
+    let mut cortados = 0u32;
+    for i in 0..k {
+        if has_ext && !out.is_external[i] {
+            continue;
+        }
+        let r = out.positions[i] - origen;
+        let h = r.dot(n);
+        if h > 0.0 && (r - n * h).length() < radio_mm {
+            out.positions[i] -= n * h;
+            cortados += 1;
+        }
+    }
+    if cortados > 0 {
+        out.compute_normals();
+    }
+    (out, cortados)
+}
+
+/// La normal media (ponderada por cercanía) de la cara externa a menos de `radio_mm` de `p`: hacia dónde mira ahí.
+pub fn normal_media(mesh: &TriMeshData, p: Vec3, radio_mm: f32) -> Vec3 {
+    let k = mesh.positions.len();
+    let has_ext = mesh.is_external.len() == k;
+    let mut acc = Vec3::ZERO;
+    for i in 0..k {
+        if has_ext && !mesh.is_external[i] {
+            continue;
+        }
+        let d = mesh.positions[i].distance(p);
+        if d < radio_mm {
+            acc += mesh.normals.get(i).copied().unwrap_or(Vec3::ZERO) * (1.0 - d / radio_mm);
+        }
+    }
+    acc.normalize_or_zero()
+}

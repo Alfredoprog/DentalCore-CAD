@@ -31,9 +31,13 @@
 //!    no se mueve; una placa en z = 0,3 sobre x < −2: bajar a 0,25 rompería el mínimo, así que queda en 0,5 (el tope) y
 //!    se cuenta como que sigue cerca. Junto al margen (una curva en y = 0) no se toca nada. Una placa más allá del borde
 //!    (no enfrente) no mueve nada.
+//! 11. DISCO DE CORTE en la cáscara de dos losas: plano en z = 0,8 (normal +z), disco de radio 2 en el centro: lo de
+//!    arriba a menos de 2 del eje baja a 0,8, lo de afuera no se mueve, el intradós tampoco; con el plano en 0,3 manda
+//!    el mínimo (0,5). Inclinado 20° (normal girada sobre x) el corte sigue al plano: z = 0,8 − y·tan 20°. La normal
+//!    media de la cara de arriba es +z.
 //! `cargo run --release --example esculpir_herramientas_analitica`
 use dentalcore_cad_geometria::geometry::mesh::{MeshCollider, TriMeshData};
-use dentalcore_cad_geometria::geometry::sculpt::{recortar_contra, siguen_cerca, subdividir_en_bola, abrasion, abrasion_incisal, frenar_espesor, pesos_fijos, pesos_tirar, pesos_tirar_con, puntos_para_fijar, respetar_fijos, CrownSculptor, SculptMode};
+use dentalcore_cad_geometria::geometry::sculpt::{cortar_disco, normal_media, recortar_contra, siguen_cerca, subdividir_en_bola, abrasion, abrasion_incisal, frenar_espesor, pesos_fijos, pesos_tirar, pesos_tirar_con, puntos_para_fijar, respetar_fijos, CrownSculptor, SculptMode};
 use glam::Vec3;
 use std::f32::consts::PI;
 
@@ -367,6 +371,25 @@ fn main() {
     let costado = placa(5.5, 8.0, 1.02);
     let m13 = recortar_contra(&mut c13, &costado, 0.05, &[], 0.0);
     ok(c13.positions == losa2.positions, "contraprueba: una placa que no está enfrente (su borde queda al costado) no mueve nada", format!("{m13}"));
+
+    // ══ 11. DISCO DE CORTE ══
+    let (d1, nd1) = cortar_disco(&losa2, Vec3::new(0.0, 0.0, 0.8), Vec3::Z, 2.0);
+    let adentro = d1.positions[k10..].iter().filter(|p| p.x.hypot(p.y) < 1.99).map(|p| (p.z - 0.8).abs()).fold(0.0f32, f32::max);
+    let afuera = d1.positions.iter().zip(&losa2.positions).filter(|(_, q)| q.x.hypot(q.y) > 2.01 || q.z < 0.5).map(|(a, b)| a.distance(*b)).fold(0.0f32, f32::max);
+    ok(nd1 > 0 && adentro < 1e-6 && afuera == 0.0, "disco: dentro del radio la cara baja al plano (0,8); afuera y el intradós no se mueven",
+       format!("{nd1} cortados · |z − 0,8| {adentro:.1e} · afuera {afuera}"));
+    let (mut d2, _) = cortar_disco(&losa2, Vec3::new(0.0, 0.0, 0.3), Vec3::Z, 2.0);
+    frenar_espesor(&losa2, &mut d2, 0.5);
+    let z2 = d2.positions[k10..].iter().filter(|p| p.x.hypot(p.y) < 1.5).map(|p| p.z).fold(f32::MAX, f32::min);
+    ok((z2 - 0.5).abs() < 1e-4, "con el plano en 0,3 manda el espesor mínimo (0,5)", format!("{z2:.4}"));
+    let ang = 20f32.to_radians();
+    let nt = Vec3::new(0.0, ang.sin(), ang.cos());
+    let (d3, _) = cortar_disco(&losa2, Vec3::new(0.0, 0.0, 0.8), nt, 2.0);
+    let err3 = d3.positions[k10..].iter().zip(&losa2.positions[k10..]).filter(|(_, q)| q.x.hypot(q.y) < 1.0)
+        .map(|(p, _)| (p - Vec3::new(0.0, 0.0, 0.8)).dot(nt).abs()).fold(0.0f32, f32::max);
+    ok(err3 < 1e-5, "inclinado 20°, lo cortado queda sobre el plano inclinado", format!("{err3:.1e}"));
+    let nm = normal_media(&losa2, Vec3::new(0.0, 0.0, 1.0), 1.0);
+    ok(nm.distance(Vec3::Z) < 1e-4, "la normal media de la cara de arriba es +z", format!("{nm:?}"));
 
     println!("{}", if fallos == 0 { "TODO OK".to_string() } else { format!("{} FALLAS", fallos) });
     std::process::exit(if fallos == 0 { 0 } else { 1 });

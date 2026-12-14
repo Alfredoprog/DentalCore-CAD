@@ -578,6 +578,7 @@ const TITULO_ESCULPIR: Record<string, string> = {
     '5': 'Punta de cuchillo: talla un surco en V, para marcar fisuras y surcos (usalo con radio chico)',
     '6': 'Más triángulos bajo el pincel, sin cambiar la forma: para agregar o tallar mucho en un lugar (Ctrl con Agregar hace lo mismo)',
     morph: 'Toma la superficie y la arrastra (Shift: sólo a lo largo de la normal)',
+    disco: 'Un disco de corte: clic sobre la cara (la proximal, por ejemplo) y después profundidad, inclinación y radio',
     tirar: 'Pintá lo que se mueve y lo que queda quieto, y después tirá: la banda elástica acompaña en degradé',
     mover: 'Mueve, gira y escala la anatomía con el borde junto al margen fijo',
     zonas: 'Sube o baja las cúspides, la fosa y el ecuador',
@@ -727,7 +728,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const canalDe = useRef(new WeakMap<Solido, { origen: number[]; eje: number[]; diametro_mm: number; fuente: string }>());
     // EL ESCULPIDO (fase 4): el pincel y el morph de Apex sobre una copia de la cáscara, dibujada en vivo.
     const esculpidor = useRef<Esculpidor | null>(null);
-    const [modoEsculpir, setModoEsculpir] = useState<0 | 1 | 2 | 3 | 4 | 5 | 6 | 'morph' | 'mover' | 'zonas' | 'tirar' | null>(null);
+    const [modoEsculpir, setModoEsculpir] = useState<0 | 1 | 2 | 3 | 4 | 5 | 6 | 'morph' | 'mover' | 'zonas' | 'tirar' | 'disco' | null>(null);
     /** PINTAR Y TIRAR: qué hace el gesto (pintar lo que se mueve, lo quieto, borrar, o tirar) y el ancho de la banda elástica. */
     const [subTirar, setSubTirar] = useState<'movil' | 'elastico' | 'quieto' | 'borrar' | 'tirar'>('movil');
     const [banda, setBanda] = useState(1.5);
@@ -735,6 +736,9 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     /** Abrasión de las puntas de las cúspides (mm), absoluta desde que se empezó; «Zonas» y ella se fijan mutuamente. */
     const [abrasionMm, setAbrasionMm] = useState(0);
     const [puntasAbrasion, setPuntasAbrasion] = useState<number | null>(null);
+    /** DISCO DE CORTE: colocado con un clic; profundidad, inclinación (dos ejes) y radio, absolutos desde que se colocó. */
+    const DISCO0 = { profundidad: 0, a: 0, b: 0, radio: 2.5 };
+    const [disco, setDisco] = useState<typeof DISCO0 & { colocado: boolean; cortados?: number; frenados?: number }>({ ...DISCO0, colocado: false });
     /** Lo que queda fijo al esculpir (puntas de las cúspides, ecuador) y cuántos puntos de cada cosa marcó el núcleo. */
     const [fijar, setFijar] = useState({ cuspides: false, ecuador: false });
     const [fijados, setFijados] = useState<number | null>(null);
@@ -1541,7 +1545,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     }, [activo, inspeccion, solido, articulador]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // ── esculpir ────────────────────────────────────────────────────────────────────────────────────────────────
-    const empezarEsculpido = async (modo: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 'morph' | 'mover' | 'zonas' | 'tirar') => {
+    const empezarEsculpido = async (modo: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 'morph' | 'mover' | 'zonas' | 'tirar' | 'disco') => {
         setModoEsculpir(modo);
         if (esculpidor.current || !cascara.current) return;
         const rs = await geometria();
@@ -1595,6 +1599,11 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
         const e = esculpidor.current;
         if (!e || modoEsculpir === null || modoEsculpir === 'mover' || modoEsculpir === 'zonas') return;
         try {
+            if (modoEsculpir === 'disco') {
+                // un clic coloca el disco (sin arrastrar: lo demás es con los controles)
+                if (inicio && p) { e.disco_colocar(p[0], p[1], p[2]); setDisco({ ...DISCO0, colocado: true }); setTrazos(e.trazos); setRehechos(0); }
+                return;
+            }
             if (modoEsculpir === 'tirar') {
                 if (subTirar === 'tirar') {
                     // cada arrastre es un tirón nuevo desde donde quedó; con Shift, sólo a lo largo de la normal media
@@ -1649,13 +1658,19 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
         try { setPuntasAbrasion(e.abrasion(mm, fdi % 10 <= 3)); redibujar(); setTrazos(e.trazos); }
         catch (err) { setErrorSolido(err instanceof Error ? err.message : String(err)); }
     };
-    const fijarTransformacion = () => { esculpidor.current?.fijar_transformacion(); setTransf(TRANSF0); setZonas(ZONAS0); setAbrasionMm(0); };
+    const cortarDisco = (nuevo: typeof DISCO0) => {
+        const e = esculpidor.current;
+        if (!e) return;
+        try { const [c, f] = e.disco(nuevo.profundidad, nuevo.a, nuevo.b, nuevo.radio); setDisco({ ...nuevo, colocado: true, cortados: c, frenados: f }); redibujar(); }
+        catch (err) { setErrorSolido(err instanceof Error ? err.message : String(err)); }
+    };
+    const fijarTransformacion = () => { esculpidor.current?.fijar_transformacion(); setTransf(TRANSF0); setZonas(ZONAS0); setAbrasionMm(0); setDisco({ ...DISCO0, colocado: false }); };
     const soltarEsculpido = () => { esculpidor.current?.morph_soltar(); tomado.current = null; setTrazos(esculpidor.current?.trazos ?? 0); };
     const cambiarBanda = (mm: number) => { setBanda(mm); try { esculpidor.current?.banda(mm); colorear(); } catch (err) { setErrorSolido(err instanceof Error ? err.message : String(err)); } };
     const limpiarPintura = () => { esculpidor.current?.limpiar_pintura(); setPintados(0); colorear(); };
     /** Shift + rueda: el radio del pincel de a 0,1 mm, entre 0,5 y 4 (el rango del control). */
     const ruedaEsculpido = (sube: boolean) => setPincel((x) => ({ ...x, radio: Math.round(Math.min(4, Math.max(0.5, x.radio + (sube ? 0.1 : -0.1))) * 10) / 10 }));
-    const deshacerEsculpido = () => { if (esculpidor.current?.deshacer()) { redibujar(); setTrazos(esculpidor.current.trazos); setRehechos(esculpidor.current.rehechos); setTransf(TRANSF0); setZonas(ZONAS0); setAbrasionMm(0); } };
+    const deshacerEsculpido = () => { if (esculpidor.current?.deshacer()) { redibujar(); setTrazos(esculpidor.current.trazos); setRehechos(esculpidor.current.rehechos); setTransf(TRANSF0); setZonas(ZONAS0); setAbrasionMm(0); setDisco({ ...DISCO0, colocado: false }); } };
     /** RECORTAR CONTRA LOS VECINOS Y EL ANTAGONISTA, con las distancias del paso de oclusión (las que tienen fuente). */
     const recortarEsculpido = async () => {
         const e = esculpidor.current;
@@ -1678,7 +1693,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                 : `Recortó ${mov} vértices${fren ? `; el espesor mínimo frenó ${fren}` : ''}${sv + sa ? ` y quedan ${sv + sa} más cerca de lo pedido (los frena el espesor mínimo: ${sv} con los vecinos, ${sa} con el antagonista)` : ''}.`);
         } catch (err) { setErrorSolido(err instanceof Error ? err.message : String(err)); }
     };
-    const rehacerEsculpido = () => { if (esculpidor.current?.rehacer()) { redibujar(); setTrazos(esculpidor.current.trazos); setRehechos(esculpidor.current.rehechos); setTransf(TRANSF0); setZonas(ZONAS0); setAbrasionMm(0); } };
+    const rehacerEsculpido = () => { if (esculpidor.current?.rehacer()) { redibujar(); setTrazos(esculpidor.current.trazos); setRehechos(esculpidor.current.rehechos); setTransf(TRANSF0); setZonas(ZONAS0); setAbrasionMm(0); setDisco({ ...DISCO0, colocado: false }); } };
     // Ctrl/Cmd+Z deshace y Ctrl/Cmd+Y (o Shift+Ctrl+Z) rehace, mientras se esculpe y fuera de un campo de texto
     useEffect(() => {
         if (modoEsculpir === null) return;
@@ -2907,7 +2922,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                     )}
                                     <div className="pt-2 mt-1 border-t border-line font-bold">Esculpir</div>
                                     <div className="grid grid-cols-3 gap-1">
-                                        {([[0, 'Agregar'], [1, 'Quitar'], [2, 'Suavizar'], [3, 'Aplanar'], [4, 'Rellenar'], [5, 'Cuchillo'], [6, 'Subdividir'], ['morph', 'Morph'], ['tirar', 'Pintar y tirar'], ['mover', 'Mover'], ['zonas', 'Zonas']] as const).map(([k, et]) => (
+                                        {([[0, 'Agregar'], [1, 'Quitar'], [2, 'Suavizar'], [3, 'Aplanar'], [4, 'Rellenar'], [5, 'Cuchillo'], [6, 'Subdividir'], ['morph', 'Morph'], ['tirar', 'Pintar y tirar'], ['disco', 'Disco'], ['mover', 'Mover'], ['zonas', 'Zonas']] as const).map(([k, et]) => (
                                             <button key={String(k)} id={`esculpir-${k}`} onClick={() => void empezarEsculpido(k)} aria-pressed={modoEsculpir === k}
                                                     title={TITULO_ESCULPIR[String(k)]}
                                                     className={`h-7 rounded-md border text-[11px] font-semibold ${modoEsculpir === k ? 'btn-primario border-acento' : 'bg-surface border-line'}`}>{et}</button>
@@ -2945,6 +2960,22 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                             ))}
                                             <div className="text-faint text-[11px]">En el marco de la pieza (Z = eje de inserción). El borde junto al margen y el intradós quedan fijos.</div>
                                             <button onClick={fijarTransformacion} className="w-full h-7 rounded-md bg-surface border border-line font-semibold">Fijar y seguir</button>
+                                        </div>
+                                    )}
+                                    {vivo && modoEsculpir === 'disco' && (
+                                        <div className="space-y-1">
+                                            {!disco.colocado ? <div className="text-faint text-[11px]">Hacé clic sobre la cara donde va el disco: el plano arranca tangente ahí y corta hacia adentro.</div> : (<>
+                                                {([['profundidad', 'Profundidad (mm)', 0, 2, 0.05], ['a', 'Inclinación A (°)', -40, 40, 1], ['b', 'Inclinación B (°)', -40, 40, 1], ['radio', 'Radio del disco (mm)', 0.5, 6, 0.1]] as const).map(([k, et, lo, hi, st]) => (
+                                                    <label key={k} className="flex items-center justify-between gap-2">
+                                                        <span className="text-muted">{et} <b className="tabular-nums text-body">{String(disco[k]).replace('.', ',')}</b></span>
+                                                        <input id={`disco-${k}`} type="range" min={lo} max={hi} step={st} value={disco[k]}
+                                                               onChange={(ev) => cortarDisco({ profundidad: disco.profundidad, a: disco.a, b: disco.b, radio: disco.radio, [k]: Number(ev.target.value) })} className="w-24" />
+                                                    </label>
+                                                ))}
+                                                {disco.cortados != null && <div id="disco-resultado" className="text-[11px] text-muted">Cortó {disco.cortados} vértices{disco.frenados ? `; el espesor mínimo frenó ${disco.frenados}` : ''}.</div>}
+                                                <button onClick={() => { esculpidor.current?.disco_soltar(); setDisco({ ...DISCO0, colocado: false }); }}
+                                                        className="w-full h-7 rounded-md bg-surface border border-line font-semibold">Listo (colocar otro)</button>
+                                            </>)}
                                         </div>
                                     )}
                                     {vivo && modoEsculpir === 'tirar' && (

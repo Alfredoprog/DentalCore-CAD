@@ -8,15 +8,15 @@
 //! lo muestra, igual que las negativas del Motor en Python.
 use crate::geometry::connector::perforate_implant_screw_channel_watertight;
 use crate::geometry::smart_tools::SmartToolsEngine;
-use crate::geometry::sculpt::{recortar_contra, siguen_cerca, subdividir_en_bola, abrasion, abrasion_incisal, frenar_espesor, pesos_fijos, pesos_tirar_con, puntos_para_fijar, respetar_fijos, CrownSculptor, MorphSession, PointSpatialGrid, SculptMode, SculptStrokeCache};
+use crate::geometry::sculpt::{cortar_disco, normal_media, recortar_contra, siguen_cerca, subdividir_en_bola, abrasion, abrasion_incisal, frenar_espesor, pesos_fijos, pesos_tirar_con, puntos_para_fijar, respetar_fijos, CrownSculptor, MorphSession, PointSpatialGrid, SculptMode, SculptStrokeCache};
 use wasm_bindgen::prelude::*;
 
 use crate::core::library_manager::{ToothLibraryManager, ALL_FDI_TEETH};
 use crate::core::case_manager::DesignParameters;
 use crate::geometry::crown::CrownDesigner;
 use crate::geometry::margin::MarginLineController;
-use crate::geometry::mesh::{MeshCollider, TriMeshData};
-use glam::{Mat4, Vec3, Vec4};
+use crate::geometry::mesh::{build_orthonormal_basis, MeshCollider, TriMeshData};
+use glam::{Mat4, Quat, Vec3, Vec4};
 
 #[wasm_bindgen]
 extern "C" {
@@ -455,6 +455,8 @@ pub struct Esculpidor {
     /// Lo que se pidió dejar fijo (cúspides, ecuador), para volver a calcularlo si cambia la malla.
     fijar_pedido: (bool, bool),
     /// La arcada (los vecinos) y el antagonista alrededor de la pieza, para recortar contra ellos.
+    /// DISCO DE CORTE: la cáscara al colocarlo (cortes absolutos desde acá), el punto y la normal del clic.
+    base_disco: Option<(TriMeshData, Vec3, Vec3)>,
     vecinos: Option<MeshCollider>,
     antagonista: Option<MeshCollider>,
     /// PINTAR Y TIRAR: lo pintado como «se mueve» y como «quieto», el ancho de la banda elástica, los pesos que salen de
@@ -481,7 +483,7 @@ impl Esculpidor {
         self.cache = CrownSculptor::prepare_sculpt_cache(&self.s.malla);
         self.movil.clear(); self.quieto.clear(); self.elastico.clear(); self.pesos_tirar.clear();
         self.morph = None; self.base_morph = None;
-        self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None; self.base_abrasion = None;
+        self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None; self.base_abrasion = None; self.base_disco = None;
         if !self.fijo.is_empty() { let (c, e) = self.fijar_pedido; self.fijar(c, e); }
     }
 
@@ -498,7 +500,7 @@ impl Esculpidor {
         let s = s.con(s.malla.clone());
         let cache = CrownSculptor::prepare_sculpt_cache(&s.malla);
         Esculpidor { s, cache, morph: None, historia: Vec::new(), base_transformacion: None, base_zonas: None,
-                     rehechos: Vec::new(), fijar_pedido: (false, false), vecinos: None, antagonista: None, fijo: Vec::new(), base_morph: None,
+                     rehechos: Vec::new(), fijar_pedido: (false, false), vecinos: None, antagonista: None, base_disco: None, fijo: Vec::new(), base_morph: None,
                      movil: Vec::new(), quieto: Vec::new(), elastico: Vec::new(), banda_mm: 1.5, pesos_tirar: Vec::new(), base_tirar: None, base_abrasion: None }
     }
 
@@ -668,7 +670,7 @@ impl Esculpidor {
                 self.historia.push(std::mem::replace(&mut self.s.malla, p));
                 self.s.malla.compute_normals();
                 self.si_cambio_la_malla(n);
-                self.morph = None; self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None; self.base_abrasion = None;
+                self.morph = None; self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None; self.base_abrasion = None; self.base_disco = None;
                 true
             }
             None => false,
@@ -727,7 +729,7 @@ impl Esculpidor {
         }
         if self.vecinos.is_none() && self.antagonista.is_none() { return Err(JsError::new("Falta cargar los vecinos y el antagonista (`entorno`).")); }
         self.empezar_trazo();
-        self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None; self.base_abrasion = None;
+        self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None; self.base_abrasion = None; self.base_disco = None;
         let base = self.s.malla.clone();
         let mut m = base.clone();
         let curva = self.s.curva.clone();
@@ -749,6 +751,40 @@ impl Esculpidor {
         Ok(vec![movidos, frenados, sv, sa])
     }
 
+    /// DISCO DE CORTE: se coloca con un clic sobre la cara (x, y, z); devuelve la normal de ahí (hacia afuera), que es la
+    /// del disco sin inclinar.
+    pub fn disco_colocar(&mut self, x: f32, y: f32, z: f32) -> Vec<f32> {
+        let p = Vec3::new(x, y, z);
+        let n = normal_media(&self.s.malla, p, 1.0);
+        self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None; self.base_abrasion = None;
+        self.empezar_trazo();
+        self.base_disco = Some((self.s.malla.clone(), p, n));
+        vec![n.x, n.y, n.z]
+    }
+
+    /// Corta con el disco colocado: el plano entra `profundidad_mm` (0–2) desde el clic, inclinado `giro_a`/`giro_b`
+    /// grados (±40) sobre dos ejes perpendiculares a la normal, en un disco de `radio_mm` (0,5–6). Absoluto desde que se
+    /// colocó; el espesor mínimo manda. Devuelve [cortados, frenados por el espesor].
+    pub fn disco(&mut self, profundidad_mm: f32, giro_a: f32, giro_b: f32, radio_mm: f32) -> Result<Vec<u32>, JsError> {
+        if !(0.0..=2.0).contains(&profundidad_mm) || giro_a.abs() > 40.0 || giro_b.abs() > 40.0 || !(0.5..=6.0).contains(&radio_mm) {
+            return Err(JsError::new("Disco: profundidad 0–2 mm, inclinación ±40°, radio 0,5–6 mm."));
+        }
+        let (base, p, n) = match &self.base_disco { Some(b) => b.clone(), None => return Err(JsError::new("Primero colocá el disco con un clic sobre la cara.")) };
+        let (u, v, _) = build_orthonormal_basis(n);
+        let nr = (Quat::from_axis_angle(u, giro_a.to_radians()) * Quat::from_axis_angle(v, giro_b.to_radians())) * n;
+        let (mut m, c) = cortar_disco(&base, p - n * profundidad_mm, nr, radio_mm);
+        let f = frenar_espesor(&base, &mut m, self.s.espesor_min);
+        if f > 0 { m.compute_normals(); }
+        let antes = base.positions.clone();
+        self.s.malla = m;
+        if !self.fijo.is_empty() { self.respetar_fijo(&antes); }
+        self.base_disco = Some((base, p, n));
+        Ok(vec![c, f])
+    }
+
+    /// Suelta el disco: el próximo se coloca de nuevo.
+    pub fn disco_soltar(&mut self) { self.base_disco = None; }
+
     /// Vuelve al estado anterior al último trazo. Devuelve false si no había nada que deshacer.
     pub fn deshacer(&mut self) -> bool {
         match self.historia.pop() {
@@ -756,7 +792,7 @@ impl Esculpidor {
                 let n = self.s.malla.positions.len();
                 self.rehechos.push(std::mem::replace(&mut self.s.malla, p));
                 self.s.malla.compute_normals();
-                self.si_cambio_la_malla(n); self.morph = None; self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None; self.base_abrasion = None; true
+                self.si_cambio_la_malla(n); self.morph = None; self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None; self.base_abrasion = None; self.base_disco = None; true
             }
             None => false,
         }
@@ -772,7 +808,7 @@ impl Esculpidor {
             || [sx, sy, sz].iter().any(|v| !(0.8..=1.2).contains(v)) {
             return Err(JsError::new("Mover ±2 mm, girar ±20°, escalar entre 0,8 y 1,2."));
         }
-        self.base_zonas = None; self.base_tirar = None; self.base_abrasion = None;
+        self.base_zonas = None; self.base_tirar = None; self.base_abrasion = None; self.base_disco = None;
         if self.base_transformacion.is_none() {
             self.empezar_trazo();
             self.base_transformacion = Some(self.s.malla.clone());
@@ -784,7 +820,7 @@ impl Esculpidor {
     }
 
     /// Deja fija la transformación actual (y el modelado por zonas): la próxima empieza desde acá.
-    pub fn fijar_transformacion(&mut self) { self.base_transformacion = None; self.base_zonas = None; self.base_abrasion = None; }
+    pub fn fijar_transformacion(&mut self) { self.base_transformacion = None; self.base_zonas = None; self.base_abrasion = None; self.base_disco = None; }
 
     /// MODELADO ANATÓMICO POR ZONAS (`apply_regional_morphing` de Apex, su «morphing anatómico» de la v0.6.2): sube o
     /// baja las cúspides, ahonda o llena la fosa y abomba o adelgaza el ecuador, en el marco de la pieza (z = eje de
@@ -797,7 +833,7 @@ impl Esculpidor {
         if cuspides_mm.abs() > 1.5 || fosa_mm.abs() > 1.2 || ecuador_mm.abs() > 1.2 {
             return Err(JsError::new("Cúspides ±1,5 mm; fosa y ecuador ±1,2 mm."));
         }
-        self.base_transformacion = None; self.base_tirar = None; self.base_abrasion = None;
+        self.base_transformacion = None; self.base_tirar = None; self.base_abrasion = None; self.base_disco = None;
         if self.base_zonas.is_none() {
             self.empezar_trazo();
             self.base_zonas = Some(self.s.malla.clone());

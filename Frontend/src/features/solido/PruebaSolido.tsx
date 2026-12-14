@@ -354,6 +354,38 @@ export const PruebaSolido: React.FC = () => {
             anota({ titulo: '11h. Agregar 1 mm en la cúspide y recortar contra el antagonista y los vecinos',
                 ok: tri[0] > 0 && tri[1] > 0 && rr[0] > 0 && rr[2] + rr[3] <= rr[1] && intraH === 0 && !!hh && (hh.espesor?.bajo_minimo ?? 1) === 0 && difH === 0,
                 detalle: hh ? `alrededor: ${tri[0]} triángulos de la arcada, ${tri[1]} del antagonista · recortó ${rr[0]} vértices, el espesor frenó ${rr[1]} · siguen cerca: vecinos ${rr[2]}, antagonista ${rr[3]} · intradós ${(1000 * intraH).toFixed(1)} µm · el Motor: ${hh.espesor?.bajo_minimo} bajo el mínimo · deshacer ${(1000 * difH).toFixed(3)} µm` : (rh as { ok: false; error: string }).error });
+            // 11i. DISCO DE CORTE sobre la cúspide más alta: colocado ahí, 0,2 mm de profundidad, radio 1,5. Lo cortado queda
+            // sobre el plano (a 0,2 del clic, por debajo), el intradós no se mueve, el Motor no mide nada bajo el mínimo,
+            // inclinarlo 15° cambia el corte y deshacer vuelve exacto
+            const pi_ = e.posiciones;
+            const Ki = [pi_[3 * k], pi_[3 * k + 1], pi_[3 * k + 2]];
+            const nI = e.disco_colocar(Ki[0], Ki[1], Ki[2]);
+            const [cI] = e.disco(0.2, 0, 0, 1.5);
+            const pDisco = e.posiciones;
+            const o = [Ki[0] - 0.2 * nI[0], Ki[1] - 0.2 * nI[1], Ki[2] - 0.2 * nI[2]];
+            let sobre = 0, intraI = 0;
+            for (let i = 0; i < ext.length; i++) {
+                const h = (pDisco[3 * i] - o[0]) * nI[0] + (pDisco[3 * i + 1] - o[1]) * nI[1] + (pDisco[3 * i + 2] - o[2]) * nI[2];
+                if (ext[i]) sobre = Math.max(sobre, h);
+                else intraI = Math.max(intraI, Math.hypot(pDisco[3 * i] - pi_[3 * i], pDisco[3 * i + 1] - pi_[3 * i + 1], pDisco[3 * i + 2] - pi_[3 * i + 2]));
+            }
+            const [cI2] = e.disco(0.2, 15, 0, 1.5);
+            const pd2 = e.posiciones;
+            let cambio = 0;
+            for (let i = 0; i < pDisco.length; i++) cambio = Math.max(cambio, Math.abs(pd2[i] - pDisco[i]));
+            e.disco(0.2, 0, 0, 1.5);
+            const si_ = e.terminar();
+            const ri_ = await medirS(si_);
+            si_.free();
+            const hi_ = ri_.ok ? ri_.resultado : null;
+            e.disco_soltar();
+            e.deshacer();
+            const pdu = e.posiciones;
+            let difI = 0;
+            for (let i = 0; i < pi_.length; i++) difI = Math.max(difI, Math.abs(pdu[i] - pi_[i]));
+            anota({ titulo: '11i. Disco de corte sobre la cúspide (0,2 mm, y 15° inclinado)',
+                ok: cI > 0 && sobre <= 1e-4 && intraI === 0 && cambio > 0.005 && !!hi_ && (hi_.espesor?.bajo_minimo ?? 1) === 0 && difI === 0,
+                detalle: hi_ ? `cortó ${cI} vértices (inclinado, ${cI2}) · lo más afuera del plano ${(1000 * sobre).toFixed(2)} µm · inclinarlo movió hasta ${(1000 * cambio).toFixed(0)} µm · intradós ${(1000 * intraI).toFixed(1)} µm · el Motor: ${hi_.espesor?.bajo_minimo} bajo el mínimo · deshacer ${(1000 * difI).toFixed(3)} µm` : (ri_ as { ok: false; error: string }).error });
             e.free();
             // 12. EL MAPA DE ESPESOR (fase 7, #13) sobre la cáscara reforzada: el Motor midió 0 puntos bajo el mínimo lejos del
             // margen. El mapa de Apex (rayos por la normal; los de respaldo ×0,98) se equivoca hacia lo FINO: −1,2 % en la
