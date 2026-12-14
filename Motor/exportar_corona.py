@@ -142,7 +142,8 @@ def _err(orig_v, orig_f, v, f, margen=None, banda_mm=BANDA_CORTE_MM, muestras=20
         V = V[np.random.default_rng(0).choice(len(V), muestras, replace=False)]
 
     m0 = trimesh.Trimesh(np.asarray(orig_v, float), np.asarray(orig_f), process=False)
-    d = np.abs(trimesh.proximity.signed_distance(m0, V))
+    from distancia import mas_cercano
+    d = mas_cercano(m0, V)[1]                     # exacta (antes: el valor absoluto de la con signo de trimesh)
     return {"max_mm": float(d.max()), "p95_mm": float(np.percentile(d, 95)),
             "medio_mm": float(d.mean()), "vertices_medidos": int(len(V))}
 

@@ -64,7 +64,7 @@ def contactos(piezas: dict) -> list[dict]:
     vértices de una a la superficie de la otra). Sin umbral: la medida y nada más."""
     import trimesh
     from scipy.spatial import cKDTree
-    from trimesh.proximity import closest_point, signed_distance
+    from distancia import con_signo as signed_distance, mas_cercano as closest_point
     out = []
     for f in sorted(piezas):
         for g in vecinas(f):
@@ -248,7 +248,7 @@ def _orto(P: np.ndarray) -> np.ndarray:
 def medir(piezas: dict, V_arc, F_arc, antagonista=None) -> dict:
     """Por pieza: lo que agrega sobre el escaneo, si se mete en el antagonista y si es estanca."""
     import trimesh
-    from trimesh.proximity import closest_point
+    from distancia import mas_cercano as closest_point      # exacto, con el árbol de cajas del núcleo Rust si está
     arc = trimesh.Trimesh(np.asarray(V_arc, float), np.asarray(F_arc), process=False)
     ant = None if antagonista is None else trimesh.Trimesh(np.asarray(antagonista[0], float),
                                                            np.asarray(antagonista[1]), process=False)

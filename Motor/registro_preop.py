@@ -69,7 +69,7 @@ def icp_plano(src, dst, nrm, iters=60, umbrales=(1.0, 0.5, 0.25, 0.1), arbol=Non
     for it in range(iters):
         thr = umbrales[min(it // etapa, len(umbrales) - 1)]
         P = (src - c) @ R.T + c + t
-        d, j = arbol.query(P)
+        d, j = arbol.query(P, workers=-1)
         r = np.einsum('ij,ij->i', P - dst[j], nrm[j])
         ok = (d < 2 * thr) & (np.abs(r) < thr)
         if ok.sum() < 30:
@@ -126,7 +126,7 @@ def _grueso(src, dst, arbol, ref, giros=12):
     def icp(T, P, n):
         Q = aplicar(T, P)
         for _ in range(n):
-            d, j = arbol.query(Q)
+            d, j = arbol.query(Q, workers=-1)
             m = d <= np.quantile(d, 0.6)
             M = _procrustes(Q[m], dst[j[m]])
             Q = aplicar(M, Q)

@@ -148,7 +148,8 @@ def separacion_a_la_malla(puntos: np.ndarray, vertices: np.ndarray,
     import trimesh
 
     m = trimesh.Trimesh(np.asarray(vertices, float), np.asarray(caras), process=False)
-    d = np.abs(trimesh.proximity.signed_distance(m, np.asarray(puntos, float)))
+    from distancia import mas_cercano
+    d = mas_cercano(m, np.asarray(puntos, float))[1]
     return {"max_mm": float(d.max()), "media_mm": float(d.mean()),
             "p95_mm": float(np.percentile(d, 95)),
             "dentro_tolerancia": bool(d.max() <= TOLERANCIA_MM)}

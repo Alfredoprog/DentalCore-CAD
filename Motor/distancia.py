@@ -181,7 +181,7 @@ def _nativo():
             try:
                 lib = ctypes.CDLL(ruta)
                 vp, sz = ctypes.c_void_p, ctypes.c_size_t
-                lib.dc_arbol_nuevo.restype, lib.dc_arbol_nuevo.argtypes = vp, [vp, sz, vp, sz]
+                lib.dc_arbol_nuevo.restype, lib.dc_arbol_nuevo.argtypes = vp, [vp, sz, vp, sz, ctypes.c_int]
                 lib.dc_arbol_liberar.restype, lib.dc_arbol_liberar.argtypes = None, [vp]
                 lib.dc_arbol_cercanos.restype, lib.dc_arbol_cercanos.argtypes = None, [vp, vp, sz, vp, vp, vp]
                 _LIB = lib
@@ -195,11 +195,11 @@ class _ArbolNativo:
     """El árbol de cajas de una malla en el núcleo Rust, en coordenadas centradas (así las cajas en simple precisión
     pierden lo menos posible)."""
 
-    def __init__(self, lib, V, F):
+    def __init__(self, lib, V, F, cerrada=False):
         self.lib, self.c = lib, V.mean(axis=0)
         Vc = np.ascontiguousarray(V - self.c, np.float64)
         Fc = np.ascontiguousarray(F, np.int64)
-        self.h = lib.dc_arbol_nuevo(Vc.ctypes.data, len(Vc), Fc.ctypes.data, len(Fc))
+        self.h = lib.dc_arbol_nuevo(Vc.ctypes.data, len(Vc), Fc.ctypes.data, len(Fc), int(bool(cerrada)))
 
     def cercanos(self, P):
         """(puntos, distancias, triángulos), exactos en doble precisión (ver `Geometria/src/ffi.rs`)."""
@@ -255,6 +255,25 @@ def mas_cercano(malla, P, hasta: float = np.inf):
         m = d2 < d
         q[m], d[m], t[m] = q2[m], d2[m], t2[m]
     return q, d, t
+
+
+def con_signo(malla, P):
+    """La distancia con signo de cada punto de `P` a la malla `malla` (un Trimesh), POSITIVA ADENTRO: lo mismo que
+    `trimesh.proximity.signed_distance`. Con el núcleo Rust y la malla cerrada, por la pseudonormal ponderada por ángulo
+    del lugar donde cae el punto más cercano (Bærentzen y Aanæs 2005; exacto en doble precisión, sin rayos); si no, la
+    de trimesh (rayos)."""
+    import trimesh
+    P = np.atleast_2d(np.asarray(P, float))
+    lib = _nativo()
+    if lib is None or not len(P) or not malla.is_watertight:
+        return trimesh.proximity.signed_distance(malla, P)
+    arbol = malla._cache["_distancia_nativo_cerrada"] if "_distancia_nativo_cerrada" in malla._cache else None
+    if arbol is None:
+        arbol = _ArbolNativo(lib, np.asarray(malla.vertices, float), np.asarray(malla.faces, np.int64), cerrada=True)
+        malla._cache["_distancia_nativo_cerrada"] = arbol
+    if not arbol.h:
+        return trimesh.proximity.signed_distance(malla, P)
+    return arbol.cercanos(P)[1]
 
 
 def columnas(V, F, R, Pxy, malla=None):

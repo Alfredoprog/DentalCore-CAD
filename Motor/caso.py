@@ -222,7 +222,7 @@ def _eje_de_simetria(H: np.ndarray, G: np.ndarray, eje0: np.ndarray, con_costo: 
 
     def costo(th, d):
         n = np.array([-np.sin(th), np.cos(th)])
-        return float(arbol.query(D - 2 * np.outer((D - (G + d * n)) @ n, n))[0].mean())
+        return float(arbol.query(D - 2 * np.outer((D - (G + d * n)) @ n, n), workers=-1)[0].mean())
 
     th, d = float(np.arctan2(eje0[1], eje0[0])), 0.0
     for ancho_t, paso_t, ancho_d, paso_d in ((20, 2, 15, 1), (2, 0.5, 1, 0.25), (0.5, 0.1, 0.25, 0.05)):
@@ -297,7 +297,7 @@ def espejo_de_arcada(vertices: np.ndarray, caras: np.ndarray, geo: dict, excluir
         return T
 
     def cerca(T):
-        return float((arbol.query(aplicar(T, src))[0] < ESPEJO_CERCA_MM).mean())
+        return float((arbol.query(aplicar(T, src), workers=-1)[0] < ESPEJO_CERCA_MM).mean())
 
     a, b, paso = ESPEJO_BARRIDO_MM
     candidatos = []

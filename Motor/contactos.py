@@ -481,7 +481,8 @@ def medir(corona_v, corona_f, otra_v, otra_f, banda_mm: float = CONTACTO_MM,
     w = _areas_por_vertice(V, F)
     avisos: list[str] = []
     if otra is not None and otra.is_watertight:
-        dentro = trimesh.proximity.signed_distance(otra, V)     # >0 adentro de `otra`
+        from distancia import con_signo
+        dentro = con_signo(otra, V)                             # >0 adentro de `otra`
         d = -np.asarray(dentro, float)                          # <0 = solapamiento
         metodo = "signed_distance (malla estanca)"
         borde = debil = np.zeros(len(V), bool)

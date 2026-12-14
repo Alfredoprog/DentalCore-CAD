@@ -10,7 +10,9 @@
 5 · Las columnas (cruces de la vertical por cada punto en planta): un cubo girado, y contra los rayos de trimesh en el
     escaneo real.
 6 · Con el núcleo Rust compilado: a ~2 mm del escaneo (la banda de un separador), la misma distancia que el camino en
-    Python, el triángulo que la da, más rápido, y `hasta`."""
+    Python, el triángulo que la da, más rápido, y `hasta`.
+7 · La distancia con signo (`con_signo`): un cubo de memoria, una esfera y una caja girada contra trimesh (mismo signo
+    a 1 µm de los vértices), y con una malla abierta, la de trimesh."""
 import os
 import sys
 import time
@@ -198,6 +200,26 @@ else:
     q7, d7, _ = ds.mas_cercano(m, P6[:2000], hasta=1.8)
     ok(bool(np.all(np.isinf(d7) | (d7 <= 1.8))) and np.isinf(d7).any() and np.isfinite(d7).any(),
        "con hasta = 1,8: los de más lejos salen a distancia infinita", f"{int(np.isfinite(d7).sum())} adentro de 2000")
+
+# ══ 7 · La distancia con signo (positiva adentro), contra la de trimesh ══
+cubo7 = trimesh.creation.box((10, 10, 10))
+d7c = ds.con_signo(cubo7, [[0, 0, 0], [0, 0, 4], [0, 0, 6], [6, 6, 6], [5, 5, 5], [4.999, 4.999, 4.999]])
+ok(np.allclose(d7c, [5, 1, -1, -np.sqrt(3), 0, 0.001]), "cubo de 10: centro 5, a 1 de la cara ±1, esquina −√3, sobre ella 0, al lado del vértice +0,001",
+   f"{np.round(d7c, 6)}")
+for nombre7, m7 in [("esfera de 20 480 caras", trimesh.creation.icosphere(subdivisions=5, radius=5.0)),
+                    ("caja girada", trimesh.creation.box((10, 6, 4)).apply_transform(
+                        trimesh.transformations.random_rotation_matrix(np.random.default_rng(1).random(3))))]:
+    r7 = np.random.default_rng(7)
+    P7 = r7.uniform(m7.bounds[0] - 1, m7.bounds[1] + 1, (5000, 3))
+    P7 = np.r_[P7, m7.vertices[:300] + 1e-3 * m7.vertex_normals[:300], m7.vertices[:300] - 1e-3 * m7.vertex_normals[:300]]
+    a7, b7 = ds.con_signo(m7, P7), trimesh.proximity.signed_distance(m7, P7)
+    ok(float(np.abs(a7 - b7).max()) < 1e-6 and not np.any((np.sign(a7) != np.sign(b7)) & (np.abs(b7) > 1e-9)),
+       f"{nombre7}: la misma que trimesh, con el mismo signo (también a 1 µm de los vértices, adentro y afuera)",
+       f"máx {float(np.abs(a7 - b7).max()):.1e}")
+abierta = trimesh.Trimesh(m.vertices, m.faces, process=False)
+ok(not abierta.is_watertight and np.allclose(ds.con_signo(abierta, m.vertices[:50] + 0.5),
+                                              trimesh.proximity.signed_distance(abierta, m.vertices[:50] + 0.5)),
+   "con una malla abierta (el escaneo) usa la de trimesh")
 
 print("TODO OK" if FALLAS == 0 else f"{FALLAS} FALLAS")
 sys.exit(1 if FALLAS else 0)

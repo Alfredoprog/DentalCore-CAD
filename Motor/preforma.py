@@ -56,6 +56,7 @@ def _giro(g):
 
 def verificar(pilar_V, plataforma, eje, preforma_V, preforma_F, cotas: CotasPreforma) -> dict:
     import trimesh
+    from distancia import con_signo
 
     cotas.verificar()
     pre = trimesh.Trimesh(np.asarray(preforma_V, float), np.asarray(preforma_F, np.int64), process=True)
@@ -77,7 +78,7 @@ def verificar(pilar_V, plataforma, eje, preforma_V, preforma_F, cotas: CotasPref
     muestra = np.vstack([muestra, extremos])
 
     def sobra(Q, g):
-        return float(trimesh.proximity.signed_distance(pre, Q @ _giro(g).T).min())
+        return float(con_signo(pre, Q @ _giro(g).T).min())
 
     gruesos = np.arange(0.0, 360.0, PASO_GRUESO)
     s_g = [sobra(muestra, g) for g in gruesos]
@@ -85,7 +86,7 @@ def verificar(pilar_V, plataforma, eje, preforma_V, preforma_F, cotas: CotasPref
     finos = g0 + np.arange(-PASO_GRUESO, PASO_GRUESO + 1e-9, PASO_FINO)
     s_f = [sobra(muestra, g) for g in finos]
     mejor = float(finos[int(np.argmax(s_f))]) % 360.0
-    d = trimesh.proximity.signed_distance(pre, P @ _giro(mejor).T)
+    d = con_signo(pre, P @ _giro(mejor).T)
     peor = int(np.argmin(d))
     minimo = float(d[peor])
     avisos = []

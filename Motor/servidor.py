@@ -1085,7 +1085,8 @@ def _oclusion(estado, a):
         Q = Q[cKDTree(Ve).query(Q, distance_upper_bound=1.5)[0] < 1.5]
         if not len(Q):
             return None
-        return float(max(0.0, trimesh.proximity.signed_distance(trimesh.Trimesh(Ve, Fe, process=False), Q).max()))
+        from distancia import con_signo
+        return float(max(0.0, con_signo(trimesh.Trimesh(Ve, Fe, process=False), Q).max()))
 
     lo_c, hi_c = Vc.min(0) - CERCA_ENFRENTADA_MM, Vc.max(0) + CERCA_ENFRENTADA_MM
     enfrentadas = []                             # (fdi, contra lo que se ajusta, caras, la real, cuánto se pisaban)
