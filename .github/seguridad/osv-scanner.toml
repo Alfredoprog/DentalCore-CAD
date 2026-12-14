@@ -2,66 +2,8 @@
 # falla con cualquier vulnerabilidad que no esté acá; y con éstas también, desde el día que vence su excepción.
 # Una excepción no se renueva sin volver a mirar si sigue valiendo el motivo.
 #
-# Relevadas el 15/12/2026 contra osv.dev sobre los 661 paquetes del CAD (npm, PyPI y crates.io).
-
-# ── vite 5.4.21 y lo que trae: todas del SERVIDOR DE DESARROLLO (`npm run dev`), que escucha sólo en localhost. El
-#    programa instalado sirve los archivos ya armados por Tauri, sin vite. Se arreglan subiendo vite a 6.4.3 o más
-#    (cambio de versión mayor: lo propone Dependabot y lo valida el CI). Las de launch-editor son además sólo de Windows.
-[[IgnoredVulns]]
-id = "GHSA-4w7w-66w2-5vf9"
-effectiveUntil = 2027-02-15
-reason = "vite dev server (path traversal en .map de deps optimizadas): sólo desarrollo, localhost"
-
-[[IgnoredVulns]]
-id = "GHSA-587h-7wmj-h5pm"
-effectiveUntil = 2027-02-15
-reason = "launch-editor del dev server de vite: sólo Windows y sólo desarrollo"
-
-[[IgnoredVulns]]
-id = "GHSA-698v-4r3x-3vcv"
-effectiveUntil = 2027-02-15
-reason = "launch-editor del dev server de vite: sólo Windows y sólo desarrollo"
-
-[[IgnoredVulns]]
-id = "GHSA-9jrq-w75r-8gcw"
-effectiveUntil = 2027-02-15
-reason = "vite dev server, middleware propio: /motor ya rechaza pedidos de otro sitio (vite/motor.ts, 15/12)"
-
-[[IgnoredVulns]]
-id = "GHSA-fx2h-pf6j-xcff"
-effectiveUntil = 2027-02-15
-reason = "vite dev server: rutas alternativas de Windows; sólo desarrollo"
-
-[[IgnoredVulns]]
-id = "GHSA-r825-w8mm-5pxw"
-effectiveUntil = 2027-02-15
-reason = "launch-editor del dev server de vite: sólo desarrollo"
-
-[[IgnoredVulns]]
-id = "GHSA-rq7h-c2jc-7f22"
-effectiveUntil = 2027-02-15
-reason = "vite dev server: server.fs.allow; sólo desarrollo, localhost"
-
-[[IgnoredVulns]]
-id = "GHSA-v6wh-96g9-6wx3"
-effectiveUntil = 2027-02-15
-reason = "launch-editor del dev server de vite: rutas UNC de Windows; sólo desarrollo"
-
-[[IgnoredVulns]]
-id = "GHSA-67mh-4wv8-2f99"
-effectiveUntil = 2027-02-15
-reason = "esbuild serve(): vite no lo usa (sólo transforma); se va con vite 6"
-
-# ── herramientas de armado (corren con nuestros propios archivos, no con entrada de terceros)
-[[IgnoredVulns]]
-id = "GHSA-68fv-2mgg-jv7q"
-effectiveUntil = 2027-01-31
-reason = "source-map-js: denegación de servicio con un source map hecho a propósito; sólo al armar el front con los nuestros. Se arregla con 1.2.2 (Dependabot)"
-
-[[IgnoredVulns]]
-id = "GHSA-rj75-hqrm-r3gf"
-effectiveUntil = 2027-01-31
-reason = "postcss-selector-parser: lentitud con selectores hechos a propósito; sólo al armar nuestro CSS. Se arregla con 6.1.5 (Dependabot)"
+# Relevadas el 15/12/2026 contra osv.dev sobre los 661 paquetes del CAD (npm, PyPI y crates.io). Las de npm (vite 5 y
+# su servidor de desarrollo) se resolvieron el mismo día pasando a vite 7.3.8; las de serde_json, con 1.0.157.
 
 # ── crates de Rust
 # heapless 0.8.0 llega indirecto por rstar (el índice espacial de Geometria y de los conectores), que sólo usa su Vec.
@@ -110,21 +52,6 @@ reason = "heapless 0.8 por rstar: Deque::make_contiguous"
 id = "RUSTSEC-2026-0582"
 effectiveUntil = 2027-02-15
 reason = "heapless 0.8 por rstar: IndexMap::insert con u16::MAX elementos"
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0649"
-effectiveUntil = 2027-01-31
-reason = "serde_json 1.0.154 en Geometria: el JSON que parsea lo arma la propia pantalla. Se arregla con 1.0.157 (Dependabot)"
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0650"
-effectiveUntil = 2027-01-31
-reason = "serde_json 1.0.154 en Geometria: idem, entrada propia. 1.0.157"
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0659"
-effectiveUntil = 2027-01-31
-reason = "serde_json 1.0.154 en Geometria: mensaje de error no UTF-8; entrada propia. 1.0.157"
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0543"

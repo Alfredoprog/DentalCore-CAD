@@ -38,8 +38,8 @@ qué hace el repositorio contra eso y cómo hay que trabajar para que siga valie
   (`npm install paquete@versión`, el `==` en `requisitos.txt` o `cargo update -p crate --precise versión`), se prueba
   y se sube.
 - **Una excepción vencida no se renueva por costumbre.** Se vuelve a mirar si el motivo sigue valiendo. Lo normal es
-  actualizar el paquete. La primera pendiente es subir vite de la 5 a la 6.4.3 o más, que se lleva nueve avisos del
-  servidor de desarrollo.
+  actualizar el paquete (así se fueron, el 15/12, las once de vite 5 y las tres de serde_json). Quedan las de crates
+  que llegan indirectos (heapless por rstar, chrono por Tauri).
 - **Nada de claves en el repositorio.** Si gitleaks encuentra una, se revoca en el servicio que la emitió.
 
 ## El entorno aislado

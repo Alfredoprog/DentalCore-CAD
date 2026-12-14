@@ -40,4 +40,5 @@ jobs:
               r=$(echo "{\"id\":1,\"op\":\"capacidades\",\"args\":{}}" | .venv/bin/python Motor/servidor.py --salida /tmp/salida)
               echo "$r" | head -c 400; echo
               echo "$r" | grep -q "\"ok\": *true"
-              test -f Frontend/src/geometria/pkg/dentalcore_cad_geometria.js'
+              test -f Frontend/src/geometria/pkg/dentalcore_cad_geometria.js
+              (cd Frontend && npm run build)          # tsc + vite: el front entero se arma adentro'
