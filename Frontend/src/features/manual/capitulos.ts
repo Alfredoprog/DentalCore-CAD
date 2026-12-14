@@ -328,6 +328,9 @@ export const CAPITULOS: Capitulo[] = [
             { tipo: 'texto', titulo: 'Qué se imprime hoy', parrafos: [
                 'Las resinas impresas para provisorios tienen mejores propiedades mecánicas y peores físicas que las fresadas; sirven para provisorios de largo plazo [49]. Para restauraciones definitivas, los composites impresos todavía no son primera opción [50]; la zirconia impresa es la más consistente, pero la evidencia muestra que se puede hacer más que cuánto dura en boca [51]. Frente a la fresada, la zirconia impresa tuvo unos 13 µm más de desajuste marginal [52].',
             ] },
+            { tipo: 'texto', titulo: 'De qué lado van los dientes', parrafos: [
+                'Para ponerle la base al modelo, el programa necesita saber qué cara del escaneo es la de los dientes. La saca del borde del escaneo, del lado de la encía, y la confirma con otra cosa: la corona colocada, el antagonista si está cargado o, si no hay ninguno de los dos, **de qué lado están las puntas de las cúspides**. Si lo que confirma contradice al borde, no elige: lo dice. Un modelo sin dientes o muy gastado puede quedar **sin confirmar**; ahí conviene cargar el antagonista.',
+            ] },
         ],
         practicar: { pantalla: null, texto: 'Terminá un diseño y exportá su STL: es el archivo que recibe la impresora.' },
         preguntas: [

@@ -2414,7 +2414,21 @@ def _modelo(estado, a):
         else:
             arriba = f"plano del aro del escaneo, confirmado por el antagonista «{an}» ({float(ocl @ u):.2f})"
     else:
-        arriba = "plano del aro del escaneo, hacia el cuerpo de la malla (sin corona colocada: nada con qué confirmarlo)"
+        # SIN CORONA NI ANTAGONISTA, LA FORMA: de qué lado están las puntas de las cúspides (`caso.puntas_de_la_arcada`).
+        # No mira el borde ni la orientación de las caras: es un control independiente del aro.
+        from caso import puntas_de_la_arcada
+        pu = puntas_de_la_arcada(V0, F0, u)
+        if pu["lado"] == 1:
+            arriba = (f"plano del aro del escaneo, confirmado por las puntas de las cúspides ({pu['hacia']} de ese lado, "
+                      f"{pu['contra']} del otro)")
+        elif pu["lado"] == -1:
+            return {"aprueba": False, "avisos": [
+                f"el plano del borde del escaneo dice que los dientes están del lado contrario al de las puntas de las "
+                f"cúspides ({pu['contra']} contra {pu['hacia']}): no se elige uno. Revisar el escaneo (¿está recortado de "
+                "más?) o cargar el antagonista para decidirlo."]}
+        else:
+            arriba = (f"plano del aro del escaneo, hacia el cuerpo de la malla (las puntas no deciden: {pu['hacia']} de "
+                      f"ese lado, {pu['contra']} del otro; sin corona ni antagonista no hay otra cosa con qué confirmarlo)")
     alto = float((V @ u).max() - (V @ u).min())
     # `encerado`: las piezas del encerado de esta arcada se unen al modelo (para imprimir la llave del mock-up). Ese
     # modelo se escribe aparte y NO reemplaza al del caso: el troquel y el articulador trabajan sobre la boca, no sobre

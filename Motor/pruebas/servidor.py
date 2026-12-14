@@ -870,9 +870,9 @@ else:
         rm = m.pedir("modelo", malla="antagonista", altura_total_mm=80.0, fuente="prueba", **BASE_M).get("resultado", {})
         vm = rm.get("validacion", {})
         ok(rm.get("aprueba") and vm.get("aristas_borde") == 0 and vm.get("aristas_no_manifold") == 0 and vm.get("componentes") == 1
-           and "sin corona colocada" in rm.get("arriba", {}).get("de_donde", "")
+           and "confirmado por las puntas de las cúspides" in rm.get("arriba", {}).get("de_donde", "")
            and os.path.exists(os.path.join(m.salida, rm.get("stl", "-"))),
-           "el modelo de la inferior sale en una pieza estanca y dice de dónde salió «arriba»",
+           "el modelo de la inferior sale en una pieza estanca y, sin corona ni antagonista, «arriba» lo confirman las puntas",
            f"{vm} · tapados {rm.get('agujeros_tapados')} · {str(rm.get('avisos'))[:160]}")
         # sin corona, con el antagonista: lo confirma el lado donde está la superior. Contraprueba: la superior corrida 60 mm
         # al otro lado de la inferior (copia en un temporal) dice lo contrario que el aro y se niega

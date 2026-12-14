@@ -184,6 +184,54 @@ def geometria_arcada(vertices: np.ndarray, caras: np.ndarray | None = None) -> d
     }
 
 
+#: El criterio de las PUNTAS (de la herramienta, no clínico; calibrado en 38 arcadas reales con su antagonista,
+#: `pruebas/puntas_arcada.py`): un vértice es punta si es el más alto a `PUNTA_RADIO_MM` a la redonda y sobresale
+#: `PUNTA_PROMINENCIA_MM` de la mediana de ese entorno. Hacia los dientes hubo 17 a 32; hacia el otro lado, 0 a 10 (el
+#: peor, 24 contra 10). Se decide sólo si un lado tiene al menos `PUNTA_RAZON` veces las del otro y `PUNTA_MINIMO`.
+PUNTA_RADIO_MM = 2.0
+PUNTA_PROMINENCIA_MM = 0.3
+PUNTA_LEJOS_DEL_BORDE_MM = 3.0
+PUNTA_RAZON = 2.0
+PUNTA_MINIMO = 10
+
+
+def puntas_de_la_arcada(vertices: np.ndarray, caras: np.ndarray, u) -> dict:
+    """De qué lado de la dirección `u` están las puntas de las cúspides y los bordes incisales: cuenta las puntas hacia
+    +u y hacia −u (lejos del borde abierto, que es un corte). No mira la orientación de las caras ni de qué lado queda el
+    borde: es la forma sola, un control independiente de los otros dos. `lado` = +1 (los dientes hacia u), −1, o None si
+    ningún lado gana claro (un modelo sin dientes, muy gastado o recortado: queda sin confirmar)."""
+    import trimesh
+    from scipy.spatial import cKDTree
+    V = np.asarray(vertices, float)
+    u = np.asarray(u, float) / np.linalg.norm(u)
+    m = trimesh.Trimesh(V, np.asarray(caras), process=False)
+    ar = m.edges_sorted[trimesh.grouping.group_rows(m.edges_sorted, require_count=1)]
+    borde = np.unique(ar)
+    lejos = (cKDTree(V[borde]).query(V, workers=-1)[0] > PUNTA_LEJOS_DEL_BORDE_MM) if len(borde) else np.ones(len(V), bool)
+    idx = np.nonzero(lejos)[0]
+    vec = cKDTree(V).query_ball_point(V[idx], PUNTA_RADIO_MM, workers=-1, return_sorted=False)
+    largos = np.fromiter((len(x) for x in vec), int, len(vec))
+    todos = np.fromiter((j for x in vec for j in x), int, int(largos.sum()))
+    ini = np.r_[0, np.cumsum(largos)[:-1]]
+    h = V @ u
+    cuenta = {}
+    for s in (1, -1):
+        hh = s * h[todos]
+        es_max = s * h[idx] >= np.maximum.reduceat(hh, ini) - 1e-9
+        pk = [idx[k] for k in np.nonzero(es_max)[0]
+              if s * h[idx[k]] - np.median(hh[ini[k]:ini[k] + largos[k]]) > PUNTA_PROMINENCIA_MM]
+        tomadas = []                                    # una punta con dos vértices empatados en lo más alto es una
+        for i in sorted(pk, key=lambda i: -s * h[i]):
+            if all(np.linalg.norm(V[i] - V[j]) >= PUNTA_RADIO_MM for j in tomadas):
+                tomadas.append(i)
+        cuenta[s] = len(tomadas)
+    lado = None
+    for s in (1, -1):
+        if cuenta[s] >= PUNTA_MINIMO and cuenta[s] >= PUNTA_RAZON * cuenta[-s]:
+            lado = s
+    return {"hacia": cuenta[1], "contra": cuenta[-1], "lado": lado}
+
+
 def oclusal_de_la_arcada(vertices: np.ndarray, caras: np.ndarray) -> np.ndarray:
     """La dirección oclusal de una arcada escaneada SIN el antagonista: la normal de su plano (`geometria_arcada`) con el
     signo que deja el BORDE ABIERTO del escaneo (el corte del vestíbulo y del piso de boca) del lado apical. No depende
