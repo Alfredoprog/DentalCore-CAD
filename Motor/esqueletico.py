@@ -475,6 +475,62 @@ def barra(par: Paralelizado, punta, origen, cotas: CotasBarra, V=None, F=None, p
                        "ancho_mm": cotas.ancho_mm, "espesor_mm": cotas.espesor_mm}}
 
 
+@dataclass
+class CotasPlaca:
+    """La placa proximal (la «P» del RPI): sobre el plano guía de la cara proximal del pilar, del lado de la brecha."""
+    ancho_mm: float      # a lo largo de la cara (vestíbulo-lingual)
+    alto_mm: float       # desde arriba (el clic) hacia cervical
+    espesor_mm: float
+    fuente: str
+
+    def verificar(self):
+        _fuente(self.fuente)
+        if not 1.0 <= self.ancho_mm <= 8.0 or not 1.0 <= self.alto_mm <= 8.0:
+            raise ValueError("el ancho y el alto de la placa proximal van de 1 a 8 mm")
+        if not 0.3 <= self.espesor_mm <= 3.0:
+            raise ValueError("el espesor de la placa proximal va de 0,3 a 3 mm")
+
+
+def placa_proximal(par: Paralelizado, donde, cotas: CotasPlaca, paso_mm: float = PASO_BRAZO_MM) -> dict:
+    """La placa sobre la cara proximal: centrada en el ángulo de `donde` (un clic arriba de la cara, junto al reborde
+    marginal), `ancho_mm` a lo largo del ecuador y `alto_mm` hacia cervical. La cara interna es la del diente BLOQUEADA
+    por la vía de inserción (lo que hace el paralelígrafo con la cera): en cada vertical, lo más afuera de lo que tiene
+    arriba; donde la cara se mete por debajo del ecuador la placa sigue derecha y queda separada (si no, el esquelético no
+    entra). Mide dónde apoya en el diente (el plano guía) y cuánto queda separada en lo bloqueado."""
+    cotas.verificar()
+    th0 = _angulo(par, donde)
+    L = par.a_local(np.atleast_2d(donde))[0]
+    ze, re = par.ecuador(th0)
+    if np.isnan(re):
+        raise ValueError("no se ve el pilar de ese lado")
+    dth = cotas.ancho_mm / re
+    ths = th0 + np.linspace(-dth / 2, dth / 2, max(6, int(np.ceil(cotas.ancho_mm / paso_mm)) + 1))
+    zs = np.arange(L[2], L[2] - cotas.alto_mm - 1e-9, -PASO_Z_MM)
+    R_ = np.stack([par.radio(np.full(len(zs), t), zs) for t in ths])          # (ángulo, altura) de arriba hacia abajo
+    if np.isnan(R_).any():
+        raise ValueError("la placa sale de la cara del diente (más ancha o más alta que la cara proximal)")
+    Rb = np.maximum.accumulate(R_, axis=1)                                     # bloqueado: lo más afuera de arriba
+    separa = Rb - R_
+    cada = max(1, int(round(paso_mm / PASO_Z_MM)))
+    filas = np.unique(np.r_[np.arange(0, len(zs), cada), len(zs) - 1])
+    anillos = []
+    for j in filas:
+        S = np.stack([Rb[:, j] * np.cos(ths), Rb[:, j] * np.sin(ths), np.full(len(ths), zs[j])], -1)
+        N = np.stack([np.cos(ths), np.sin(ths), np.zeros(len(ths))], -1)
+        anillos.append(np.concatenate([S + N * cotas.espesor_mm, S[::-1]]))
+    Vp, Fp = _tubo([par.a_mundo(a) for a in anillos])
+    apoya = separa < 0.02
+    # qué tan paralela a la vía es la cara donde apoya: el ángulo del perfil r(z) con la vertical
+    dr = np.gradient(R_, axis=1) / PASO_Z_MM
+    ang = np.degrees(np.arctan(np.abs(dr[apoya]))) if apoya.any() else np.zeros(0)
+    return {"vertices": Vp, "caras": Fp,
+            "medido": {"apoya_fraccion": float(apoya.mean()),
+                       "apoya_alto_mm": float(apoya.mean(axis=0).sum() * PASO_Z_MM),
+                       "separada_max_mm": float(separa.max()),
+                       "cara_a_la_via_grados_mediana": float(np.median(ang)) if len(ang) else None,
+                       "ancho_mm": float(re * dth), "alto_mm": float(zs[0] - zs[-1]), "espesor_mm": cotas.espesor_mm}}
+
+
 def apoyo(par: Paralelizado, donde, cotas: CotasApoyo) -> dict:
     """La cuchara sobre la cara oclusal: nace en `donde` (un punto sobre el reborde marginal) y entra `largo` hacia el
     centro del diente."""

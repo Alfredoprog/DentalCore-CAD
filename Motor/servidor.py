@@ -3840,7 +3840,8 @@ def _esqueletico_paralelizar(estado, a):
 def _esqueletico_armazon(estado, a):
     """`malla`, `eje`, `pilares` [{centro, apoyo, retentivo, reciproco?, tipo?, origen?}] (puntos sobre el escaneo;
     `tipo`: «circunferencial» (por defecto), «anular» (la vuelta larga) o «barra» (la barra en I, que entra desde
-    `origen`, un punto sobre la encía), `brazo` {profundidad_socavado_mm, ancho_base_mm, ancho_punta_mm, espesor_base_mm,
+    `origen`, un punto sobre la encía), `placa` (opcional: un punto arriba de la cara proximal, la placa del RPI, con
+    `placa_cotas` {ancho_mm, alto_mm, espesor_mm, fuente}), `brazo` {profundidad_socavado_mm, ancho_base_mm, ancho_punta_mm, espesor_base_mm,
     fuente}, `barra` {profundidad_socavado_mm, ancho_mm, espesor_mm, contacto_mm, alivio_mm, fuente} (si hay barras), `apoyo` {largo_mm, ancho_mm,
     espesor_mm, fuente}, `conector` {espesor_mm, espesor_minimo_mm, ancho_menor_mm, fuente}, `conector_borde` (puntos),
     `sillas` [{borde}], `silla` {alivio_mm, espesor_mm, agujero_mm, barra_mm, fuente}, `paso_mm` (0,2). Escribe el
@@ -3877,7 +3878,7 @@ def _esqueletico_armazon(estado, a):
             cs = eq.CotasSilla(float(s["alivio_mm"]), float(s["espesor_mm"]), float(s["agujero_mm"]), float(s["barra_mm"]),
                                str(s.get("fuente", "")))
             sillas = [(np.asarray(x["borde"], float), cs) for x in a["sillas"]]
-        piezas, menores, medidos = [], [], []
+        piezas, menores, medidos, avisos_p = [], [], [], []
         for i, p in enumerate(a["pilares"], 1):
             par = eq.Paralelizado(V, F, eje, np.asarray(p["centro"], float))
             sa = eq.apoyo(par, p["apoyo"], ca)
@@ -3892,6 +3893,18 @@ def _esqueletico_armazon(estado, a):
             piezas += [(f"el apoyo del pilar {i}", sa["vertices"], sa["caras"]),
                        (f"el retentivo del pilar {i}", sr["vertices"], sr["caras"])]
             m = {"tipo": tipo, "apoyo": sa["medido"], "retentivo": sr["medido"], "reciproco": None}
+            if p.get("placa") is not None:
+                pc_ = a["placa_cotas"]
+                sp = eq.placa_proximal(par, p["placa"], eq.CotasPlaca(float(pc_["ancho_mm"]), float(pc_["alto_mm"]),
+                                                                   float(pc_["espesor_mm"]), str(pc_.get("fuente", ""))))
+                piezas.append((f"la placa proximal del pilar {i}", sp["vertices"], sp["caras"]))
+                m["placa"] = sp["medido"]
+                if sp["medido"]["apoya_fraccion"] == 0:
+                    avisos_p.append(f"la placa proximal del pilar {i} no apoya en el diente: no hay plano guía donde va.")
+                elif sp["medido"]["separada_max_mm"] > 0.05:
+                    avisos_p.append(f"la placa proximal del pilar {i} apoya {sp['medido']['apoya_alto_mm']:.1f} mm y debajo "
+                                    f"queda separada hasta {sp['medido']['separada_max_mm']:.2f} mm (lo bloqueado bajo el "
+                                    f"ecuador): ahí falta el plano guía.".replace(".", ",", 1).replace(".", ",", 1))
             if p.get("reciproco") is not None:
                 sc = eq.brazo(par, p["apoyo"], p["reciproco"], cb, retentivo=False)
                 piezas.append((f"el recíproco del pilar {i}", sc["vertices"], sc["caras"]))
@@ -3911,7 +3924,7 @@ def _esqueletico_armazon(estado, a):
         fh.write(codificar(r["vertices"], r["caras"], tolerancia_mm=0.01).datos)
     sillas_m = [v for k, v in sorted(r["medido"].items(), key=lambda kv: int(kv[0][6:]) if kv[0].startswith("silla_") else 0)
                 if k.startswith("silla_")]
-    return {"aprueba": r["aprueba"], "avisos": r["avisos"], "archivo": nom + ".drc", "stl": nom + ".stl",
+    return {"aprueba": r["aprueba"], "avisos": r["avisos"] + avisos_p, "archivo": nom + ".drc", "stl": nom + ".stl",
             "estanca": r["estanca"], "volumen_mm3": r["volumen_mm3"], "cuerpos": r["cuerpos"], "sueltas": r["sueltas"],
             "medido": {"conector": r["medido"]["conector"], "pilares": medidos,
                        "sillas": [{"agujeros": x["agujeros"], "espesor_min_mm": x["espesor_min_mm"]} for x in sillas_m]},

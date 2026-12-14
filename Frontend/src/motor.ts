@@ -544,6 +544,8 @@ export interface EsqueleticoArmazon {
             retentivo: { socavado_punta_mm: number; largo_mm: number; abarca_grados?: number; contacto_mm?: number;
                          alivio_min_mm?: number | null };
             reciproco: { socavado_max_mm: number; largo_mm: number } | null;
+            /** la placa proximal (RPI): dónde apoya (el plano guía) y cuánto queda separada en lo bloqueado */
+            placa?: { apoya_fraccion: number; apoya_alto_mm: number; separada_max_mm: number; cara_a_la_via_grados_mediana: number | null };
             apoyo: { espesor_centro_mm: number; largo_mm: number; ancho_mm: number };
         }[];
         sillas: { agujeros: number; espesor_min_mm: number | null }[];

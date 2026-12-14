@@ -141,6 +141,32 @@ ok(abs(bi5["medido"]["socavado_punta_mm"] - 0.5) < 0.02 and bi5["linea"][-1, 2] 
    "contraprueba: con socavado 0,5 la punta baja más", f"{bi5['medido']['socavado_punta_mm']:.3f}")
 
 
+# ══ 2c. La placa proximal (la «P» del RPI) ══════════════════════════════════════════════════════════════════════════
+CP = eq.CotasPlaca(ancho_mm=4.0, alto_mm=3.0, espesor_mm=1.0, fuente=FU)
+pp = eq.placa_proximal(par, [-A * 0.95, 0, 5.0], CP)
+mp = pp["medido"]
+# del elipsoide: arriba del ecuador (z 5 → 4) la placa apoya; abajo (4 → 2) queda bloqueada, separada hasta r(4) − r(2)
+sep_esperada = A - A * np.sqrt(1 - ((2.0 - Z0) / C) ** 2)
+# apoya (a menos de 0,02) desde z = 5 hasta donde el elipsoide se mete 0,02 por debajo del ecuador
+apoya_esp = 1.0 + C * np.sqrt(1 - ((A - 0.02) / A) ** 2)
+ok(abs(mp["apoya_alto_mm"] - apoya_esp) < 0.1, f"placa proximal: apoya en el diente de z = 5 hasta 0,02 bajo el ecuador ({apoya_esp:.2f} mm)",
+   f"{mp['apoya_alto_mm']:.2f}")
+ok(abs(mp["separada_max_mm"] - sep_esperada) < 0.05, f"debajo del ecuador sigue derecha (bloqueada): separada hasta {sep_esperada:.2f}",
+   f"{mp['separada_max_mm']:.3f}")
+mpp = trimesh.Trimesh(pp["vertices"], pp["caras"], process=False)
+ok(mpp.is_watertight and mpp.volume > 0 and abs(mpp.volume - 4.0 * 3.0 * 1.0) < 2.0, "la placa es un sólido cerrado de unos 4 × 3 × 1",
+   f"{mpp.volume:.2f} mm³")
+_cil = trimesh.creation.cylinder(radius=4.0, height=8.0, sections=256)
+_cil.apply_translation([0, 0, 4.0])
+_cil = _cil.subdivide_to_size(0.3)
+pcl = eq.Paralelizado(_cil.vertices, _cil.faces, Z, [0, 0, 6])
+pq = eq.placa_proximal(pcl, [-4.0, 0, 6.0], CP)["medido"]
+ok(pq["apoya_fraccion"] > 0.97 and pq["separada_max_mm"] < 0.02 and pq["cara_a_la_via_grados_mediana"] < 1.0,
+   "contraprueba: sobre una cara paralela a la vía (un plano guía bien tallado) apoya entera", str({k: round(v, 3) for k, v in pq.items() if v is not None}))
+ok(mp["cara_a_la_via_grados_mediana"] is not None and mp["cara_a_la_via_grados_mediana"] < 40,
+   "dice qué tan paralela a la vía es la cara donde apoya", f"{mp['cara_a_la_via_grados_mediana']:.1f}°")
+
+
 def falla(f, que, frase):
     try:
         f()
@@ -155,6 +181,8 @@ falla(lambda: eq.barra(parB, [A, 0, 3], [10, 0, 6.0], CBI, VBI, FBI), "barra con
 falla(lambda: eq.barra(parB, [A, 0, 3], [10, 0, 0.5], eq.CotasBarra(0.25, 2, 1.2, 4.0, 0.5, FU), VBI, FBI),
       "barra con más contacto que el diente que queda: lo dice", "no hay")
 falla(lambda: eq.CotasBarra(0.0, 2, 1.2, 1.0, 0.5, FU).verificar(), "barra con la punta en el ecuador (sin socavado): no", "socavado")
+falla(lambda: eq.placa_proximal(par, [-A * 0.95, 0, 5.0], eq.CotasPlaca(4, 3, 1, "")), "placa sin fuente: no", "fuente")
+falla(lambda: eq.placa_proximal(par, [-A * 0.95, 0, 5.0], eq.CotasPlaca(4, 9, 1, FU)), "placa de 9 mm de alto: no", "alto")
 falla(lambda: eq.brazo(par, desde, hasta, eq.CotasBrazo(0.25, 2, 1, 1.2, "valor supuesto"), True), "«supuesto»: no", "fuente")
 falla(lambda: eq.brazo(par, desde, hasta, eq.CotasBrazo(0.25, 1, 2, 1.2, FU), True), "la punta más ancha que la base: no", "punta")
 
@@ -349,6 +377,17 @@ sin_o = OP["esqueletico_armazon"][0](est, {**args, "pilares": [dict(pil[0], tipo
                                           "barra": {"profundidad_socavado_mm": 0.25, "ancho_mm": 2, "espesor_mm": 1.2,
                                                     "contacto_mm": 1, "alivio_mm": 0.5, "fuente": FU}})
 ok(not sin_o["aprueba"] and "origen" in sin_o["avisos"][0], "una barra sin origen: lo dice", sin_o["avisos"][0][:60])
+c_izq = centros["izq"]
+rpi = dict(pil[0], tipo="barra", origen=list(c_izq + [1.0, 9.0, -3.0]), placa=list(c_izq + [A * 0.95, 0, 1.0]), reciproco=None)
+rr = OP["esqueletico_armazon"][0](est, {**args, "pilares": [rpi, pil[1]],
+                                       "barra": {"profundidad_socavado_mm": 0.25, "ancho_mm": 2, "espesor_mm": 1.2,
+                                                 "contacto_mm": 0.5, "alivio_mm": 0.3, "fuente": FU},
+                                       "placa_cotas": {"ancho_mm": 4, "alto_mm": 3, "espesor_mm": 1, "fuente": FU}})
+m0 = (rr.get("medido") or {}).get("pilares", [{}])[0]
+ok(m0.get("tipo") == "barra" and abs(m0["retentivo"]["contacto_mm"] - 0.5) < 0.1 and m0.get("placa")
+   and m0["placa"]["apoya_alto_mm"] > 0.5 and any("placa proximal del pilar 1" in x for x in rr["avisos"]),
+   "armazón con un RPI (apoyo, placa proximal y barra en I): lo mide y avisa lo bloqueado bajo la placa",
+   f"{m0.get('placa')} · {rr['avisos'][:3]}")
 raro = OP["esqueletico_armazon"][0](est, {**args, "pilares": [dict(pil[0], tipo="gancho")]})
 ok(not raro["aprueba"] and "desconocido" in raro["avisos"][0], "un tipo de retenedor desconocido: se niega")
 falta = OP["esqueletico_armazon"][0](est, {**args, "brazo": {"profundidad_socavado_mm": 0.25}})

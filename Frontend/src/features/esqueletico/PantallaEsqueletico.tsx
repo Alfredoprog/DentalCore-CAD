@@ -34,6 +34,11 @@ const BARRA = [
     { k: 'contacto_mm', etiqueta: 'Contacto con el diente', ayuda: 'cuánto toca, desde la punta hacia cervical' },
     { k: 'alivio_mm', etiqueta: 'Alivio sobre la encía', ayuda: 'cuánto queda separada donde cruza la encía' },
 ] as const;
+const PLACA = [
+    { k: 'ancho_mm', etiqueta: 'Ancho de la placa proximal', ayuda: 'a lo largo de la cara, de vestibular a lingual' },
+    { k: 'alto_mm', etiqueta: 'Alto de la placa', ayuda: 'desde arriba hacia cervical' },
+    { k: 'espesor_mm', etiqueta: 'Espesor de la placa', ayuda: '' },
+] as const;
 const APOYO = [
     { k: 'largo_mm', etiqueta: 'Largo del apoyo', ayuda: 'desde el reborde marginal hacia el centro del diente' },
     { k: 'ancho_mm', etiqueta: 'Ancho del apoyo', ayuda: '' },
@@ -57,13 +62,14 @@ const TIPOS: [Tipo, string, string][] = [
     ['anular', 'Anular', 'la vuelta larga alrededor del pilar (el molar inclinado, con el socavado del lado del apoyo)'],
     ['barra', 'Barra en I', 'entra desde la encía y toca el diente sólo en la punta; con un apoyo mesial es el RPI'],
 ];
-interface Pilar { centro: P3; tipo: Tipo; apoyo?: P3; retentivo?: P3; origen?: P3; reciproco?: P3; ecuador?: number[][]; socavado?: number[][] }
-type Marcando = null | 'centro' | 'apoyo' | 'retentivo' | 'origen' | 'reciproco' | 'conector' | 'silla';
+interface Pilar { centro: P3; tipo: Tipo; apoyo?: P3; retentivo?: P3; origen?: P3; placa?: P3; reciproco?: P3; ecuador?: number[][]; socavado?: number[][] }
+type Marcando = null | 'centro' | 'apoyo' | 'retentivo' | 'origen' | 'placa' | 'reciproco' | 'conector' | 'silla';
 const PREGUNTA: Record<Exclude<Marcando, null>, string> = {
     centro: 'Clic en el centro de la cara de arriba del pilar.',
     apoyo: 'Clic en el reborde marginal del lado de la brecha (ahí va el apoyo).',
     retentivo: 'Clic donde termina el brazo retentivo (en la barra, dónde va la punta).',
     origen: 'Clic sobre la encía, donde la barra se une a la silla o al conector.',
+    placa: 'Clic arriba de la cara proximal, del lado de la brecha (la placa del RPI), o «Sin placa».',
     reciproco: 'Clic donde termina el recíproco (o «Sin recíproco»).',
     conector: 'Clic alrededor del conector mayor, en orden. «Listo» para cerrar.',
     silla: 'Clic alrededor de la brecha, en orden. «Listo» para cerrar.',
@@ -85,6 +91,7 @@ export function PantallaEsqueletico() {
     const [marcando, setMarcando] = useState<Marcando>(null);
     const [cb, setCb] = useState<Record<string, string>>({});
     const [cbar, setCbar] = useState<Record<string, string>>({});
+    const [cpl, setCpl] = useState<Record<string, string>>({});
     const [tipo, setTipo] = useState<Tipo>('circunferencial');
     const [ca, setCa] = useState<Record<string, string>>({});
     const [cc, setCc] = useState<Record<string, string>>({});
@@ -153,7 +160,7 @@ export function PantallaEsqueletico() {
         setPilares((ps) => ps.map((x, i) => (i === ps.length - 1 ? { ...x, [campo]: q } : x)));
         const ultimo = pilares[pilares.length - 1];
         setMarcando(campo === 'apoyo' ? 'retentivo' : campo === 'retentivo' ? (ultimo?.tipo === 'barra' ? 'origen' : 'reciproco')
-            : campo === 'origen' ? 'reciproco' : null);
+            : campo === 'origen' ? 'placa' : campo === 'placa' ? 'reciproco' : null);
         setArmazon(null);
     };
     const cerrarTrazo = () => {
@@ -165,15 +172,17 @@ export function PantallaEsqueletico() {
     const completos = pilares.filter((x) => x.apoyo && x.retentivo && (x.tipo !== 'barra' || x.origen));
     const hayBrazo = completos.some((x) => x.tipo !== 'barra' || x.reciproco);
     const hayBarra = completos.some((x) => x.tipo === 'barra');
+    const hayPlaca = completos.some((x) => x.placa);
     const grupos = [
         { id: 'brazo', campos: BRAZO as readonly { k: string; etiqueta: string; ayuda: string }[], val: cb, set: setCb },
         { id: 'barra', campos: BARRA, val: cbar, set: setCbar },
+        { id: 'placa', campos: PLACA, val: cpl, set: setCpl },
         { id: 'apoyo', campos: APOYO, val: ca, set: setCa },
         { id: 'conector', campos: CONECTOR, val: cc, set: setCc },
         { id: 'silla', campos: SILLA, val: cs, set: setCs },
     ];
     const listo = (g: (typeof grupos)[number]) => g.campos.every(({ k }) => lleno(g.val[k] ?? '')) && (fuentes[g.id] ?? '').trim() !== '';
-    const hace = (g: (typeof grupos)[number]) => !((g.id === 'silla' && sillas.length === 0) || (g.id === 'brazo' && !hayBrazo) || (g.id === 'barra' && !hayBarra));
+    const hace = (g: (typeof grupos)[number]) => !((g.id === 'silla' && sillas.length === 0) || (g.id === 'brazo' && !hayBrazo) || (g.id === 'barra' && !hayBarra) || (g.id === 'placa' && !hayPlaca));
     const puedeArmar = !!eje && completos.length > 0 && conector.length >= 3 && grupos.every((g) => !hace(g) || listo(g));
     const numeros = (g: (typeof grupos)[number]) => Object.fromEntries(g.campos.map(({ k }) => [k, num(g.val[k])]));
     const armar = async () => {
@@ -182,8 +191,8 @@ export function PantallaEsqueletico() {
         const g = Object.fromEntries(grupos.map((x) => [x.id, { ...numeros(x), fuente: fuentes[x.id] ?? '' }]));
         const r = await pedir<EsqueleticoArmazon>('esqueletico_armazon', {
             malla: arcada.malla.malla, eje,
-            pilares: completos.map(({ centro, tipo: t, apoyo, retentivo, origen, reciproco }) => ({ centro, tipo: t, apoyo, retentivo, origen: origen ?? null, reciproco: reciproco ?? null })),
-            brazo: hayBrazo ? g.brazo : null, barra: hayBarra ? g.barra : null, apoyo: g.apoyo, conector: g.conector, conector_borde: conector,
+            pilares: completos.map(({ centro, tipo: t, apoyo, retentivo, origen, placa, reciproco }) => ({ centro, tipo: t, apoyo, retentivo, origen: origen ?? null, placa: placa ?? null, reciproco: reciproco ?? null })),
+            brazo: hayBrazo ? g.brazo : null, barra: hayBarra ? g.barra : null, placa_cotas: hayPlaca ? g.placa : null, apoyo: g.apoyo, conector: g.conector, conector_borde: conector,
             sillas: sillas.map((borde) => ({ borde })), silla: sillas.length ? g.silla : null,
         });
         setOcupado(null);
@@ -243,7 +252,7 @@ export function PantallaEsqueletico() {
                         <div className="text-muted">Para ver el socavado de la punta sobre cada pilar, escribí antes su profundidad (bloque 4).</div>
                         {pilares.map((x, i) => (
                             <div key={i} className="flex gap-1.5 items-center">
-                                <span className="flex-1">Pilar {i + 1} ({TIPOS.find(([t]) => t === x.tipo)?.[1]}): {x.apoyo ? 'apoyo' : '—'} · {x.retentivo ? (x.tipo === 'barra' ? 'punta' : 'retentivo') : '—'}{x.tipo === 'barra' ? ` · ${x.origen ? 'origen' : '—'}` : ''} · {x.reciproco ? 'recíproco' : 'sin recíproco'}</span>
+                                <span className="flex-1">Pilar {i + 1} ({TIPOS.find(([t]) => t === x.tipo)?.[1]}): {x.apoyo ? 'apoyo' : '—'} · {x.retentivo ? (x.tipo === 'barra' ? 'punta' : 'retentivo') : '—'}{x.tipo === 'barra' ? ` · ${x.origen ? 'origen' : '—'} · ${x.placa ? 'placa' : 'sin placa'}` : ''} · {x.reciproco ? 'recíproco' : 'sin recíproco'}</span>
                                 <button onClick={() => { setPilares((ps) => ps.filter((_, j) => j !== i)); setArmazon(null); }} className="h-6 px-2 rounded-md border border-line">Quitar</button>
                             </div>
                         ))}
@@ -256,6 +265,7 @@ export function PantallaEsqueletico() {
                         </div>
                         <div className="flex gap-1.5">
                             <button id="esq-pilar" onClick={() => setMarcando('centro')} className={boton}>Agregar pilar</button>
+                            {marcando === 'placa' && <button id="esq-sin-placa" onClick={() => setMarcando('reciproco')} className="h-8 px-2 rounded-md border border-line">Sin placa</button>}
                             {marcando === 'reciproco' && <button onClick={() => setMarcando(null)} className="h-8 px-2 rounded-md border border-line">Sin recíproco</button>}
                         </div>
                     </div>
@@ -278,7 +288,7 @@ export function PantallaEsqueletico() {
                     <div className="p-3 rounded-xl bg-surface border border-line space-y-3">
                         <div className="font-bold">4 · Medidas</div>
                         <div className="text-muted">Dependen de la aleación y del diente: sin valores por defecto.</div>
-                        {grupos.filter((g) => g.id !== 'barra' || pilares.some((x) => x.tipo === 'barra')).map((g) => (
+                        {grupos.filter((g) => (g.id !== 'barra' && g.id !== 'placa') || pilares.some((x) => x.tipo === 'barra')).map((g) => (
                             <div key={g.id} className="space-y-1.5">
                                 {g.campos.map(({ k, etiqueta, ayuda }) => campo(`esq-${g.id}-${k}`, g.val[k] ?? '', (v) => g.set((c) => ({ ...c, [k]: v })), etiqueta, ayuda))}
                                 <input id={`esq-fuente-${g.id}`} value={fuentes[g.id] ?? ''} placeholder="Fuente (indicaciones de la aleación, literatura…)"
@@ -305,6 +315,7 @@ export function PantallaEsqueletico() {
                             <div key={i}>Pilar {i + 1}: punta en {mm(x.retentivo.socavado_punta_mm)} de socavado
                                 {x.tipo === 'anular' && x.retentivo.abarca_grados != null ? ` · anular, abarca ${Math.round(x.retentivo.abarca_grados)}°` : ''}
                                 {x.tipo === 'barra' ? ` · barra: toca ${mm(x.retentivo.contacto_mm)}, sobre la encía a ${mm(x.retentivo.alivio_min_mm)} lo menos` : ''}
+                                {x.placa ? ` · placa: apoya ${mm(x.placa.apoya_alto_mm, 1)}, separada hasta ${mm(x.placa.separada_max_mm)}` : ''}
                                 {x.reciproco ? ` · recíproco hasta ${mm(x.reciproco.socavado_max_mm)}` : ''} · apoyo {mm(x.apoyo.espesor_centro_mm)}</div>
                         ))}
                         <div>Conector, lo más fino: {mm(armazon.medido.conector.espesor_min_mm)}</div>
