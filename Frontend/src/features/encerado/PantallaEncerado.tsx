@@ -64,6 +64,10 @@ export function PantallaEncerado() {
     const [clicsAla, setClicsAla] = useState<[number, number, number][]>([]);
     /** Qué ala se está marcando (0 o 1), o null. */
     const [marcandoAla, setMarcandoAla] = useState<number | null>(null);
+    /** El contorno de cada ala DIBUJADO A MANO (clic por clic sobre el diente): si está, el ala es lo de adentro, con lo
+     * tallado que llegue al borde; si no, la extensión desde el clic. */
+    const [contornosAla, setContornosAla] = useState<([number, number, number][] | null)[]>([]);
+    const [dibujandoAla, setDibujandoAla] = useState<number | null>(null);
     const [maryland, setMaryland] = useState<Maryland | null>(null);
     useEffect(() => {
         fetch('/coronas/coronas.json').then((r) => (r.ok ? r.json() : Promise.reject()))
@@ -130,6 +134,8 @@ export function PantallaEncerado() {
             conector: conectorPor === 'area' ? { area_mm2: n(my.area), fuente: my.fuenteCon }
                 : { alto_mm: n(my.alto), ancho_mm: n(my.ancho), fuente: my.fuenteCon },
             base_encia: my.base.trim() ? { separacion_mm: n(my.base), fuente: my.fuenteBase } : null,
+            ...(contornosAla.some((k) => (k?.length ?? 0) >= 3)
+                ? { contornos: clicsAla.map((_, i) => ((contornosAla[i]?.length ?? 0) >= 3 ? contornosAla[i] : null)) } : {}),
         });
         setOcupado(null);
         if (!r.ok) { setAviso([r.error]); return; }
@@ -393,6 +399,24 @@ export function PantallaEncerado() {
                                         className="px-2 h-7 rounded-md border border-line">Quitar</button>
                             )}
                         </div>
+                        <div id="maryland-contornos" className="space-y-1">
+                            {clicsAla.map((_, i) => (
+                                <div key={i} className="flex gap-1.5 items-center">
+                                    <button id={`maryland-contorno-${i}`} disabled={!!ocupado}
+                                            onClick={() => { if (dibujandoAla === i) { setDibujandoAla(null); return; } setDibujandoAla(i); setContornosAla((c) => { const n = [...c]; n[i] = []; return n; }); setMarcandoAla(null); setColocando(false); setPincel(null); setMarcandoLM(false); setMaryland(null); }}
+                                            title="Clic por clic alrededor de donde va el ala; lo tallado que llegue al borde entra entero"
+                                            className={`flex-1 h-7 rounded-md border disabled:opacity-50 ${dibujandoAla === i ? 'border-acento text-acento font-bold' : 'border-line'}`}>
+                                        {dibujandoAla === i ? `Dibujando (${contornosAla[i]?.length ?? 0} puntos) · Listo`
+                                            : (contornosAla[i]?.length ?? 0) >= 3 ? `Contorno ${clicsAla.length > 1 ? `del ala ${i + 1} ` : ''}dibujado · volver a dibujar`
+                                            : `Dibujar el contorno${clicsAla.length > 1 ? ` del ala ${i + 1}` : ' del ala'} (opcional)`}
+                                    </button>
+                                    {(contornosAla[i]?.length ?? 0) > 0 && dibujandoAla !== i && (
+                                        <button onClick={() => { setContornosAla((c) => { const n = [...c]; n[i] = null; return n; }); setMaryland(null); }}
+                                                className="px-2 h-7 rounded-md border border-line">Borrar</button>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
                         {([['radio', 'Extensión del ala', 'mm desde el clic'], ['espesor', 'Espesor del ala', 'mm'], ['cemento', 'Cemento', 'mm']] as const).map(([k, et, u]) => (
                             <div key={k} className="flex gap-1.5 items-center">
                                 <span className="text-muted flex-1">{et}</span>
@@ -472,7 +496,8 @@ export function PantallaEncerado() {
                 {arcada ? (
                     <LienzoCAD url={archivoDelMotor(arcada.malla.archivo)} antagonista={antagonista ? archivoDelMotor(antagonista.archivo) : null}
                                pieza={maryland ? archivoDelMotor(maryland.archivo) : encerado?.archivo ? archivoDelMotor(encerado.archivo) : null}
-                               onClic={marcandoAla !== null ? (p) => { const i = marcandoAla; setMarcandoAla(null); setClicsAla((c) => { const n = [...c]; n[i] = p; return n; }); setMaryland(null); } : pincel ? tocar : colocando ? colocar : marcandoLM ? (p) => { setMarcandoLM(false); void encerar({ accion: 'linea_media', punto: p }, 'Corriendo el espejo a la línea media…'); } : null} clicSoloEscaneo={!pincel} />
+                               contornos={contornosAla.filter((k): k is [number, number, number][] => (k?.length ?? 0) >= 2)}
+                               onClic={dibujandoAla !== null ? (p) => { const i = dibujandoAla; setContornosAla((c) => { const n = [...c]; n[i] = [...(n[i] ?? []), p]; return n; }); } : marcandoAla !== null ? (p) => { const i = marcandoAla; setMarcandoAla(null); setClicsAla((c) => { const n = [...c]; n[i] = p; return n; }); setMaryland(null); } : pincel ? tocar : colocando ? colocar : marcandoLM ? (p) => { setMarcandoLM(false); void encerar({ accion: 'linea_media', punto: p }, 'Corriendo el espejo a la línea media…'); } : null} clicSoloEscaneo={!pincel} />
                 ) : (
                     <CasoCAD angosta={false} carpeta={carpeta} onCarpeta={setCarpeta} catalogo={catalogo} error={errorCaso}
                              cargando={leyendo} subiendo={subiendo} abierta={null}

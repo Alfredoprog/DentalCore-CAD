@@ -12,8 +12,8 @@ su sección (contraprueba: la recta del ala al póntico pasa por adentro del cil
 el área suma las paredes del surco (π·9 + 2·(1 + 2)·0,6 = 31,87) y la pieza entra en el surco hasta el fondo − cemento
 (y = −3,45), sin tocar sus paredes + cemento. Contraprueba: sin incluir lo tallado, el área es π·9 − 2 (el surco queda
 afuera) y la pieza no entra.
-3 · Un caso real (Teeth3DS OJKNS9DO, sin el 12, hueco de 5,1 mm), por las operaciones del servidor.
-"""
+1f · El contorno del ala dibujado a mano: un surco que sale del radio entra entero (44,64 mm²); clic afuera, se niega.
+3 · Un caso real (Teeth3DS OJKNS9DO, sin el 12, hueco de 5,1 mm), por las operaciones del servidor."""
 import os
 import sys
 
@@ -174,6 +174,37 @@ pz = np.max(np.abs(Mt.vertices[fuera_surco, 2] - 5.0)) if fuera_surco.any() else
 ok(pared <= 0.45 + 0.03 and pz <= 0.95 + 0.03, "y no toca las paredes del surco + cemento (|x − 1,3| ≤ 0,45, |z − 5| ≤ 0,95)", f"{pared:.3f} · {pz:.3f}")
 ok(rt["aprueba"] and rt["medidas"]["piezas"] == 1, "aprueba: una pieza cerrada", f"{rt['avisos']}")
 ok(abs(rt["medidas"]["cemento_minimo_mm"] - 0.05) <= 0.03, "el cemento se respeta también en el surco (0,05)", f"{rt['medidas']['cemento_minimo_mm']}")
+
+
+# 1f · EL CONTORNO A MANO: un surco (x: 2,2–3,4, z: 4–6, 0,6 hondo) que SALE del radio 3: con el radio no queda encerrado
+# y el ala no lo copia (π·9 menos lo que el surco le saca al disco). Con un contorno dibujado (el rectángulo x: −3 a 3,8,
+# z: 2 a 8 sobre la cara) el ala es ese rectángulo con el surco entero: 6,8·6 − 1,2·2 + (1,2·2 + 2·0,6·2 + 2·1,2·0,6) =
+# 44,64. Contraprueba: el clic afuera del contorno se niega
+surco2 = trimesh.creation.box(extents=[1.2, 1.2, 2.0])
+surco2.apply_translation([2.8, -4.0, 5.0])
+tallado2 = con_losa(caja.difference(surco2))
+cr_, _ = superficie_ala(tallado2.vertices, tallado2.faces, CLIC, 3.0)
+K2 = [[-3.0, -4.0, 2.0], [3.8, -4.0, 2.0], [3.8, -4.0, 8.0], [-3.0, -4.0, 8.0]]
+cc_, _ = superficie_ala(tallado2.vertices, tallado2.faces, CLIC, 3.0, contorno=K2)
+ar_, ac_ = float(tallado2.area_faces[cr_].sum()), float(tallado2.area_faces[cc_].sum())
+cen2 = tallado2.triangles_center
+ok(not np.any((cen2[cr_, 1] > -3.95)), "con el radio, el surco que sale del disco no se copia (ninguna cara del fondo)",
+   f"área {ar_:.2f}")
+ok(abs(ac_ - 44.64) / 44.64 < 0.03 and np.any(cen2[cc_, 1] > -3.45), "con el contorno a mano: el rectángulo con el surco entero (44,64)",
+   f"{ac_:.2f}")
+rk = disenar(tallado2.vertices, tallado2.faces, CLIC, esfera([3.0, -13.0, 5.0]), Ala(3.0, 0.7, 0.05, BANCO), Conector(A, BANCO),
+             contornos=[K2])
+Mk = trimesh.Trimesh(rk["V"], rk["F"])
+en2 = (np.abs(Mk.vertices[:, 0] - 2.8) < 0.5) & (np.abs(Mk.vertices[:, 2] - 5.0) < 1.0) & (Mk.vertices[:, 1] > -3.9)
+ok(abs(rk["medidas"]["alas"][0]["area_adhesion_mm2"] - 44.64) / 44.64 < 0.03 and en2.any()
+   and abs(float(Mk.vertices[en2, 1].max()) - (-3.45)) <= 0.04 and rk["medidas"]["cerrada"],
+   "y la pieza entra en ese surco hasta el fondo − cemento, cerrada",
+   f"área {rk['medidas']['alas'][0]['area_adhesion_mm2']} · y máx {float(Mk.vertices[en2, 1].max()) if en2.any() else None}")
+try:
+    superficie_ala(tallado2.vertices, tallado2.faces, CLIC, 3.0, contorno=[[1.0, -4.0, 2.0], [3.8, -4.0, 2.0], [3.8, -4.0, 8.0], [1.0, -4.0, 8.0]])
+    ok(False, "contraprueba: el clic afuera del contorno se niega")
+except ValueError as e:
+    ok(True, "contraprueba: el clic afuera del contorno se niega", str(e))
 
 # 2 · EL DIENTE REDONDO: cilindro de radio 4 con el póntico en la arcada, a 1 mm. El área de adhesión es la del cilindro a
 # menos de 3 del clic (∬ 4 dφ dz); el ala no sube a la tapa; y el conector de 12 mm² rodea el ángulo del diente: la

@@ -3415,7 +3415,8 @@ def _maryland(estado, a):
     sobre la cara lingual o palatina del vecino, o una lista de dos: una ala en cada vecino), `ala` {radio_mm, espesor_mm,
     cemento_mm, fuente} y `conector` {area_mm2, fuente} o {alto_mm, ancho_mm, fuente} (sección elíptica); `base_encia`
     {separacion_mm, fuente} opcional: antes de armar, la base del póntico se lleva a esa distancia del reborde (negativa =
-    lo comprime: el póntico ovoide), con `puente.adaptar_base`, y se mide con `puente.base_sobre_encia`. Escribe `maryland_<malla>_<fdi>.stl` y `.drc` y devuelve lo medido: área de adhesión, espesor
+    lo comprime: el póntico ovoide), con `puente.adaptar_base`, y se mide con `puente.base_sobre_encia`; `contornos`
+opcional: uno por clic (o null), el borde del ala dibujado a mano sobre el diente. Escribe `maryland_<malla>_<fdi>.stl` y `.drc` y devuelve lo medido: área de adhesión, espesor
     del ala, cemento real, la sección más chica del conector, si es una pieza cerrada."""
     from exportar_draco import codificar
     from exportar_stl import escribir_stl
@@ -3452,7 +3453,8 @@ def _maryland(estado, a):
                     Conector(None if co.get("area_mm2") is None else float(co["area_mm2"]), str(co.get("fuente", "")),
                              alto_mm=None if co.get("alto_mm") is None else float(co["alto_mm"]),
                              ancho_mm=None if co.get("ancho_mm") is None else float(co["ancho_mm"])),
-                    oclusal=None if q.get("marco") is None else np.asarray(q["marco"], float)[:, 2])
+                    oclusal=None if q.get("marco") is None else np.asarray(q["marco"], float)[:, 2],
+                    contornos=a.get("contornos"))
     except KeyError as e:
         return {"aprueba": False, "avisos": [f"falta {e}: el póntico es una pieza del encerado (colocala primero) y el ala "
                                              f"y el conector van con sus medidas."]}

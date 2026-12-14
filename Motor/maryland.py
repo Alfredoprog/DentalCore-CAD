@@ -89,13 +89,22 @@ class Conector:
         return r, r
 
 
-def superficie_ala(V, F, clic, radio_mm, angulo_grados=ANGULO_ALA_GRADOS, incluir_tallado=True):
+#: Con el contorno dibujado a mano, qué cara todavía es del ala: hasta 100° contra la normal del clic (las paredes de
+#: una caja o un surco tallados son verticales, ~90°); lo que mira para atrás (la cara vestibular, ~180°) no. Es de la
+#: herramienta (separar caras de enfrente de las de atrás), no una cota clínica.
+CONTORNO_ANGULO_MAX_GRADOS = 100.0
+
+
+def superficie_ala(V, F, clic, radio_mm, angulo_grados=ANGULO_ALA_GRADOS, incluir_tallado=True, contorno=None):
     """Las caras de la superficie de adhesión: conectadas a la del clic, dentro del radio y sin girar más del ángulo.
     Con `incluir_tallado`, además, lo que el odontólogo talló ADENTRO del contorno del ala (un surco, una caja, un apoyo
     en el cíngulo): sus paredes giran más que el ángulo y quedaban afuera, y el ala dejaba un agujero ahí. Se suma todo
     pedazo de superficie que queda encerrado por el ala (sus caras no tocan otra cosa que el ala, ni un borde abierto del
     escaneo, no salen del radio y quedan hundidos debajo del ala que los rodea): el ala copia lo tallado, como un retenedor copia la preparación. Lo tallado que sale
-    al borde del contorno no queda encerrado y no se suma.
+    al borde del contorno no queda encerrado y no se suma: para eso, `contorno`.
+    `contorno` (n × 3, n ≥ 3, cerrado): el borde del ala DIBUJADO A MANO sobre el diente. Entonces el ala es lo conectado
+    al clic que, mirado por la normal del clic, cae adentro del contorno (sin el radio ni el ángulo: las paredes de lo
+    tallado entran aunque lleguen al borde), salvo lo que mira para atrás (`CONTORNO_ANGULO_MAX_GRADOS`).
     Devuelve (índices de caras, normal de referencia)."""
     import trimesh
     from scipy.sparse import coo_matrix
@@ -110,7 +119,23 @@ def superficie_ala(V, F, clic, radio_mm, angulo_grados=ANGULO_ALA_GRADOS, inclui
         raise ValueError("el clic no cae sobre el escaneo.")
     n0 = (m.face_normals[cerca] * m.area_faces[cerca, None]).sum(0)
     n0 /= np.linalg.norm(n0)
-    ok = (d <= radio_mm) & (m.face_normals @ n0 >= np.cos(np.radians(angulo_grados)))
+    if contorno is not None:
+        from matplotlib.path import Path
+        K = np.asarray(contorno, float)
+        if K.ndim != 2 or K.shape[1] != 3 or len(K) < 3:
+            raise ValueError("el contorno del ala va con tres puntos o más sobre el diente.")
+        u = np.cross(n0, [1.0, 0, 0] if abs(n0[0]) < 0.9 else [0, 1.0, 0])
+        u /= np.linalg.norm(u)
+        w = np.cross(n0, u)
+        plano = lambda X: np.c_[(X - c) @ u, (X - c) @ w]
+        camino = Path(plano(K))
+        if not camino.contains_point(plano(c[None])[0]):
+            raise ValueError("el clic del ala cae fuera del contorno dibujado: va adentro.")
+        radio_mm = float(np.linalg.norm(K - c, axis=1).max()) + 0.5       # lo encerrado no pasa de ahí
+        ok = camino.contains_points(plano(cen)) & (d <= radio_mm) & (
+            m.face_normals @ n0 >= np.cos(np.radians(CONTORNO_ANGULO_MAX_GRADOS)))
+    else:
+        ok = (d <= radio_mm) & (m.face_normals @ n0 >= np.cos(np.radians(angulo_grados)))
     adj = m.face_adjacency
     adj = adj[ok[adj[:, 0]] & ok[adj[:, 1]]]
     n = len(F)
@@ -206,9 +231,10 @@ def eje_conector(pW, pP, va, na, despeje, paso=0.05, arbol=None, elipse=None):
     return P
 
 
-def disenar(V, F, clic, pontico, ala: Ala, conector: Conector, paso=0.05, oclusal=None):
+def disenar(V, F, clic, pontico, ala: Ala, conector: Conector, paso=0.05, oclusal=None, contornos=None):
     """`clic`: un punto sobre la cara lingual del vecino, o una lista de dos (uno por vecino: dos alas). `oclusal`: la
-    dirección oclusal (la del encerado); con ella el ala se mira de frente en horizontal (sin ella, por su normal)."""
+    dirección oclusal (la del encerado); con ella el ala se mira de frente en horizontal (sin ella, por su normal).
+    `contornos`: uno por clic (o None), el borde del ala dibujado a mano (ver `superficie_ala`)."""
     import trimesh
     from scipy import ndimage
     from scipy.spatial import cKDTree
@@ -238,9 +264,12 @@ def disenar(V, F, clic, pontico, ala: Ala, conector: Conector, paso=0.05, oclusa
     mp = np.vstack([Vp, trimesh.sample.sample_surface(pm, 4 * int(min(400_000, pm.area / paso ** 2)), seed=0)[0]])
     arbol_p = cKDTree(mp)
 
+    contornos = [None] * len(clics) if contornos is None else list(contornos)
+    if len(contornos) != len(clics):
+        raise ValueError("va un contorno por ala (o ninguno).")
     alas = []
-    for c in clics:
-        caras, n0 = superficie_ala(V, F, c, ala.radio_mm)
+    for c, k_ in zip(clics, contornos):
+        caras, n0 = superficie_ala(V, F, c, ala.radio_mm, contorno=k_)
         parche = arco.submesh([caras], append=True)
         area = float(parche.area)
         # muestras densas de la superficie, con su normal y si están junto al borde
