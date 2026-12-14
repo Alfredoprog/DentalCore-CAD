@@ -207,24 +207,34 @@ def _agujas(V, F):
     return int((q < 0.1).sum())
 
 
-_por_forma = {f["id"]: sum(_agujas(*cargar(p, cc.carpeta_forma(f["id"]))) for p in todas)
+_por_forma = {f["id"]: sum(_agujas(*cargar(p, cc.carpeta_forma(f["id"])))
+                           for p in sorted(piezas_disponibles(cc.carpeta_forma(f["id"]))))
               for f in man.get("formas", [])} or {"única": sum(_agujas(*cargar(p)) for p in todas)}
 ok(max(_por_forma.values()) <= 32 and _agujas(np.array([[0, 0, 0], [10, 0, 0], [5, 0.05, 0]], float), np.array([[0, 1, 2]])) == 1,
    "las coronas no tienen agujas (triángulos de calidad < 0,1), y la cuenta sí ve una", str(_por_forma))
 # LAS FORMAS: la misma pieza con otro contorno, cada una completa; una forma que no está se rechaza
 formas = man.get("formas", [])
 carpetas = [cc.carpeta_forma(f["id"]) for f in formas[1:]]
-completas = all(piezas_disponibles(c) == hay for c in carpetas)
+# completas: las 32, o las 28 sin terceros molares (la Natural: los maestros de Dundee no los traen)
+terceros = {18, 28, 38, 48}
+completas = all(set(piezas_disponibles(c)) in (set(hay), set(hay) - terceros) for c in carpetas)
 distintas = len({tuple(json.load(open(os.path.join(c, "coronas.json")))["coronas"][0]["caja_mm"])
                  for c in [cc.BIBLIOTECA, *carpetas]}) == len(formas)
 ok(len(formas) >= 2 and cc.carpeta_forma(None) == cc.BIBLIOTECA and completas and distintas,
-   "las formas: cada una con las 32 piezas, y el 11 de cada una distinto (no son copias de la de siempre)",
+   "las formas: cada una con las 32 piezas (o las 28 sin terceros molares), y el 11 de cada una distinto",
    f"{len(formas)} formas")
 try:
     cc.carpeta_forma("no-existe")
     ok(False, "una forma que no está tendría que rechazarse")
 except ValueError as e:
     ok("no tiene la forma" in str(e), "contraprueba: una forma que no está se rechaza en vez de usar la de siempre")
+_sin3 = [f["id"] for f, c in zip(formas[1:], carpetas) if set(piezas_disponibles(c)) == set(hay) - terceros]
+if _sin3:
+    try:
+        cargar(18, cc.carpeta_forma(_sin3[0]))
+        ok(False, f"la forma {_sin3[0]} no tiene el 18: tendría que negarse")
+    except FileNotFoundError as e:
+        ok("NO se sustituye" in str(e), f"contraprueba: en la forma {_sin3[0]} el 18 se niega, no se sustituye por el 17")
 # y se coloca como una superior: en un margen de su propio cuello, con la oclusal y el vestibular declarados
 V36, F36 = cargar(36)
 r36 = colocar(36, margen_para(V36), direccion_oclusal=[0, 0, 1], vestibular=[0, -1, 0])

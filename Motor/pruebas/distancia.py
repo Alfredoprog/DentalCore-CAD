@@ -146,6 +146,25 @@ ok(np.abs(zc[ambos] - zr[ambos]).max() < 1e-6 and dif.sum() <= 1e-4 * len(G),
    f"máx {np.abs(zc[ambos] - zr[ambos]).max():.1e} mm, {dif.sum()} columnas que uno toca y el otro no")
 ok(t_c * 2 < t_r, "más de 2 veces más rápido que los rayos verticales (con el eje inclinado, 400 veces)", f"{t_c:.2f} s contra {t_r:.2f} s")
 
+# una clase de pocos triángulos grandes: una media esfera fina tapada por un abanico (la tapa del corte de una corona).
+# Los puntos SOBRE la tapa están a 0; antes, con el tope del baricentro más cercano (que es uno chico del borde), los
+# triángulos de la tapa —baricentro lejos— no se miraban y daba hasta el radio
+esf = trimesh.creation.icosphere(subdivisions=5, radius=5.0)
+arriba = esf.vertices[:, 2] >= -1e-9
+borde = esf.vertices[np.abs(esf.vertices[:, 2]) < 1e-9]
+import manifold3d as mf  # noqa: E402
+medio = mf.Manifold(mf.Mesh(vert_properties=np.asarray(esf.vertices, np.float32), tri_verts=np.asarray(esf.faces, np.uint32)))
+mm_ = medio.trim_by_plane([0.0, 0.0, 1.0], 0.0).to_mesh()
+tapa = trimesh.Trimesh(np.asarray(mm_.vert_properties)[:, :3].astype(float), np.asarray(mm_.tri_verts), process=True)
+rng_ = np.random.default_rng(3)
+ang, rad = rng_.uniform(0, 2 * np.pi, 400), 4.5 * np.sqrt(rng_.uniform(0, 1, 400))
+sobre = np.c_[rad * np.cos(ang), rad * np.sin(ang), np.zeros(400)]
+_, dt_, _ = ds.mas_cercano(tapa, sobre)
+_, dref, _ = trimesh.proximity.closest_point(tapa, sobre)
+ok(np.abs(dt_ - dref).max() < 1e-9 and dt_.max() < 1e-6,
+   "puntos sobre la tapa de un corte (pocos triángulos grandes): a 0, igual que trimesh",
+   f"máx {dt_.max():.2e} (trimesh {dref.max():.2e}) · {len(tapa.faces)} triángulos")
+
 # entrada como (V, F) y vacía
 _, d2, _ = ds.mas_cercano((cubo.vertices, cubo.faces), P)
 ok(np.allclose(d2, d), "acepta (V, F) además de un Trimesh")

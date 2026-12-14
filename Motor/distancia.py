@@ -86,6 +86,11 @@ def _en_grupo(V, F, P, sel, arbol, c, r, hasta, cota):
             # de tope, la exacta, que poda y sale barata; con `hasta`, el tope es hasta + ρ máx (más lejos no importa)
             if np.isfinite(hasta):
                 tope = np.full(len(ip), hasta + rmax)
+            elif k == n:
+                # la clase entera entra en la cuenta exacta y después no hay bola: sin tope. Con el tope del baricentro
+                # más cercano, un triángulo grande con el baricentro lejos quedaba afuera aunque el punto estuviera
+                # ENCIMA (la tapa del corte de una corona: 1,4 mm en vez de 0, 14/12)
+                tope = np.full(len(ip), np.inf)
             else:
                 da, _ = arbol.query(P[ip], k=1, eps=1.0)
                 # el tope redondeado para arriba a una potencia de 2^¼: pocas consultas por tanda, a lo sumo 19 % más floja

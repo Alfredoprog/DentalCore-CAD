@@ -5,7 +5,8 @@ Lo que se comprueba: las 28 cerradas después de Draco; el ancho mesiodistal y e
 (antes de simplificar); el error del simplificado; el lado derecho espejo exacto del izquierdo; y la ORIENTACIÓN por
 anatomía, no por parecido con otra biblioteca: en el primer premolar superior la depresión del tercio cervical está
 del lado mesial y la punta de la cúspide vestibular corrida a distal (Wheeler), y en el central superior la cara
-vestibular es la convexa. Sin los maestros en datasets no corre (son datos, no van al repo).
+vestibular es la convexa. Sin los maestros en datasets no corre (son datos, no van al repo). Simplifica con pymeshlab:
+corre con el entorno que arma la biblioteca (`datasets/biblioteca_propia/.venv312`), no con el del Motor.
 """
 import json
 import os
@@ -66,7 +67,9 @@ def hundido(cr, frac, eje, lado):
     hh = np.r_[h, h[:1]]
     c = P.mean(0)
     sel = (P[:, eje] - c[eje]) * lado > 0.3 * np.ptp(P[:, eje]) / 2
-    d = np.min([np.abs(np.cross(hh[i + 1] - hh[i], P[sel] - hh[i])) / np.linalg.norm(hh[i + 1] - hh[i])
+    def cruz(a, b):
+        return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+    d = np.min([np.abs(cruz(hh[i + 1] - hh[i], P[sel] - hh[i])) / np.linalg.norm(hh[i + 1] - hh[i])
                 for i in range(len(h))], axis=0)
     return float(d.max())
 

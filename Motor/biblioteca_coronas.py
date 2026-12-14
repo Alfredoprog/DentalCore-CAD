@@ -30,6 +30,13 @@ la de siempre (`Frontend/public/coronas/`) y las demás van en `formas/V2 … V9
 Cada corona se simplifica a 10.000 caras (error ≤ 0,021 mm contra su pieza subdividida, medido exacto en las 288) y
 sale con su giro y sus contactos medidos en la pose de la pieza en su arcada (`arcada.json` del juego LXT).
 
+LA FORMA «NATURAL» (14/12/2026): 28 piezas (sin terceros molares) desde los 14 maestros con raíz de la University of
+Dundee (CC BY 4.0, el crédito se muestra en la pantalla). Cada maestro viene montado en su arcada, inclinado hasta 21°:
+`corona_natural` lo lleva al eje del propio diente, lo escala para que el ancho mesiodistal sea el de Wheeler y lo
+corta perpendicular a ese eje al alto de corona de Wheeler; el otro lado es su espejo. Los maestros no se suben: viven
+en `datasets/biblioteca_natural_dundee`. Se arma con `python biblioteca_coronas.py natural <maestros>` en el entorno
+que tiene pymeshlab (`datasets/biblioteca_propia/.venv312`); prueba en `pruebas/biblioteca_natural.py`.
+
 El marco es el de siempre: **+X mesial, +Z oclusal**; el vestibular es +Y en el cuadrante 1 y −Y en el 2
 (`colocar_corona.mesial_en_y`). Son sólidos cerrados.
 
@@ -435,6 +442,10 @@ def _maestros_dundee(carpeta: str) -> dict:
     return out
 
 
+#: Cuánto suben los vértices de la pared que el corte deja a menos de esto del plano (ver `corona_natural`).
+FRANJA_MM = 0.02
+
+
 def corona_natural(m: trimesh.Trimesh, fdi: int, centros: dict, eje: str = "diente") -> tuple[trimesh.Trimesh, dict]:
     """La corona de un maestro de Dundee en el marco de la biblioteca (+X mesial, +Z oclusal, vestibular ±Y según el
     cuadrante), escalada a lo ancho mesiodistal de Wheeler y cortada perpendicular a SU eje (no al de la arcada) al alto
@@ -479,12 +490,58 @@ def corona_natural(m: trimesh.Trimesh, fdi: int, centros: dict, eje: str = "dien
         raise ValueError(f"la corona {fdi} no quedó cerrada después del corte.")
     if cr.volume < 0:
         cr.invert()
+    # la franja de la pared pegada al corte: el plano pasa a milésimas de algunos vértices y deja triángulos de 0,007 mm
+    # de alto (agujas que ni el remallado ni el simplificado sacan, 21, 32, 34). Esos vértices suben a FRANJA_MM del
+    # corte: la anatomía se mueve a lo sumo eso, en el borde cervical
+    V = cr.vertices.copy()
+    z0 = V[:, 2].min()
+    franja = (V[:, 2] > z0 + 1e-6) & (V[:, 2] < z0 + FRANJA_MM)
+    V[franja, 2] = z0 + FRANJA_MM
+    cr = trimesh.Trimesh(V, cr.faces, process=True)
     cr.apply_translation(-cr.vertices.mean(0))
     med = {"maestro_largo_mm": round(float(np.ptp(L[:, 2])), 2), "wheeler_largo_mm": largo_w,
            "md_mm": round(float(np.ptp(cr.vertices[:, 0])), 2), "alto_mm": round(float(np.ptp(cr.vertices[:, 2])), 2),
            "vl_mm": round(float(np.ptp(cr.vertices[:, 1])), 2), "inclinacion_en_su_arcada_grados":
-           round(float(np.degrees(np.arccos(abs(largo[1])))), 1), "eje": eje, "escala": round(float(s), 4)}
+           round(float(np.degrees(np.arccos(abs(largo[1])))), 1), "eje": eje, "escala": round(float(s), 4),
+           "franja_vertices_subidos": int(franja.sum())}
     return cr, med
+
+
+def _parejos(m: trimesh.Trimesh, lado_mm: float = 0.15) -> trimesh.Trimesh:
+    """Remallado isótropo (pymeshlab) de la tapa antes de simplificar: el corte deja la tapa cervical como un abanico de
+    astillas de varios mm que el colapso con umbral de calidad no puede limpiar sin deformar (más de 100 agujas en cada
+    molar). Con lados parejos de `lado_mm` el simplificado sale sin agujas. Sólo la tapa: el borde del corte queda fijo
+    (por eso la franja de `corona_natural`). Si no queda cerrada, la de entrada."""
+    import pymeshlab
+    ms = pymeshlab.MeshSet()
+    ms.add_mesh(pymeshlab.Mesh(np.asarray(m.vertices, float), np.asarray(m.faces)))
+    ms.compute_selection_by_condition_per_face(condselect="fnz < -0.999")   # la tapa: las caras que miran a −Z
+    ms.meshing_isotropic_explicit_remeshing(targetlen=pymeshlab.PureValue(lado_mm), iterations=4, featuredeg=30,
+                                            selectedonly=True)
+    # junto al borde de lo remallado queda alguna astilla: en lo plano, volteo de aristas a Delaunay
+    ms.meshing_edge_flip_by_planar_optimization(planartype="delaunay", pthreshold=1.0)
+    r = ms.current_mesh()
+    t = trimesh.Trimesh(r.vertex_matrix(), r.face_matrix(), process=True)
+    return t if t.is_watertight and t.is_winding_consistent else trimesh.Trimesh(m.vertices, m.faces, process=True)
+
+
+def _voltear(m: trimesh.Trimesh) -> trimesh.Trimesh:
+    """Volteo de aristas a Delaunay sólo donde las dos caras están en un plano (1°): no cambia la forma. Después del
+    simplificado, para las astillas que deja en la tapa: cuáles quedan depende de los empates del colapso, que pymeshlab
+    resuelve distinto según lo que se procesó antes en el mismo proceso (32: 0 agujas sola, 2 después de las otras)."""
+    import pymeshlab
+    ms = pymeshlab.MeshSet()
+    ms.add_mesh(pymeshlab.Mesh(np.asarray(m.vertices, float), np.asarray(m.faces)))
+    ms.meshing_edge_flip_by_planar_optimization(planartype="delaunay", pthreshold=1.0)
+    r = ms.current_mesh()
+    t = trimesh.Trimesh(r.vertex_matrix(), r.face_matrix(), process=True)
+    return t if t.is_watertight and t.is_winding_consistent else m
+
+
+def _aparta(a: trimesh.Trimesh, b: trimesh.Trimesh) -> float:
+    """Lo más que se apartan dos superficies, en los dos sentidos (vértices de una contra la otra)."""
+    from distancia import mas_cercano
+    return float(max(mas_cercano(a, b.vertices)[1].max(), mas_cercano(b, a.vertices)[1].max()))
 
 
 def construir_natural(maestros: str, destino: str, caras: int = 10000) -> dict:
@@ -499,17 +556,23 @@ def construir_natural(maestros: str, destino: str, caras: int = 10000) -> dict:
     entradas = []
     for f, m in sorted(ms.items()):
         cr, med = corona_natural(m, f, centros)
-        espejo = trimesh.Trimesh(cr.vertices * [1, -1, 1], cr.faces[:, ::-1], process=False)
-        for fdi, pieza in ((f, cr), (f - 10 if f < 30 else f + 10, espejo)):
-            s_ = estanca_simplificada(trimesh.Trimesh(pieza.vertices, pieza.faces, process=True), caras)
+        s0 = _voltear(estanca_simplificada(_parejos(cr), caras))     # una vez; el otro lado es su espejo exacto
+        if agujas(s0.vertices, s0.faces) or _aparta(s0, cr) > 0.02:
+            raise ValueError(f"la corona {f}: el simplificado deja agujas o se aparta más de 0,02 mm de la cortada.")
+        for fdi, pieza, s_ in ((f, cr, s0), (f - 10 if f < 30 else f + 10,
+                               trimesh.Trimesh(cr.vertices * [1, -1, 1], cr.faces[:, ::-1], process=False),
+                               trimesh.Trimesh(s0.vertices * [1, -1, 1], s0.faces[:, ::-1], process=False))):
             v32, f32 = np.asarray(s_.vertices, np.float32), np.asarray(s_.faces, np.int32)
             for minimo in (10, 12, 14, 16):
                 comp = codificar(v32, f32, tolerancia_mm=0.10, bits_candidatos=tuple(b for b in (10, 11, 12, 14, 16) if b >= minimo))
                 dd = DracoPy.decode(comp.datos)
-                if trimesh.Trimesh(np.asarray(dd.points, float), np.asarray(dd.faces), process=True).is_watertight:
+                # cerrada y sin agujas: la cuantización de 10 bits junta vértices de triángulos chicos y deja alguna
+                # (22, 31 y 41: de 1 a 3)
+                if (trimesh.Trimesh(np.asarray(dd.points, float), np.asarray(dd.faces), process=True).is_watertight
+                        and agujas(dd.points, np.asarray(dd.faces).reshape(-1, 3)) == 0):
                     break
             else:
-                raise ValueError(f"la corona {fdi} no queda estanca ni con 16 bits.")
+                raise ValueError(f"la corona {fdi} no queda estanca y sin agujas ni con 16 bits.")
             err = error_exacto(pieza.vertices, pieza.faces, comp.datos)
             with open(os.path.join(destino, f"corona_{fdi}.drc"), "wb") as fh:
                 fh.write(comp.datos)

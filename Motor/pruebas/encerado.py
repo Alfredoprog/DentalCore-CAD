@@ -290,6 +290,36 @@ if casos:
        and abs(serie[3]["tronera_mm"] - serie[2]["tronera_mm"] - 1.0) < 0.05,
        "banco 001: separando 11 y 21 lo que se pisan baja, y la tronera crece lo que se separaron (1,0)",
        " · ".join(f"{c['se_pisan_mm']}/{c['tronera_mm']}" for c in serie))
+    # la forma Natural (los maestros de Dundee): el 11 colocado en la punta del 11 real queda orientado como el de la
+    # forma de siempre en el mismo clic; girado 180° en su eje (vestibular hacia palatino) se aparta más. Contra el 11
+    # real la distancia no sirve: la colocación por clic deja ~1,7 mm de mediana con cualquiera de las dos
+    from scipy.spatial import cKDTree  # noqa: E402
+    from colocar_corona import carpeta_forma  # noqa: E402
+    try:
+        nat = carpeta_forma("natural")
+    except ValueError:
+        nat = None
+    if nat:
+        pn = colocar(11, punta, n, g, nat)
+        pv = colocar(11, punta, n, g)
+        Pm = np.asarray(pn["marco"], float)
+        c_ = pn["V"].mean(0)
+        R180 = trimesh.transformations.rotation_matrix(np.pi, Pm[:, 2])[:3, :3]
+        girada = (pn["V"] - c_) @ R180.T + c_
+
+        def chamfer(A, B):
+            A, B = A - A.mean(0), B - B.mean(0)
+            return 0.5 * float(cKDTree(B).query(A)[0].mean() + cKDTree(A).query(B)[0].mean())
+        d_ = [chamfer(pn["V"], pv["V"]), chamfer(girada, pv["V"])]
+        ok(d_[0] < d_[1] - 0.02, "banco 001: el 11 de la forma Natural queda orientado como el de siempre en el mismo clic",
+           f"{d_[0]:.3f} mm contra {d_[1]:.3f} girado 180°")
+        pz = {11: pn}
+        pz[21] = espejar(pn, T, 11)
+        lados = [sorted(np.linalg.svd(P_["V"] - P_["V"].mean(0), compute_uv=False)) for P_ in (pn, pz[21])]
+        ok(np.allclose(lados[0], lados[1], rtol=1e-6),
+           "banco 001: el 21 de la forma Natural por el espejo de la arcada es el 11 reflejado (mismo tamaño)")
+    else:
+        print("(sin la forma Natural instalada: salteada)")
     # la línea media marcada en el contacto 11-21: en 002 (línea media corrida) el 11 espejado cae sobre el 21; en los
     # simétricos no empeora
     lm = []
