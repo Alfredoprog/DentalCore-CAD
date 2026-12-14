@@ -568,6 +568,8 @@ export interface ProtesisBase {
     piezas: { fdi: number; encia_sobre_el_cuello_mm: number; sube_sobre_el_diente_mm: number; al_reborde_mm: number; eminencia_mm?: number | null }[];
     /** con el festoneado: cuánto sube cada papila sobre la línea de la encía y a qué altura se tocan los dientes */
     papilas: { entre: number[]; sube_mm: number; contacto_mm: number }[];
+    /** con `depresion_mm`: por tronera («17-16»), cuánto se hunde sobre su línea y cuánta base queda debajo del fondo */
+    depresiones: Record<string, { hunde_mm: number | null; base_debajo_mm: number }>;
     post_dam: { largo_mm: number; profundidad_max_mm: number; entra_mm: { min: number; mediana: number; max: number } } | null;
     alivios: { area_mm2: number; separacion_mm: { min: number; mediana: number; pedido: number } | null }[];
 }
@@ -602,6 +604,8 @@ export interface EnciaPuente {
         apoya_mm2: number; pedazos: number; troneras: number[][];
         /** con el festoneado: cuánto sube cada papila sobre la línea de la encía y a qué altura se tocan los dientes */
         papilas: { entre: number[]; sube_mm: number; contacto_mm: number }[];
+        /** con `depresion_mm`: por tronera («11-21»), cuánto se hunde sobre su línea */
+        depresiones: Record<string, number | null>;
     };
 }
 

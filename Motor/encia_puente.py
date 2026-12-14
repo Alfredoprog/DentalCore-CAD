@@ -30,7 +30,13 @@ su fuente: dependen de la línea de la sonrisa, del material y de cómo se va a 
    Va antes del festoneado y de la separación: los dos lo recortan como al resto. La dirección vestibular es la del marco
    de cada pieza (el encerado y el montaje la traen).
 
-Lo que NO hace: las depresiones entre las raíces, la cara de abajo convexa para el hilo dental (copia el reborde a la
+7. Las **depresiones entre las raíces** (con `depresion_mm`): en la tronera vestibular de cada par de vecinas, un
+   canal de sección circular a lo largo de la raíz (radio: un cuarto de la distancia entre los centros de los dos
+   cuellos, así no llega a las eminencias) que se hunde `depresion_mm` adentro de la cara que había, medido sobre la
+   línea de la tronera, con el mismo perfil 4t(1−t): nada en la línea de la encía ni en el reborde. Va después de las
+   eminencias y antes del festoneado.
+
+Lo que NO hace: la cara de abajo convexa para el hilo dental (copia el reborde a la
 separación) ni la línea de transición escondida bajo el labio. Ver docs/general-deuda.md.
 """
 from __future__ import annotations
@@ -58,6 +64,7 @@ class CotasEncia:
     fuente: str
     papila_mm: float = 0.0      # 0 = la línea recta de antes; > 0, el festoneado
     eminencia_mm: float = 0.0   # 0 = sin eminencias; > 0, cuánto sobresale cada raíz por vestibular
+    depresion_mm: float = 0.0   # 0 = sin depresiones; > 0, cuánto se hunde la tronera vestibular entre dos raíces
 
     def verificar(self) -> None:
         f = (self.fuente or "").strip()
@@ -72,6 +79,8 @@ class CotasEncia:
             raise ValueError(f"papila de {self.papila_mm} mm: fuera de rango (0,5 a 5).")
         if self.eminencia_mm and not (np.isfinite(self.eminencia_mm) and 0.2 <= self.eminencia_mm <= 3.0):
             raise ValueError(f"eminencia de {self.eminencia_mm} mm: fuera de rango (0,2 a 3).")
+        if self.depresion_mm and not (np.isfinite(self.depresion_mm) and 0.2 <= self.depresion_mm <= 2.0):
+            raise ValueError(f"depresión de {self.depresion_mm} mm: fuera de rango (0,2 a 2).")
 
 
 def _lugar(fdi: int) -> tuple[int, int]:
@@ -218,6 +227,81 @@ def eminencia(Vp, R, v, z_arriba: float, z_abajo: float, sobresale_mm: float, an
     return np.asarray(hull.vertices), np.asarray(hull.faces)
 
 
+def tronera_vestibular(pa: dict, pb: dict, R):
+    """La tronera vestibular entre dos vecinas, en el marco R: el punto en planta (el medio de las caras vestibulares de
+    los dos cuellos), la dirección vestibular ahí (la suma de las dos), el radio del canal (un cuarto de la distancia
+    entre los centros de los cuellos) y la altura del cuello más bajo."""
+    out = []
+    for pz in (pa, pb):
+        Lp = np.asarray(pz["V"], float) @ R.T
+        cu = Lp[Lp[:, 2] <= Lp[:, 2].min() + 1.0]
+        c = cu[:, :2].mean(0)
+        vl = (R @ vestibular(pz, R))[:2]
+        out.append((c, vl, c + vl * float(((cu[:, :2] - c) @ vl).max()), float(Lp[:, 2].min())))
+    (ca, va, pa_, ha), (cb, vb, pb_, hb) = out
+    v = va + vb
+    return (pa_ + pb_) / 2, v / np.linalg.norm(v), float(np.linalg.norm(ca - cb)) / 4, min(ha, hb)
+
+
+def cara_por_vestibular(Ve, Fe, R, c, v, zs) -> np.ndarray:
+    """Hasta dónde llega la malla (Ve, Fe) por vestibular sobre la recta vertical que pasa por `c` (planta del marco R),
+    en cada altura `zs`: la distancia desde `c` a lo largo de `v` del cruce más vestibular (−inf si no hay malla)."""
+    from distancia import lo_mas_alto
+    e3 = R.T @ np.r_[v, 0.0]                          # vestibular, en el mundo
+    e2 = R[2]                                         # la vertical de la arcada
+    e1 = np.cross(e2, e3)
+    R2 = np.vstack([e1, e2, e3])
+    P = np.c_[np.tile(c, (len(zs), 1)), zs] @ R       # los puntos de la recta, en el mundo
+    alto = lo_mas_alto(Ve, Fe, R2, np.c_[P @ e1, P @ e2])
+    return alto - float(np.r_[c, 0.0] @ R @ e3)
+
+
+def alturas_de_la_tronera(Ve, Fe, R, c, v, radio: float, z_arriba: float, z_abajo: float, anillos: int = 13):
+    """Las alturas del canal y la cara de antes en cada una (`cara_por_vestibular`): de `z_abajo` hacia arriba mientras
+    haya encía o base en la tronera (a menos de `radio` detrás del punto de la tronera; más atrás es el otro lado de la
+    arcada, o nada), hasta `z_arriba`. Sin papila, la tronera de la base de una prótesis queda abierta arriba de los
+    cuellos y el canal empieza más abajo. Devuelve (zs, bs) o None si quedan menos de 0,5 mm."""
+    fino = np.arange(z_abajo, z_arriba, np.sign(z_arriba - z_abajo) * 0.1)
+    b = cara_por_vestibular(Ve, Fe, R, c, v, fino)
+    malo = ~(b > -radio)
+    hasta = fino[np.argmax(malo) - 1] if malo.any() else z_arriba
+    if malo.any() and np.argmax(malo) == 0 or abs(hasta - z_abajo) < 0.5:
+        return None
+    zs = np.linspace(hasta, z_abajo, anillos)
+    bs = cara_por_vestibular(Ve, Fe, R, c, v, zs)
+    return (zs, bs) if (bs > -radio).all() else None
+
+
+def canal(c, v, radio: float, zs, bs, hunde_mm: float, R, lados: int = 32):
+    """El sólido que se resta para la depresión entre dos raíces (en el mundo): un tubo de sección circular de `radio`
+    a lo largo de la tronera, con su punto más hondo `hunde_mm`·4t(1−t) adentro de la cara de antes (`bs`, de
+    `cara_por_vestibular`, en cada altura `zs`; t de 0 en la primera a 1 en la última). Anillos de la misma cantidad de
+    puntos unidos de a cuadriláteros y tapados en las puntas: cerrado."""
+    import trimesh
+    m = np.array([-v[1], v[0]])
+    th = np.linspace(0, 2 * np.pi, lados, endpoint=False)
+    n = len(zs)
+    P = []
+    for i, (z, b) in enumerate(zip(zs, bs)):
+        t = i / (n - 1)
+        centro = c + v * (b - hunde_mm * 4 * t * (1 - t) + radio)
+        xy = centro + np.outer(radio * np.cos(th), v) + np.outer(radio * np.sin(th), m)
+        P.append(np.c_[xy, np.full(lados, z)])
+    P = np.vstack(P + [np.r_[P[0][:, :2].mean(0), zs[0]][None], np.r_[P[-1][:, :2].mean(0), zs[-1]][None]])
+    F = []
+    for i in range(n - 1):
+        for k in range(lados):
+            a, b_ = i * lados + k, i * lados + (k + 1) % lados
+            F += [[a, b_, b_ + lados], [a, b_ + lados, a + lados]]
+    arriba, abajo = n * lados, n * lados + 1
+    for k in range(lados):
+        F += [[arriba, (k + 1) % lados, k], [abajo, (n - 1) * lados + k, (n - 1) * lados + (k + 1) % lados]]
+    t_ = trimesh.Trimesh(P @ R, np.asarray(F), process=True)
+    if t_.volume < 0:
+        t_.invert()
+    return np.asarray(t_.vertices), np.asarray(t_.faces)
+
+
 def medir_eminencia(Le, Lp, vl, z_arriba: float, z_abajo: float) -> float | None:
     """Cuánto sobresale la encía `Le` (en el marco R) por vestibular de la cara del cuello del diente `Lp`, a mitad de
     camino entre la línea de la encía y el reborde, sobre la línea del medio del diente."""
@@ -315,6 +399,22 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
                 encia = encia + _solido(*em)
                 raices[int(fdi)] = (vl, z_arriba, z_abajo)
 
+    troneras = {}
+    if cotas.depresion_mm:
+        Ve0, Fe0 = _malla(encia)
+        for a, b in pares:
+            c, v, radio, h0 = tronera_vestibular(piezas[a], piezas[b], R)
+            bajo = arbol.query_ball_point(c, 1.5)
+            if not bajo:
+                raise ValueError(f"debajo de la tronera {a}-{b} no hay reborde escaneado para la depresión.")
+            zb = alturas_de_la_tronera(Ve0, Fe0, R, c, v, radio, h0 + cotas.cubre_mm,
+                                       float(L[bajo, 2].max()) + cotas.separacion_mm)
+            if zb is None:
+                continue
+            zs, bs = zb
+            encia = encia - _solido(*canal(c, v, radio, zs, bs, cotas.depresion_mm, R))
+            troneras[(int(a), int(b))] = (c, v, zs, bs)
+
     fest = festoneado(piezas, R, cotas.cubre_mm + cotas.papila_mm)
     if cotas.papila_mm:
         todo = np.vstack(capsulas)
@@ -394,6 +494,15 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
                 avisos.append(f"en la {fdi} la eminencia sobresale {0 if e is None else e:.2f} mm, menos que lo pedido "
                               f"({cotas.eminencia_mm:g} mm): el reborde está muy cerca de la línea de la encía o el "
                               f"festoneado se la come.".replace(".", ",", 1).replace(f"{cotas.eminencia_mm:g}", f"{cotas.eminencia_mm:g}".replace(".", ",")))
+    depresiones = {}
+    for (a, b), (c, v, zs, bs) in troneras.items():
+        i = len(zs) // 2
+        ahora = float(cara_por_vestibular(Ve, Fe, R, c, v, zs[i:i + 1])[0])
+        hunde = float(bs[i] - ahora) if np.isfinite(ahora) else None
+        depresiones[f"{a}-{b}"] = None if hunde is None else round(hunde, 3)
+        if hunde is None or abs(hunde - cotas.depresion_mm) > 0.15:
+            avisos.append(f"entre la {a} y la {b} la depresión se hunde {0 if hunde is None else hunde:.2f} mm, no lo "
+                          f"pedido ({cotas.depresion_mm:g} mm): el festoneado o el reborde la cortan.".replace(".", ","))
     papilas = []
     if cotas.papila_mm:
         papilas, av = medir_papilas(fest, np.asarray(me.vertices) @ R.T, cotas.cubre_mm, cotas.papila_mm)
@@ -407,5 +516,5 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
             "volumen_mm3": round(float(me.volume), 1) if me.is_watertight else None,
             "medido": {"piezas": medido, "separacion": separacion, "apoya_mm2": round(apoya, 1),
                        "pedazos": len(pedazos), "troneras": [[int(a), int(b)] for a, b in pares],
-                       "papilas": papilas},
+                       "papilas": papilas, "depresiones": depresiones},
             "cotas": cotas}

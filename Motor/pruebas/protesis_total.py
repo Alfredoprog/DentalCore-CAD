@@ -342,6 +342,30 @@ sole = max((pt._solido(be_["vertices"], be_["caras"], "base") ^ pt._solido(P[f][
 ok(sole < 0.05 and be_["volumen_mm3"] > b["volumen_mm3"] + 5 and abs(be_["espesor"]["min_mm"] - b["espesor"]["min_mm"]) < 0.05,
    "eminencias: los alvéolos siguen limpios, la base crece y el espesor sobre el reborde no cambia",
    f"solape {sole:.4f} · {b['volumen_mm3']:.0f} → {be_['volumen_mm3']:.0f} mm³")
+# depresiones de 0,5 entre las raíces, con las eminencias: cada tronera vestibular se hunde 0,5 sobre su línea (medido en
+# la base terminada contra la cara de antes), debajo queda más que el mínimo, los alvéolos siguen limpios, la base pierde
+# volumen contra la de sólo eminencias y las eminencias no cambian
+cbd = pt.CotasBase(espesor_mm=2.0, espesor_minimo_mm=1.5, alivio_mm=0.0, encia_cervical_mm=1.5, fuente=FU, eminencia_mm=1.0,
+                   depresion_mm=0.5)
+bd = pt.disenar_base(Vs, Fs, eje, bp, cbd, P, n, paso_mm=0.3)
+dep = bd["depresiones"]
+ok(bd["estanca"] and bd["aprueba"] and len(dep) == len(P) - 1
+   and all(d["hunde_mm"] is not None and abs(d["hunde_mm"] - 0.5) < 0.05 and d["base_debajo_mm"] >= 1.5 for d in dep.values()),
+   "base con depresiones: estanca, aprueba, las 13 troneras se hunden 0,5 y debajo queda más que el mínimo",
+   f"{ {k: (d['hunde_mm'], d['base_debajo_mm']) for k, d in dep.items()} } · {bd['avisos']}")
+sold = max((pt._solido(bd["vertices"], bd["caras"], "base") ^ pt._solido(P[f]["V"], P[f]["F"], "")).volume() for f in P)
+emd = {f: m.get("eminencia_mm") for f, m in bd["medido"].items()}
+ok(sold < 0.05 and bd["volumen_mm3"] < be_["volumen_mm3"] - 1 and all(abs(emd[f] - emi[f]) < 0.02 for f in emi),
+   "depresiones: los alvéolos limpios, la base pierde volumen y las eminencias quedan como estaban",
+   f"solape {sold:.4f} · {be_['volumen_mm3']:.0f} → {bd['volumen_mm3']:.0f} mm³")
+# contraprueba: una depresión de 2 mm deja debajo del fondo menos que el mínimo del material: lo dice y no aprueba
+cbh = pt.CotasBase(espesor_mm=2.0, espesor_minimo_mm=1.5, alivio_mm=0.0, encia_cervical_mm=1.5, fuente=FU, eminencia_mm=1.0,
+                   depresion_mm=2.0)
+bh = pt.disenar_base(Vs, Fs, eje, bp, cbh, P, n, paso_mm=0.3)
+poco = [k for k, d in bh["depresiones"].items() if d["base_debajo_mm"] < 1.5]
+ok(not bh["aprueba"] and poco and any("menos que el mínimo del material" in x for x in bh["avisos"]),
+   "contraprueba: con una depresión de 2 mm debajo queda menos que el mínimo: lo dice y no aprueba",
+   f"{len(poco)} troneras · {min(d['base_debajo_mm'] for d in bh['depresiones'].values()):.2f} mm")
 # contraprueba: con el plano 2 mm más bajo que lo que miden los dientes, alguno toca el reborde y no aprueba
 rb = pt.montar(Vs, Fs, eje, "superior", pt.CotasMontaje(altura_anterior_mm=3.0, altura_posterior_mm=2.5,
                                                          adelante_anterior_mm=2.0, fuente=FU))

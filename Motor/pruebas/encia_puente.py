@@ -164,6 +164,40 @@ try:
 except ValueError as e:
     ok(True, "se niega una eminencia de 5 mm", str(e))
 
+# ══ 1d. Las depresiones entre las raíces: 0,5 mm ══════════════════════════════════════════════════════════════════
+# la tronera 11-21 en planta es (0, −3,5) (el medio de las dos caras vestibulares), radio del canal 8/4 = 2. A media
+# altura (z = 2,75, t = ½) el canal se hunde 0,5: la encía en x = 0 pasa de y = −3,5 a −3,0; a z = 3,875 (t = ¼) 0,375
+# (−3,125). El círculo de radio 2 con el centro 1,5 afuera de la cara: en x = 1 la encía queda en
+# −3,5 + (√(4 − 1) − 1,5) = −3,268; en x = 2 (más allá de √(4 − 1,5²) = 1,32) no la toca: ahí está el costado de la
+# eminencia del 21, igual que sin depresión. Las eminencias siguen
+cd = ep.CotasEncia(cubre_mm=2.0, separacion_mm=0.5, fuente=FU, eminencia_mm=1.0, depresion_mm=0.5)
+rd = ep.disenar(V, F, Z, {11: con_marco(unidad(-4), 1.0), 21: con_marco(unidad(4), -1.0)}, cd)
+md_ = trimesh.Trimesh(rd["vertices"], rd["caras"])
+ok(rd["aprueba"] and rd["estanca"] and rd["medido"]["pedazos"] == 1 and not rd["avisos"],
+   "depresiones: aprueba, estanca, en una pieza, sin avisos", f"{rd['avisos']}")
+ok(abs(rd["medido"]["depresiones"]["11-21"] - 0.5) < 0.03, "depresiones: la tronera 11-21 se hunde 0,5 (medido)",
+   str(rd["medido"]["depresiones"]))
+for x_, z_, esp in ((0, 2.75, -3.0), (0, 3.875, -3.125), (1, 2.75, -3.268), (-4, 2.75, -4.5)):
+    ok(abs(frente(md_, x_, z_) - esp) < 0.06, f"depresiones: en x = {x_}, z = {z_} la encía está en y = {esp}",
+       f"{frente(md_, x_, z_):.3f}")
+ok(abs(frente(md_, 2, 2.75) - frente(me_, 2, 2.75)) < 0.01,
+   "depresiones: en x = 2 (afuera del canal) la encía es la de las eminencias solas",
+   f"{frente(md_, 2, 2.75):.3f} contra {frente(me_, 2, 2.75):.3f}")
+ok(abs(frente(md_, 0, 2.75, desde=1) - 3.5) < 0.06, "depresiones: por lingual no cambia nada (y = 3,5)",
+   f"{frente(md_, 0, 2.75, desde=1):.3f}")
+ok(abs(frente(me_, 0, 2.75) + 3.5) < 0.06 and "depresiones" in re_["medido"] and not re_["medido"]["depresiones"],
+   "contraprueba: sin depresión, la tronera queda en la cara (y = −3,5)", f"{frente(me_, 0, 2.75):.3f}")
+cdf = ep.CotasEncia(cubre_mm=2.0, separacion_mm=0.5, fuente=FU, papila_mm=2.0, eminencia_mm=1.0, depresion_mm=0.5)
+rdf = ep.disenar(V, F, Z, {11: con_marco(unidad(-4), 1.0), 21: con_marco(unidad(4), -1.0)}, cdf)
+ok(rdf["aprueba"] and abs(rdf["medido"]["depresiones"]["11-21"] - 0.5) < 0.05
+   and abs(rdf["medido"]["papilas"][0]["sube_mm"] - 2.0) < 0.1,
+   "depresiones con el festoneado y las eminencias: las tres cosas a la vez", f"{rdf['avisos']}")
+try:
+    ep.CotasEncia(2.0, 0.5, FU, depresion_mm=3).verificar()
+    ok(False, "se niega una depresión de 3 mm")
+except ValueError as e:
+    ok(True, "se niega una depresión de 3 mm", str(e))
+
 # ══ 2. Contrapruebas ══════════════════════════════════════════════════════════════════════════════════════════════
 r0 = ep.disenar(V, F, Z, {11: unidad(-4), 21: unidad(4)}, ep.CotasEncia(2.0, 0.0, FU))
 ok(r0["medido"]["separacion"]["min_mm"] < 0.03 and r0["medido"]["apoya_mm2"] > 20,

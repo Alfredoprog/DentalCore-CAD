@@ -3796,7 +3796,8 @@ def _protesis_base(estado, a):
         c = a["cotas"]
         cotas = pt.CotasBase(float(c["espesor_mm"]), float(c["espesor_minimo_mm"]), float(c["alivio_mm"]),
                              float(c["encia_cervical_mm"]), str(c.get("fuente", "")),
-                             papila_mm=float(c.get("papila_mm") or 0.0), eminencia_mm=float(c.get("eminencia_mm") or 0.0))
+                             papila_mm=float(c.get("papila_mm") or 0.0), eminencia_mm=float(c.get("eminencia_mm") or 0.0),
+                             depresion_mm=float(c.get("depresion_mm") or 0.0))
         normal = (estado.get("protesis", {}).get(nombre) or {}).get("plano_normal")
         pd = a.get("post_dam")
         if pd:
@@ -3830,7 +3831,8 @@ def _protesis_base(estado, a):
     return {"aprueba": r["aprueba"], "avisos": r["avisos"], "archivo": f"protesis_base_{nombre}.drc", "stl": archivos,
             "estanca": r["estanca"], "volumen_mm3": r["volumen_mm3"], "espesor": r["espesor"],
             "piezas": [{"fdi": f, **m} for f, m in sorted(r["medido"].items())], "post_dam": r["post_dam"],
-            "alivios": r["alivios"], "papilas": r["papilas"], "procedencia": {"modulo": "Motor/protesis_total.py disenar_base (ferula.disenar con la encía por fuera)",
+            "alivios": r["alivios"], "papilas": r["papilas"], "depresiones": r["depresiones"],
+            "procedencia": {"modulo": "Motor/protesis_total.py disenar_base (ferula.disenar con la encía por fuera)",
                             "fuente": cotas.fuente}}
 
 
@@ -4091,7 +4093,8 @@ def _encia_puente(estado, a):
         eje = np.asarray(a["eje"], float)
         c = a["cotas"]
         cotas = ep.CotasEncia(float(c["cubre_mm"]), float(c["separacion_mm"]), str(c.get("fuente", "")),
-                              papila_mm=float(c.get("papila_mm") or 0.0), eminencia_mm=float(c.get("eminencia_mm") or 0.0))
+                              papila_mm=float(c.get("papila_mm") or 0.0), eminencia_mm=float(c.get("eminencia_mm") or 0.0),
+                              depresion_mm=float(c.get("depresion_mm") or 0.0))
         r = ep.disenar(V, F, eje / np.linalg.norm(eje), piezas, cotas, paso_mm=float(a.get("paso_mm", 0.2)))
     except KeyError as e:
         return {"aprueba": False, "avisos": [f"faltan datos de la encía (eje y cotas): {e}"]}

@@ -14,7 +14,10 @@
    (lo que la encía le cubre) y de esa misma franja bajada hasta el reborde. Después se le restan los dientes: la base
    queda con los alvéolos y los dientes aparte, como se fabrica (base impresa o fresada y dientes pegados).
 
-Lo que NO hace: las depresiones entre las raíces (las papilas y las eminencias sí: `papila_mm`, `eminencia_mm`), la oclusión balanceada con el
+Las papilas, las eminencias y las depresiones entre las raíces, como en la encía del puente (`papila_mm`,
+`eminencia_mm`, `depresion_mm`; ver encia_puente).
+
+Lo que NO hace: la oclusión balanceada con el
 antagonista ni la relación intermaxilar. Ver docs/general-deuda.md.
 """
 from __future__ import annotations
@@ -564,6 +567,7 @@ class CotasBase:
     fuente: str
     papila_mm: float = 0.0      # 0 = el borde de la encía recto; > 0, festoneado (encia_puente.festoneado)
     eminencia_mm: float = 0.0   # 0 = sin eminencias; > 0, cuánto sobresale cada raíz (encia_puente.eminencia)
+    depresion_mm: float = 0.0   # 0 = sin depresiones; > 0, cuánto se hunde la tronera entre dos raíces (encia_puente.canal)
 
     def verificar(self) -> None:
         f = (self.fuente or "").strip()
@@ -580,6 +584,8 @@ class CotasBase:
             raise ValueError(f"papila de {self.papila_mm} mm: fuera de rango (0,5 a 5).")
         if self.eminencia_mm and not (np.isfinite(self.eminencia_mm) and 0.2 <= self.eminencia_mm <= 3.0):
             raise ValueError(f"eminencia de {self.eminencia_mm} mm: fuera de rango (0,2 a 3).")
+        if self.depresion_mm and not (np.isfinite(self.depresion_mm) and 0.2 <= self.depresion_mm <= 2.0):
+            raise ValueError(f"depresión de {self.depresion_mm} mm: fuera de rango (0,2 a 2).")
         if self.espesor_mm < self.espesor_minimo_mm:
             raise ValueError(f"el espesor de la base ({self.espesor_mm} mm) es menor que el mínimo del material "
                              f"({self.espesor_minimo_mm} mm).")
@@ -809,6 +815,31 @@ def disenar_base(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: Co
     if "vertices" not in r:
         return {"aprueba": False, "avisos": r["avisos"]}
     entera = _solido(r["vertices"], r["caras"], "la base")
+    troneras = {}
+    if cotas.depresion_mm:
+        # las depresiones entre las raíces: el canal de cada tronera vestibular, medido contra la cara de la base sin él
+        import encia_puente as ep
+        from ferula import marco
+        Rt = marco(n)
+        Lt = V @ Rt.T
+        arbol_t = cKDTree(Lt[:, :2])
+        claves = {int(k): k for k in piezas}
+        orden = sorted(claves, key=ep._lugar)
+        Vr, Fr = np.asarray(r["vertices"], float), np.asarray(r["caras"])
+        for a_, b_ in zip(orden, orden[1:]):
+            if not (ep._lugar(a_)[0] == ep._lugar(b_)[0] and ep._lugar(b_)[1] - ep._lugar(a_)[1] == 1):
+                continue
+            c, v, radio, h0 = ep.tronera_vestibular(piezas[claves[a_]], piezas[claves[b_]], Rt)
+            bajo = arbol_t.query_ball_point(c, 1.5)
+            if not bajo:
+                raise ValueError(f"debajo de la tronera {a_}-{b_} no hay reborde escaneado para la depresión.")
+            zb = ep.alturas_de_la_tronera(Vr, Fr, Rt, c, v, radio, h0 + cotas.encia_cervical_mm,
+                                          float(Lt[bajo, 2].max()) + cotas.alivio_mm + cotas.espesor_mm)
+            if zb is None:
+                continue
+            zs, bs = zb
+            entera = entera - _solido(*ep.canal(c, v, radio, zs, bs, cotas.depresion_mm, Rt), "una depresión")
+            troneras[(a_, b_)] = (c, v, zs, bs)
     fest = None
     if cotas.papila_mm:
         # el festoneado: la encía de cada diente sube hasta la papila en los contactos y baja en el medio
@@ -874,6 +905,26 @@ def disenar_base(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: Co
                 avisos.append(f"en la {fdi} la eminencia sobresale {0 if e is None else e:.2f} mm, menos que lo pedido: el "
                               f"reborde está muy cerca de la línea de la encía o el festoneado se la come."
                               .replace(".", ",", 1))
+    depresiones = {}
+    if troneras:
+        import encia_puente as ep
+        for (a_, b_), (c, v, zs, bs) in troneras.items():
+            i = len(zs) // 2
+            ahora = float(ep.cara_por_vestibular(Vb, Fb, Rt, c, v, zs[i:i + 1])[0])
+            hunde = float(bs[i] - ahora) if np.isfinite(ahora) else None
+            # lo que queda de base debajo del fondo del canal: del punto más hondo de cada anillo al escaneo, menos el alivio
+            D = cotas.depresion_mm * 4 * np.linspace(0, 1, len(zs)) * (1 - np.linspace(0, 1, len(zs)))
+            fondo = np.c_[c + np.outer(bs - D, v), zs] @ Rt
+            queda = float(mas_cercano(escaneo, fondo)[1].min()) - cotas.alivio_mm
+            depresiones[f"{a_}-{b_}"] = {"hunde_mm": None if hunde is None else round(hunde, 3),
+                                         "base_debajo_mm": round(queda, 3)}
+            if hunde is None or abs(hunde - cotas.depresion_mm) > 0.15:
+                avisos.append(f"entre la {a_} y la {b_} la depresión se hunde {0 if hunde is None else hunde:.2f} mm, no "
+                              f"lo pedido ({cotas.depresion_mm:g} mm): el festoneado o el reborde la cortan."
+                              .replace(".", ","))
+            if queda < cotas.espesor_minimo_mm:
+                avisos.append(f"entre la {a_} y la {b_} la depresión deja {queda:.2f} mm de base, menos que el mínimo del "
+                              f"material ({cotas.espesor_minimo_mm} mm): hundirla menos.".replace(".", ","))
     papilas = []
     if fest is not None:
         import encia_puente as ep
@@ -937,9 +988,10 @@ def disenar_base(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: Co
                               f"{(sep.min() if len(sep) else 0):.2f} mm del tejido, menos que los {pedido:.2f} pedidos: "
                               f"revisar que la zona caiga adentro del borde de la base.")
     ok = bool(r["aprueba"] and mb.is_watertight and all(m["al_reborde_mm"] >= cotas.espesor_minimo_mm + cotas.alivio_mm
-                                                         for m in medido.values()))
+                                                         for m in medido.values())
+              and all(d["base_debajo_mm"] >= cotas.espesor_minimo_mm for d in depresiones.values()))
     return {"aprueba": ok, "avisos": avisos, "vertices": Vb, "caras": Fb, "estanca": bool(mb.is_watertight),
             "volumen_mm3": float(mb.volume) if mb.is_watertight else None,
             "entera": (np.asarray(r["vertices"]), np.asarray(r["caras"])), "encias": encias,
             "espesor": r["espesor"], "medido": medido, "cotas": cotas, "post_dam": pd, "alivios": huecos,
-            "papilas": papilas}
+            "papilas": papilas, "depresiones": depresiones}
