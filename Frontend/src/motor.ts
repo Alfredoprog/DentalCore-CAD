@@ -337,7 +337,7 @@ export interface EstructuraReducida {
 /** El sólido de la corona (cáscara de Apex) medido por el Motor (`medir_solido`). */
 /** `anclaje`: la corona con el anclaje extracoronal de bola, lo MEDIDO sobre la malla unida. */
 export interface AnclajeDisenado {
-    aprueba: boolean; avisos: string[]; archivo: string; stl: string;
+    aprueba: boolean; avisos: string[]; archivo: string; stl: string; lado?: 'mesial' | 'distal'; altura_sobre_margen_mm?: number;
     medido: { centro_bola: number[]; diametro_bola_mm: number | null; diametro_cuello_mm: number | null; retencion_mm: number | null;
         estanca: boolean; volumen_mm3: number | null; separacion_reborde_mm?: number; al_antagonista_mm?: number };
     cotas: { diametro_bola_mm: number; diametro_cuello_mm: number; largo_cuello_mm: number; separacion_reborde_mm: number; fuente: string };

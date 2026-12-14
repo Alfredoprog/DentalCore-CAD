@@ -728,7 +728,9 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     // CORONA SOBRE IMPLANTE: el canal del tornillo va con la cáscara que lo tiene (y las que salen de ella)
     const [canal, setCanal] = useState({ diametro: '', fuente: '' });
     // el anclaje extracoronal de bola: forma genérica con las medidas del sistema que use el técnico, y su fuente
-    const [anclajeCfg, setAnclajeCfg] = useState({ lado: 'distal' as 'mesial' | 'distal', alto: '', bola: '', cuello: '', largo: '', separacion: '', fuente: '' });
+    /** El punto del anclaje marcado con un clic sobre la corona (en lugar de mesial/distal a una altura). */
+    const [anclajePunto, setAnclajePunto] = useState<number[] | null>(null);
+    const [anclajeCfg, setAnclajeCfg] = useState({ lado: 'distal' as 'mesial' | 'distal' | 'punto', alto: '', bola: '', cuello: '', largo: '', separacion: '', fuente: '' });
     const [anclaje, setAnclaje] = useState<AnclajeDisenado | null>(null);
     const [errorAnclaje, setErrorAnclaje] = useState<string | null>(null);
     const canalDe = useRef(new WeakMap<Solido, { origen: number[]; eje: number[]; diametro_mm: number; fuente: string }>());
@@ -1442,13 +1444,14 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
      *  el técnico). Empieza 2 mm por debajo del margen, para que cruce el intradós entero. */
     // el implante de esta pieza en el proyecto del otro CAD, si trae su posición en coordenadas del escaneo
     const implanteProyecto = catalogo?.proyecto?.implantes.find((i) => i.fdi === fdi && i.eje && i.plataforma) ?? null;
-    useEffect(() => { setAnclaje(null); setErrorAnclaje(null); }, [solido]);
+    useEffect(() => { setAnclaje(null); setErrorAnclaje(null); setAnclajePunto(null); }, [solido]);
     const armarAnclaje = async () => {
         if (!malla) return;
         const n = (x: string) => Number(x.replace(',', '.'));
         setErrorAnclaje(null); setAnclaje(null); setArmando(true);
         const r = await pedir<AnclajeDisenado>('anclaje', {
-            malla: malla.malla, lado: anclajeCfg.lado, altura_sobre_margen_mm: n(anclajeCfg.alto),
+            malla: malla.malla,
+            ...(anclajeCfg.lado === 'punto' ? { punto: anclajePunto } : { lado: anclajeCfg.lado, altura_sobre_margen_mm: n(anclajeCfg.alto) }),
             cotas: { diametro_bola_mm: n(anclajeCfg.bola), diametro_cuello_mm: n(anclajeCfg.cuello), largo_cuello_mm: n(anclajeCfg.largo),
                      separacion_reborde_mm: n(anclajeCfg.separacion), fuente: anclajeCfg.fuente },
             ...(antagonista && antagonistaCargado.current.has(antagonista.ruta) ? { antagonista: antagonista.archivo.replace(/\.[^.]+$/, '') } : {}),
@@ -1993,6 +1996,8 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                             ? (p) => { setContactosMano((c) => ({ ...c, [marcandoContacto]: p })); setMarcandoContacto(null); }
                             : activo === 'modelo' && marcandoTroquel
                             ? (p) => setContornoTroquel((c) => [...c, p])
+                            : activo === 'solido' && comoCorona && anclajeCfg.lado === 'punto' && modoEsculpir === null
+                            ? (p) => { setAnclajePunto(p); setAnclaje(null); setErrorAnclaje(null); }
                             : null}
                         clicSoloEscaneo={!midiendo && activo === 'corona' && !!marcandoContacto}
                         medicion={midiendo ? medida : null}
@@ -2936,12 +2941,17 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                             <div className="font-bold">Anclaje extracoronal (bola)</div>
                                             <div className="text-[11px] text-muted">Para retener una removible: una bola en un cuello, en la cara proximal. Es la forma genérica: las medidas son las del sistema que uses, con su fuente.</div>
                                             <div className="flex gap-1">
-                                                {(['mesial', 'distal'] as const).map((k) => (
+                                                {(['mesial', 'distal', 'punto'] as const).map((k) => (
                                                     <button key={k} id={`anclaje-${k}`} onClick={() => { setAnclajeCfg((x) => ({ ...x, lado: k })); setAnclaje(null); }}
-                                                            className={`flex-1 h-7 rounded-md border border-line font-semibold ${anclajeCfg.lado === k ? 'btn-primario' : 'bg-surface'}`}>{k === 'mesial' ? 'Mesial' : 'Distal'}</button>
+                                                            className={`flex-1 h-7 rounded-md border border-line font-semibold ${anclajeCfg.lado === k ? 'btn-primario' : 'bg-surface'}`}>{k === 'mesial' ? 'Mesial' : k === 'distal' ? 'Distal' : 'Con un clic'}</button>
                                                 ))}
                                             </div>
-                                            {([['alto', 'Centro de la bola sobre el margen'], ['bola', 'Diámetro de la bola'], ['cuello', 'Diámetro del cuello'], ['largo', 'Largo del cuello (cara → centro)'], ['separacion', 'Separación mínima al reborde']] as const).map(([k, et]) => (
+                                            {anclajeCfg.lado === 'punto' && (
+                                                <div id="anclaje-punto" className="text-[11px] text-muted">
+                                                    {anclajePunto ? 'Punto marcado. Otro clic sobre la corona lo cambia.' : 'Clic sobre la cara de la corona donde va el anclaje (proximal o axial, no la oclusal). Sale hacia afuera de esa cara.'}
+                                                </div>
+                                            )}
+                                            {([['alto', 'Centro de la bola sobre el margen'], ['bola', 'Diámetro de la bola'], ['cuello', 'Diámetro del cuello'], ['largo', 'Largo del cuello (cara → centro)'], ['separacion', 'Separación mínima al reborde']] as const).filter(([k]) => !(k === 'alto' && anclajeCfg.lado === 'punto')).map(([k, et]) => (
                                                 <label key={k} className="flex items-center justify-between gap-2">
                                                     <span className="text-muted">{et} (mm)</span>
                                                     <input id={`anclaje-${k}`} inputMode="decimal" value={anclajeCfg[k]}
@@ -2953,13 +2963,15 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                                    placeholder="Fuente: catálogo del sistema y su versión"
                                                    className="w-full h-7 rounded-md bg-surface border border-line px-1.5" />
                                             <button id="anclaje-armar" onClick={() => void armarAnclaje()}
-                                                    disabled={armando || !anclajeCfg.fuente.trim() || ['alto', 'bola', 'cuello', 'largo', 'separacion'].some((k) => !anclajeCfg[k as 'alto'].trim())}
+                                                    disabled={armando || !anclajeCfg.fuente.trim() || (anclajeCfg.lado === 'punto' && !anclajePunto)
+                                                        || [...(anclajeCfg.lado === 'punto' ? [] : ['alto']), 'bola', 'cuello', 'largo', 'separacion'].some((k) => !anclajeCfg[k as 'alto'].trim())}
                                                     className="w-full h-7 rounded-md bg-surface border border-line font-semibold disabled:opacity-50">Poner el anclaje</button>
                                             {errorAnclaje && <div className="text-[11px] text-riesgo font-semibold">{errorAnclaje}</div>}
                                             {anclaje && (
                                                 <div id="anclaje-medido" className="text-[11px] space-y-0.5 tabular-nums">
                                                     <div className={`font-semibold ${anclaje.aprueba ? 'text-green-700' : 'text-riesgo'}`}>{anclaje.aprueba ? 'El anclaje aprueba' : 'El anclaje NO aprueba'}</div>
                                                     {anclaje.avisos.map((a, i) => <div key={i} className="text-riesgo">{a}</div>)}
+                                                    {anclaje.lado && <div>Quedó {anclaje.lado}, con el centro a {anclaje.altura_sobre_margen_mm?.toFixed(2).replace('.', ',')} mm sobre el margen</div>}
                                                     <div>Bola ⌀ {anclaje.medido.diametro_bola_mm?.toFixed(2).replace('.', ',')} · cuello ⌀ {anclaje.medido.diametro_cuello_mm?.toFixed(2).replace('.', ',')} · retención {anclaje.medido.retencion_mm?.toFixed(2).replace('.', ',')} mm</div>
                                                     {anclaje.medido.separacion_reborde_mm != null && <div>Al reborde: {anclaje.medido.separacion_reborde_mm.toFixed(2).replace('.', ',')} mm (mín. {String(anclaje.cotas.separacion_reborde_mm).replace('.', ',')})</div>}
                                                     {anclaje.medido.al_antagonista_mm != null && <div>Al antagonista: {anclaje.medido.al_antagonista_mm.toFixed(2).replace('.', ',')} mm</div>}
