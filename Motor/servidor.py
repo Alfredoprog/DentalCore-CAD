@@ -4147,6 +4147,7 @@ def _llave_etapas(estado, a):
         guias.append({"etapa": g["etapa"], "orden": g["orden"], "nombre": g["nombre"], "profundidad_mm": g["profundidad_mm"],
                       "aprueba": g["aprueba"], "estanca": g["estanca"], "cuerpos": g["cuerpos"],
                       "volumen_mm3": g["volumen_mm3"], "reduccion_medida_mm": g.get("reduccion_medida_mm"),
+                      "numero": g.get("numero"),
                       "canales": g["medido"]["canales"], "archivo": nom + ".drc", "stl": nom + ".stl"})
     return {"aprueba": r["aprueba"], "avisos": r["avisos"], "guias": guias, "procedencia": r["procedencia"]}
 

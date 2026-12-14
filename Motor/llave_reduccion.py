@@ -390,8 +390,66 @@ NOMBRE_ETAPA = {"incisal": "reducción incisal", "vestibular_incisal": "vestibul
                 "vestibular_cervical": "vestibular, mitad cervical", "cervical": "margen cervical"}
 
 
+#: el número de la etapa, en hueco sobre el techo de la guía: geometría de rótulo, no clínica. El alto se lee a simple vista
+#: sobre una pieza impresa; la profundidad es varias capas de una impresora de resina (25–100 µm), para que se vea después
+#: del post-curado. Debajo tiene que quedar el mínimo del material: si no, no se graba y se dice
+NUMERO_ALTO_MM = 3.0
+NUMERO_HONDO_MM = 0.4
+
+
+def _numerar(Vg, Fg, R, c_xy, tg, texto, desde_mm, minimo_mm):
+    """Graba `texto` en hueco sobre la cara de arriba de la guía, a lo largo de la arcada desde `c_xy` (en planta, marco
+    local) a `desde_mm` hacia un lado o el otro (el primero donde entra). Cada celda de la grilla 5 × 7 baja
+    `NUMERO_HONDO_MM` desde la altura del techo en esa celda. Devuelve (V, F, info) o (None, None, motivo)."""
+    import manifold3d as mf
+    from grabar_id import _mascara_texto
+
+    M = _mascara_texto(texto)                                 # (7, ancho), fila 0 arriba
+    celda = NUMERO_ALTO_MM / 7
+    alto, ancho = M.shape
+    up = np.array([-tg[1], tg[0]])                            # en planta, el «arriba» del texto (leído desde arriba)
+    guia = trimesh.Trimesh(Vg, Fg, process=False)
+    Lg = Vg @ R.T
+    z_arriba = float(Lg[:, 2].max()) + 5.0
+    T = np.eye(4)[:3]
+    T[:, :3] = R.T
+    for signo in (1.0, -1.0):
+        centro = c_xy + signo * tg * (desde_mm + ancho * celda / 2)
+        cajas, faltan, fino = [], 0, 0
+        for fy in range(alto):
+            for fx in range(ancho):
+                if not M[fy, fx]:
+                    continue
+                xy = centro + tg * ((fx + 0.5 - ancho / 2) * celda) + up * ((alto / 2 - fy - 0.5) * celda)
+                o = np.r_[xy, z_arriba] @ R
+                loc, _, _ = guia.ray.intersects_location([o], [-R[2]], multiple_hits=True)
+                if len(loc) < 2:
+                    faltan += 1
+                    continue
+                zz = np.sort((np.asarray(loc) @ R[2]))[::-1]
+                if zz[0] - zz[1] < NUMERO_HONDO_MM + minimo_mm:
+                    fino += 1
+                    continue
+                Q = np.array([xy + (-tg - up) * celda / 2, xy + (tg - up) * celda / 2, xy + (tg + up) * celda / 2,
+                              xy + (-tg + up) * celda / 2])
+                if (Q[:, 0] * np.roll(Q[:, 1], -1) - np.roll(Q[:, 0], -1) * Q[:, 1]).sum() < 0:
+                    Q = Q[::-1]
+                h0 = float(zz[0]) - NUMERO_HONDO_MM
+                cajas.append(mf.Manifold.extrude(mf.CrossSection([Q]), 5.0).translate([0.0, 0.0, h0]).transform(T))
+        if faltan or fino:
+            continue
+        sol = _solido(Vg, Fg) - mf.Manifold.batch_boolean(cajas, mf.OpType.Add)
+        m = sol.to_mesh()
+        return (np.asarray(m.vert_properties)[:, :3].astype(float), np.asarray(m.tri_verts).astype(np.int64),
+                {"texto": texto, "celdas": len(cajas), "centro_planta": [round(float(x), 3) for x in centro],
+                 "alto_mm": NUMERO_ALTO_MM, "hondo_mm": NUMERO_HONDO_MM})
+    return None, None, (f"no se grabó el número {texto}: a los dos lados del diente el techo no alcanza (fuera de la "
+                        f"llave o con menos de {NUMERO_HONDO_MM + minimo_mm:.1f} mm de pared)").replace(".", ",")
+
+
 def disenar_etapas(V, F, eje, borde, cotas: CotasLlave, incisal, division, margen, profundidades: dict,
-                   talladas: dict | None = None, canales: dict | None = None, paso_mm: float = 0.2) -> dict:
+                   talladas: dict | None = None, canales: dict | None = None, paso_mm: float = 0.2,
+                   numerar: bool = True) -> dict:
     """Las GUÍAS POR ETAPA de una carilla: una llave por paso, cada una con la ventana sobre lo que se talla en ese paso, y
     todas sobre el mismo objetivo sin tallar (asientan en los vecinos, que no se tocan; se ponen de a una, como en el
     método publicado). Los tres puntos son del diente: `incisal` en el borde incisal, `division` sobre la cara
@@ -407,7 +465,8 @@ def disenar_etapas(V, F, eje, borde, cotas: CotasLlave, incisal, division, marge
     El ancho de cada ventana a lo largo de la arcada es `cotas.ranura_largo_mm` (el del diente). `canales`: {etapa:
     [puntos]}: canales para la fresa con tope a la profundidad de esa etapa (fresa en `cotas`). `talladas`: {etapa: (V, F)}
     el escaneo después de ese paso: se mide la reducción en su ventana (incisal en las caras incisales; las otras en las
-    axiales) contra la pedida. Devuelve una llave por etapa."""
+    axiales) contra la pedida. Con `numerar`, cada guía lleva grabado su número de orden sobre el techo, encima del
+    vecino (`_numerar`). Devuelve una llave por etapa."""
     import dataclasses
 
     _fuente(cotas.fuente_reduccion)
@@ -445,6 +504,21 @@ def disenar_etapas(V, F, eje, borde, cotas: CotasLlave, incisal, division, marge
                                  reduccion_minima_mm=0.0)
         r = disenar(V, F, eje, borde, ce, ranuras=[ventana[e](h)], tallada=talladas.get(e),
                     canales=canales.get(e, ()), paso_mm=paso_mm)
+        if numerar:
+            # el número del paso sobre el techo, encima del vecino: a lo largo de la arcada, pasando la ventana
+            c_xy = (Pi @ R.T)[:2]
+            tg, _ = _direcciones(c_xy, (np.asarray(borde, float) @ R.T)[:, :2], (np.asarray(V, float) @ R.T)[:, :2].mean(0),
+                                 "vestibular")
+            Vn, Fn, info = _numerar(r["vertices"], r["caras"], R, c_xy, tg, str(k), cotas.ranura_largo_mm / 2 + 1.0,
+                                    cotas.espesor_minimo_mm)
+            if Vn is None:
+                r["avisos"].append(info)
+                r["numero"] = None
+            else:
+                tm = trimesh.Trimesh(Vn, Fn, process=False)
+                r.update(vertices=Vn, caras=Fn, estanca=bool(tm.is_watertight), numero=info,
+                         volumen_mm3=round(float(tm.volume), 1))
+                r["aprueba"] = r["aprueba"] and r["estanca"]
         fila = {"etapa": e, "orden": k, "nombre": NOMBRE_ETAPA[e], "profundidad_mm": h, **r}
         red = r["medido"]["ranuras"][0].get("reduccion")
         if red is not None:

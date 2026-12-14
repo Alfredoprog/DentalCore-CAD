@@ -117,7 +117,7 @@ export const LECCIONES_LLAVE: PasoGuia<ProgresoLlave>[] = [
             { texto: 'Con la vía de entrada, el borde y las medidas listas, escribí el ancho de cada ventana (el del diente a lo largo de la arcada).' },
             { texto: 'Marcá tres puntos del diente: el borde incisal, la división de la cara vestibular (donde se separan los dos planos) y el margen.' },
             { texto: 'Escribí la profundidad de cada etapa que vas a hacer y su fuente: incisal, vestibular mitad incisal, vestibular mitad cervical y margen. Las que quedan vacías no se arman.' },
-            { texto: 'Tocá «Armar las guías»: sale una llave por etapa, numerada en el orden en que se usan. Tocá cada una para verla y bajá su STL.' },
+            { texto: 'Tocá «Armar las guías»: sale una llave por etapa, con su número de orden grabado en hueco sobre el techo, encima del vecino (si la pared no alcanza para el hueco más el mínimo del material, no lo graba y avisa). Tocá cada una para verla y bajá su STL.' },
         ],
         paraQue: [
             'Es el método de las plantillas por etapa: cada una asienta sola sobre el modelo con la vía de entrada y guía un paso (Guan X y col., Appl Sci 2025;15(9):4975). Con guías así, la profundidad tallada salió más cerca de la pedida que a mano alzada, con la llave de silicona o con una guía en cruz (Guan X y col., Appl Sci 2026;16(3):1488, in vitro).',

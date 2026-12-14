@@ -199,6 +199,29 @@ med = {e: x.get("reduccion_medida_mm") for e, x in g.items()}
 ok(abs(med["incisal"] - 1.5) < 0.05 and abs(med["vestibular_incisal"] - 0.5) < 0.05
    and abs(med["vestibular_cervical"] - 0.5) < 0.05 and abs(med["cervical"] - 0.5) < 0.05,
    "etapas: la reducción medida en cada ventana (incisal 1,5 en las caras incisales; vestibular 0,5 en las axiales)", f"{med}")
+# el número de cada guía, en hueco sobre el techo: la grilla 5 × 7 del dígito, 0,4 mm donde hay celda y nada fuera
+from grabar_id import _mascara_texto  # noqa: E402
+ok(all(x["numero"] and x["numero"]["texto"] == str(x["orden"]) and x["estanca"] for x in ET["guias"]),
+   "etapas: cada guía lleva grabado su número de orden y sigue estanca", f"{[x['numero'] for x in ET['guias']]}")
+_R = lr.ferula.marco(Z)
+_tg, _ = lr._direcciones((np.array([0.0, 9.0, 8.0]) @ _R.T)[:2], (B @ _R.T)[:, :2], (V @ _R.T)[:, :2].mean(0), "vestibular")
+_up, _cel = np.array([-_tg[1], _tg[0]]), lr.NUMERO_ALTO_MM / 7
+sin_n = lr.disenar_etapas(V, F, Z, B, ce, [0.0, 9.0, 8.0], [0.0, 9.0, 4.0], [0.0, 9.0, 1.0], {"incisal": 1.5}, numerar=False)
+m_sin, g1 = trimesh.Trimesh(sin_n["guias"][0]["vertices"], sin_n["guias"][0]["caras"]), g["incisal"]
+C1, Mk = np.array(g1["numero"]["centro_planta"]), _mascara_texto("1")
+hondo = []
+for fy in range(7):
+    for fx in range(5):
+        q = np.r_[C1 + _tg * ((fx + 0.5 - 2.5) * _cel) + _up * ((3.5 - fy - 0.5) * _cel), 30.0] @ _R
+        hondo.append((bool(Mk[fy, fx]), cruces(m_sin, q, [0, 0, -1.0])[-1] - cruces(M["incisal"], q, [0, 0, -1.0])[-1]))
+dentro = [x for m_, x in hondo if m_]
+fuera = [x for m_, x in hondo if not m_]
+ok(np.abs(np.array(dentro) - lr.NUMERO_HONDO_MM).max() < 0.01 and np.abs(fuera).max() < 0.01,
+   "etapas: el «1» en hueco: 0,40 en sus 10 celdas, 0 en las otras 25", f"{np.round(dentro, 3).tolist()}")
+fina = lr.disenar_etapas(V, F, Z, B, lr.CotasLlave(H, W, 1.8, 1.6, FU, ranura_largo_mm=6, fuente_reduccion=FR),
+                         [0.0, 9.0, 8.0], [0.0, 9.0, 4.0], [0.0, 9.0, 1.0], {"vestibular_cervical": 0.5})
+ok(fina["guias"][0]["numero"] is None and any("no se grabó el número" in x for x in fina["avisos"]),
+   "contraprueba: con un mínimo de 1,8 en 2 de pared (0,4 de hueco no entra) no graba y lo dice", f"{fina['avisos'][-1][:90]}")
 # contraprueba: lo tallado sólo 0,2 en la cara: la etapa vestibular avisa y dice cuánto
 V_poco, F_poco = escena(3.8, 8.0)
 ep = lr.disenar_etapas(V, F, Z, B, ce, [0.0, 9.0, 8.0], [0.0, 9.0, 4.0], [0.0, 9.0, 1.0], {"vestibular_incisal": 0.5},

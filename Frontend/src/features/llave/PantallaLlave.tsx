@@ -339,7 +339,7 @@ export function PantallaLlave() {
                                 {etapas.guias.map((g, i) => (
                                     <div key={g.etapa} className={`flex gap-1.5 items-center p-1 rounded-md ${i === verGuia ? 'bg-app' : ''}`}>
                                         <button onClick={() => setVerGuia(i)} className="flex-1 text-left">
-                                            Guía {g.orden}: {g.nombre} · {mm(g.profundidad_mm)}{g.reduccion_medida_mm != null ? ` · tallado ${mm(g.reduccion_medida_mm)}` : ''} · {g.cuerpos === 1 ? 'una pieza' : `${g.cuerpos} partes`}{g.estanca ? '' : ' · NO estanca'}{g.aprueba ? '' : ' · NO aprueba'}
+                                            Guía {g.orden}: {g.nombre} · {mm(g.profundidad_mm)}{g.reduccion_medida_mm != null ? ` · tallado ${mm(g.reduccion_medida_mm)}` : ''} · {g.cuerpos === 1 ? 'una pieza' : `${g.cuerpos} partes`}{g.numero ? ` · «${g.numero.texto}» grabado` : ' · sin número'}{g.estanca ? '' : ' · NO estanca'}{g.aprueba ? '' : ' · NO aprueba'}
                                         </button>
                                         <a href={archivoDelMotor(g.stl)} download className="text-acento font-bold">STL</a>
                                     </div>

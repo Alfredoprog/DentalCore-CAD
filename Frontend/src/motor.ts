@@ -634,6 +634,8 @@ export interface GuiaEtapa {
     etapa: 'incisal' | 'vestibular_incisal' | 'vestibular_cervical' | 'cervical'; orden: number; nombre: string; profundidad_mm: number;
     aprueba: boolean; estanca: boolean; cuerpos: number; volumen_mm3: number; reduccion_medida_mm?: number | null;
     canales: { llega: boolean; libre: boolean; profundidad_mm?: number }[]; archivo: string; stl: string;
+    /** el número de orden grabado en hueco sobre el techo (null: no entró, con su aviso) */
+    numero?: { texto: string; alto_mm: number; hondo_mm: number } | null;
 }
 export interface LlaveEtapas { aprueba: boolean; avisos: string[]; guias?: GuiaEtapa[]; procedencia?: { referencia: string; fuente: string } }
 
