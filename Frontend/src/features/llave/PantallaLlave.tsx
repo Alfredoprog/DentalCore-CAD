@@ -5,7 +5,8 @@
  * 1. El objetivo y, si ya está, el escaneo con los dientes tallados (para medir la reducción).
  * 2. Vía de entrada y borde: el Motor los PROPONE (`cubeta_borde`, la misma huella que la cubeta) y se corrigen.
  * 3. Holgura, pared, mínimo del material, ancho de ranura (y la reducción mínima, opcional), con su fuente.
- * 4. Las ranuras, marcadas sobre cada diente que se talla, y su lado.
+ * 4. Las ranuras (vertical, horizontal o en cruz), marcadas sobre cada diente que se talla, y su lado; y los canales
+ *    para la fresa, con el tope a la profundidad pedida.
  * 5. `llave_reduccion`: la pantalla muestra lo que el Motor midió y sus avisos tal cual.
  */
 import { useMemo, useState } from 'react';
@@ -28,6 +29,12 @@ const MEDIDAS = [
     { k: 'ranura_mm', etiqueta: 'Ancho de la ranura', ayuda: 'por donde se mira o entra la sonda' },
 ] as const;
 
+const CANAL = [
+    { k: 'canal_fresa_mm', etiqueta: 'Diámetro de la fresa', ayuda: 'el agujero es este más la holgura' },
+    { k: 'canal_fresa_largo_mm', etiqueta: 'Del tope a la punta', ayuda: 'el largo de la fresa desde su cuello o anillo de tope, del fabricante' },
+    { k: 'canal_profundidad_mm', etiqueta: 'Profundidad', ayuda: 'cuánto entra la punta en el diente: la reducción, con su fuente' },
+] as const;
+
 const cara = (nombre: string, x: ReduccionCara | null) => (x
     ? <div>{nombre}: mediana {mm(x.mediana_mm)} · de {mm(x.min_mm)} a {mm(x.max_mm)} <span className="text-muted">(el 90 % pasa {mm(x.p10_mm)})</span></div>
     : <div className="text-muted">{nombre}: no se talló en la ranura</div>);
@@ -44,13 +51,16 @@ export function PantallaLlave() {
     const [retiro, setRetiro] = useState('');
     const [eje, setEje] = useState<[number, number, number] | null>(null);
     const [borde, setBorde] = useState<number[][]>([]);
-    const [modo, setModo] = useState<'borde' | 'ranuras' | null>(null);
+    const [modo, setModo] = useState<'borde' | 'ranuras' | 'canales' | null>(null);
     const [c, setC] = useState<Record<string, string>>({});
     const [fuente, setFuente] = useState('');
     const [minima, setMinima] = useState('');
     const [fuenteMinima, setFuenteMinima] = useState('');
     const [lado, setLado] = useState<'vestibular' | 'lingual'>('vestibular');
-    const [ranuras, setRanuras] = useState<{ punto: number[]; lado: 'vestibular' | 'lingual' }[]>([]);
+    const [tipo, setTipo] = useState<'vertical' | 'horizontal' | 'cruz'>('vertical');
+    const [ranuras, setRanuras] = useState<{ punto: number[]; lado: 'vestibular' | 'lingual'; tipo: 'vertical' | 'horizontal' | 'cruz' }[]>([]);
+    const [canales, setCanales] = useState<number[][]>([]);
+    const [fuenteCanal, setFuenteCanal] = useState('');
     const [ocupado, setOcupado] = useState<string | null>(null);
     const [aviso, setAviso] = useState<string[]>([]);
     const [llave, setLlave] = useState<Llave | null>(null);
@@ -83,7 +93,7 @@ export function PantallaLlave() {
         setLlave(null); setAviso([]);
         if (como === 'tallada') { setTallada({ pieza: p, malla: r.resultado }); return; }
         setObjetivo({ pieza: p, malla: r.resultado });
-        setEje(null); setBorde([]); setRanuras([]); setModo(null);
+        setEje(null); setBorde([]); setRanuras([]); setCanales([]); setModo(null);
     };
     const proponer = async () => {
         if (!objetivo) return;
@@ -100,7 +110,12 @@ export function PantallaLlave() {
         const cotas: Record<string, unknown> = { fuente };
         for (const { k } of MEDIDAS) cotas[k] = num(c[k] ?? '');
         if (lleno(minima)) { cotas.reduccion_minima_mm = num(minima); cotas.fuente_reduccion = fuenteMinima; }
-        const r = await pedir<Llave>('llave_reduccion', { malla: objetivo.malla.malla, eje, borde, cotas, ranuras, tallada: tallada?.malla.malla });
+        if (lleno(c.ranura_largo_mm ?? '')) cotas.ranura_largo_mm = num(c.ranura_largo_mm);
+        if (canales.length) {
+            for (const { k } of CANAL) cotas[k] = num(c[k] ?? '');
+            cotas.fuente_reduccion = lleno(minima) ? `${fuenteMinima} · ${fuenteCanal}` : fuenteCanal;
+        }
+        const r = await pedir<Llave>('llave_reduccion', { malla: objetivo.malla.malla, eje, borde, cotas, ranuras, canales, tallada: tallada?.malla.malla });
         setOcupado(null);
         if (!r.ok) { setAviso([r.error]); return; }
         setAviso(r.resultado.avisos);
@@ -109,7 +124,9 @@ export function PantallaLlave() {
     };
 
     const medidasListas = MEDIDAS.every(({ k }) => lleno(c[k] ?? '')) && fuente.trim() !== ''
-        && (!lleno(minima) || fuenteMinima.trim() !== '');
+        && (!lleno(minima) || fuenteMinima.trim() !== '')
+        && (!ranuras.some((r) => r.tipo !== 'vertical') || lleno(c.ranura_largo_mm ?? ''))
+        && (!canales.length || (CANAL.every(({ k }) => lleno(c[k] ?? '')) && fuenteCanal.trim() !== ''));
     const [guia, setGuia] = useGuiaAbierta('llave');
     const progreso: ProgresoLlave = {
         archivos: piezas.length > 0, objetivo: !!objetivo, tallada: !!tallada, eje: !!eje, puntosBorde: borde.length,
@@ -125,13 +142,14 @@ export function PantallaLlave() {
                    className="w-16 h-7 rounded-md bg-app border border-line px-1.5 tabular-nums" />
         </div>
     );
-    const boton = (m: 'borde' | 'ranuras', id: string, texto: string) => (
+    const boton = (m: 'borde' | 'ranuras' | 'canales', id: string, texto: string) => (
         <button id={id} onClick={() => { setModo(modo === m ? null : m); setLlave(null); if (m === 'borde' && modo !== 'borde') setBorde([]); }}
                 className={`h-7 px-2 rounded-md border ${modo === m ? 'border-acento text-acento font-bold' : 'border-line'}`}>{modo === m ? 'Listo' : texto}</button>
     );
     const clic = (p: number[]) => {
         if (modo === 'borde') setBorde((b) => [...b, p]);
-        else if (modo === 'ranuras') setRanuras((r) => [...r, { punto: p, lado }]);
+        else if (modo === 'ranuras') setRanuras((r) => [...r, { punto: p, lado, tipo }]);
+        else if (modo === 'canales') setCanales((x) => [...x, p]);
     };
     const m = llave?.medido;
     const otras = piezas.filter((p) => p.ruta !== objetivo?.pieza.ruta);
@@ -220,7 +238,15 @@ export function PantallaLlave() {
 
                 {objetivo && eje && (
                     <div className="p-3 rounded-xl bg-surface border border-line space-y-1.5">
-                        <div className="font-bold">4 · Ranuras</div>
+                        <div className="font-bold">4 · Ranuras y canales</div>
+                        <div className="flex gap-1.5 items-center">
+                            <span className="text-muted flex-1">Forma</span>
+                            {(['vertical', 'horizontal', 'cruz'] as const).map((t) => (
+                                <button key={t} id={`llave-tipo-${t}`} onClick={() => setTipo(t)}
+                                        className={`h-7 px-2 rounded-md border ${tipo === t ? 'border-acento text-acento font-bold' : 'border-line'}`}>{t === 'vertical' ? 'Vertical' : t === 'horizontal' ? 'Horizontal' : 'Cruz'}</button>
+                            ))}
+                        </div>
+                        {(tipo !== 'vertical' || ranuras.some((r) => r.tipo !== 'vertical')) && campo('ranura_largo_mm', 'Largo (horizontal y cruz)', 'a lo largo de la arcada; en la cruz, también el alto del brazo vertical')}
                         <div className="flex gap-1.5 items-center">
                             <span className="text-muted flex-1">Del lado</span>
                             {(['vestibular', 'lingual'] as const).map((l) => (
@@ -234,7 +260,18 @@ export function PantallaLlave() {
                             {boton('ranuras', 'llave-marcar-ranuras', 'Marcar ranuras')}
                             {ranuras.length > 0 && <button onClick={() => setRanuras((r) => r.slice(0, -1))} className="h-7 px-2 rounded-md border border-line">Deshacer</button>}
                         </div>
-                        {modo === 'ranuras' && <div className="text-muted">Clic en el borde incisal (o el surco central) de cada diente que se talla.</div>}
+                        {modo === 'ranuras' && <div className="text-muted">{tipo === 'vertical' ? 'Clic en el borde incisal (o el surco central) de cada diente que se talla.' : 'Clic sobre la cara, a la altura que querés ver: la ranura corta sólo esa pared.'}</div>}
+                        <div className="pt-1 text-muted font-semibold">Canales para la fresa (opcional)</div>
+                        {CANAL.map(({ k, etiqueta, ayuda }) => campo(k, etiqueta, ayuda))}
+                        <input id="llave-fuente-canal" value={fuenteCanal} placeholder="Fuente de la profundidad y de la fresa" onChange={(e) => { setFuenteCanal(e.target.value); setLlave(null); }}
+                               className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
+                        <div className="flex gap-1.5 items-center">
+                            <span className="text-muted">Canales: {canales.length || 'ninguno'}</span>
+                            <span className="ml-auto" />
+                            {boton('canales', 'llave-marcar-canales', 'Marcar canales')}
+                            {canales.length > 0 && <button onClick={() => setCanales((x) => x.slice(0, -1))} className="h-7 px-2 rounded-md border border-line">Deshacer</button>}
+                        </div>
+                        {modo === 'canales' && <div className="text-muted">Clic sobre la cara donde va cada canal: sale perpendicular a ella.</div>}
                         <button id="llave-armar" disabled={!!ocupado || !medidasListas || borde.length < 3} onClick={() => void armar()}
                                 className="w-full h-8 rounded-md bg-acento text-white font-bold disabled:opacity-50">Armar la llave</button>
                     </div>
@@ -254,10 +291,13 @@ export function PantallaLlave() {
                         <div>Holgura: mediana {mm(m.holgura?.mediana_mm, 3)} · lo menos {mm(m.holgura?.min_mm, 3)}</div>
                         {m.ranuras.map((r, i) => (
                             <div key={i} className="pt-1">
-                                <div className="font-semibold">Ranura {i + 1} ({r.lado}){r.corta ? '' : ': no corta la llave'}</div>
+                                <div className="font-semibold">Ranura {i + 1} ({r.tipo}, {r.lado}){r.corta ? '' : ': no corta la llave'}</div>
                                 {r.reduccion && cara('Reducción oclusal o incisal', r.reduccion.oclusal)}
                                 {r.reduccion && cara('Reducción axial', r.reduccion.axial)}
                             </div>
+                        ))}
+                        {m.canales.map((x, i) => (
+                            <div key={`c${i}`} id={`llave-canal-${i}`}>Canal {i + 1}: {x.llega ? `tope a ${mm(x.tope_medido_mm)} de la cara · la fresa entra ${mm(x.profundidad_mm)}` : `la fresa no llega (la pared está a ${mm(x.pared_mm)})`}{x.libre ? '' : ' · no quedó libre'}</div>
                         ))}
                         {m.envuelve_el_borde_mm2 > 0 && <div className="text-muted">Donde el borde llega al borde del escaneo, la llave lo envuelve (la línea muestra el borde usado).</div>}
                         {m.descartado_mm3.length > 0 && <div className="text-muted">Descartado al recortar: {m.descartado_mm3.map((x) => x.toFixed(1).replace('.', ',')).join(', ')} mm³</div>}
@@ -274,7 +314,7 @@ export function PantallaLlave() {
             <div className="flex-1 relative">
                 {objetivo ? (
                     <LienzoCAD url={archivoDelMotor(objetivo.malla.archivo)} pieza={llave?.archivo ? archivoDelMotor(llave.archivo) : null} margen={curva}
-                               anclajes={modo === 'borde' ? borde : ranuras.map((r) => r.punto)} onClic={modo ? clic : null} clicSoloEscaneo />
+                               anclajes={modo === 'borde' ? borde : [...ranuras.map((r) => r.punto), ...canales]} onClic={modo ? clic : null} clicSoloEscaneo />
                 ) : (
                     <CasoCAD angosta={false} carpeta={carpeta} onCarpeta={setCarpeta} catalogo={catalogo} error={errorCaso}
                              cargando={leyendo} subiendo={subiendo} abierta={null}

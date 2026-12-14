@@ -76,19 +76,23 @@ export const LECCIONES_LLAVE: PasoGuia<ProgresoLlave>[] = [
         errores: ['Holgura cero: la llave impresa no entra, o entra forzada y se levanta, y entonces toda la medida está corrida.'],
     },
     {
-        titulo: 'Las ranuras',
+        titulo: 'Las ranuras y los canales',
         icono: 'vertical_split',
         objetivo: 'Marcar dónde se corta la llave para ver la reducción.',
         queHacer: [
             { texto: 'Elegí el lado (vestibular para carillas y la cara de adelante; lingual para mirar por atrás) y tocá «Marcar ranuras».' },
-            { texto: 'Hacé clic en el borde incisal (o el surco central) de cada diente que se talla.', hecho: (p) => p.ranuras > 0 },
+            { texto: 'Elegí la forma. Vertical: clic en el borde incisal (o el surco central) de cada diente que se talla. Horizontal o cruz: escribí el largo y hacé clic sobre la cara, a la altura que querés ver.', hecho: (p) => p.ranuras > 0 },
+            { texto: 'Opcional, los canales para la fresa: escribí el diámetro de la fresa, su largo del tope a la punta (del fabricante) y la profundidad con su fuente; tocá «Marcar canales» y hacé clic sobre la cara donde va cada uno.' },
             { texto: 'Tocá «Armar la llave».' },
         ],
         paraQue: [
             'Cada ranura corta la llave en el plano del medio del diente, de adelante hacia atrás, desde un poco más allá del borde incisal hasta afuera. En el corte se ve el perfil del contorno final; con la llave puesta, el hueco hasta el diente es lo que falta tallar (o lo que ya se talló).',
             'La otra mitad queda sin cortar y sostiene la llave en una pieza.',
+            'La horizontal corta sólo la pared del lado elegido, en una banda a la altura del clic: se ve la reducción de la cara de lado a lado. La cruz suma una vertical del mismo largo, también sólo en esa pared: el techo queda.',
+            'Cada canal es un agujero perpendicular a la cara con una torre alrededor: con el tope de la fresa apoyado arriba de la torre, la punta entra en el diente justo la profundidad pedida. Si la pared ya está más lejos que eso, la fresa no llega y el programa lo dice.',
         ],
-        conceptos: [{ termino: 'Ranura', def: 'Un corte angosto en la llave por donde se ve el perfil o entra la sonda.' }],
+        conceptos: [{ termino: 'Ranura', def: 'Un corte angosto en la llave por donde se ve el perfil o entra la sonda.' },
+            { termino: 'Canal con tope', def: 'Un agujero guía para la fresa cuya cara de arriba frena su cuello: la profundidad del surco de orientación queda fija.' }],
         errores: ['Marcar la ranura sobre un diente que no se talla: ahí no hay nada que medir, y si hay escaneo tallado el Motor lo avisa.'],
     },
     {

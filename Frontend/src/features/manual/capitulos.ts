@@ -535,6 +535,11 @@ export const CAPITULOS: Capitulo[] = [
             { tipo: 'texto', titulo: 'Las ranuras', parrafos: [
                 'Cada **ranura** corta la llave en el plano del medio del diente, de adelante hacia atrás, desde un poco más allá del borde incisal hacia el lado elegido. En el corte se ve el perfil final; con la sonda se mide el hueco hasta el diente: la reducción **más la holgura** de asiento, que por eso se declara y se mide.',
                 'La otra mitad queda sin cortar y sostiene la llave en una pieza. Si se carga el escaneo con el diente ya tallado, el programa mide la reducción en cada ranura (caras axiales y oclusales o incisales): la mediana, el rango y lo que pasa el 90 % de los puntos. Hacia el margen siempre baja a cero, porque ahí termina la preparación.',
+                'Hay otras dos formas. La **horizontal** corta sólo la pared del lado elegido, en una banda a la altura que se marca sobre la cara: se ve (y se mide) la reducción de la cara de lado a lado. La **cruz** suma una banda vertical del mismo largo; el techo queda entero.',
+            ] },
+            { tipo: 'texto', titulo: 'Los canales para la fresa', parrafos: [
+                'Un **canal** es un agujero perpendicular a la cara, del diámetro de la fresa más la holgura, con una torre alrededor. La cara de arriba de la torre es el **tope**: con el cuello de la fresa apoyado ahí, la punta entra en el diente exactamente la profundidad pedida. El programa pone la torre a la altura justa (el largo de la fresa desde su tope, que da el fabricante, menos la profundidad) y después la mide sobre la malla.',
+                'Si la pared de la llave ya queda más lejos de la cara que esa altura, la fresa apoyaría antes de llegar: avisa y no aprueba (una fresa más larga o una pared más fina). La profundidad es una reducción: va con su fuente.',
             ] },
             { tipo: 'nota', tono: 'dato', texto: 'En planta, la cara vestibular de un incisivo cae justo sobre el borde del escaneo: si el borde dibujado llega cerca, la llave envuelve ese borde y baja por la cara vestibular hasta donde llega el escaneo.' },
         ],

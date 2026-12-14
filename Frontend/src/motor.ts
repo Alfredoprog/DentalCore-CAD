@@ -605,9 +605,10 @@ export interface Llave {
         /** el borde con lo que envuelve el borde del escaneo (donde el dibujado llega a él) */
         envuelve_el_borde_mm2: number; borde_usado: number[][];
         ranuras: {
-            lado: string; volumen_quitado_mm3: number; corta: boolean;
+            lado: string; tipo: 'vertical' | 'horizontal' | 'cruz'; volumen_quitado_mm3: number; corta: boolean;
             reduccion?: { oclusal: ReduccionCara | null; axial: ReduccionCara | null; puntos_en_la_ranura: number; puntos_tallados: number };
         }[];
+        canales: { alto_del_tope_mm: number; pared_mm: number; llega: boolean; libre: boolean; tope_medido_mm?: number; profundidad_mm?: number }[];
     };
 }
 

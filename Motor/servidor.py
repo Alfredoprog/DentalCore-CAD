@@ -3970,9 +3970,10 @@ def _cubeta(estado, a):
 @operacion("llave_reduccion", "llave de reducción: cáscara sobre el objetivo con ranuras; mide lo tallado — llave_reduccion.disenar")
 def _llave_reduccion(estado, a):
     """`malla` (el objetivo: el encerado sobre la arcada, o el diente sano), `eje`, `borde` (puntos), `cotas`
-    {holgura_mm, espesor_mm, espesor_minimo_mm, ranura_mm, fuente, reduccion_minima_mm?, fuente_reduccion?},
-    `ranuras` [{punto, lado}], `tallada` (opcional: la malla con los dientes ya tallados, en el mismo lugar), `paso_mm`
-    (0,2). Escribe la llave en STL y Draco."""
+    {holgura_mm, espesor_mm, espesor_minimo_mm, ranura_mm, fuente, reduccion_minima_mm?, fuente_reduccion?,
+    ranura_largo_mm?, canal_fresa_mm?, canal_fresa_largo_mm?, canal_profundidad_mm?}, `ranuras` [{punto, lado,
+    tipo: vertical|horizontal|cruz}], `canales` (un punto sobre la cara por canal para la fresa), `tallada` (opcional: la
+    malla con los dientes ya tallados, en el mismo lugar), `paso_mm` (0,2). Escribe la llave en STL y Draco."""
     import llave_reduccion as lr
     from exportar_draco import codificar
     from exportar_stl import escribir_stl
@@ -3991,10 +3992,13 @@ def _llave_reduccion(estado, a):
         num = lambda k: float(c.get(k) or 0)  # noqa: E731
         cotas = lr.CotasLlave(num("holgura_mm"), num("espesor_mm"), num("espesor_minimo_mm"), num("ranura_mm"),
                               str(c.get("fuente", "")), reduccion_minima_mm=num("reduccion_minima_mm"),
-                              fuente_reduccion=str(c.get("fuente_reduccion", "")))
+                              fuente_reduccion=str(c.get("fuente_reduccion", "")),
+                              ranura_largo_mm=num("ranura_largo_mm"), canal_fresa_mm=num("canal_fresa_mm"),
+                              canal_fresa_largo_mm=num("canal_fresa_largo_mm"),
+                              canal_profundidad_mm=num("canal_profundidad_mm"))
         r = lr.disenar(V, F, eje, np.asarray(a["borde"], float), cotas, ranuras=a.get("ranuras") or [],
                        tallada=tuple(np.asarray(x) for x in estado["mallas"][tallada]) if tallada else None,
-                       paso_mm=float(a.get("paso_mm", 0.2)))
+                       canales=a.get("canales") or [], paso_mm=float(a.get("paso_mm", 0.2)))
     except KeyError as e:
         return {"aprueba": False, "avisos": [f"faltan datos de la llave (eje, borde, medidas y ranuras): {e}"]}
     except ValueError as e:
@@ -4007,7 +4011,7 @@ def _llave_reduccion(estado, a):
     return {"aprueba": r["aprueba"], "avisos": r["avisos"], "archivo": nom + ".drc", "stl": nom + ".stl",
             "estanca": r["estanca"], "volumen_mm3": r["volumen_mm3"], "cuerpos": r["cuerpos"], "medido": r["medido"],
             "procedencia": {"modulo": "Motor/llave_reduccion.py (cáscara de ferula.disenar en planta con la holgura; "
-                                      "ranuras exactas; reducción medida contra lo tallado)", "fuente": cotas.fuente}}
+                                      "ranuras vertical, horizontal o en cruz; canales con tope; reducción y profundidad medidas)", "fuente": cotas.fuente}}
 
 
 @operacion("encia_puente", "la encía artificial del puente (fijo, sobre implantes) debajo de los dientes del encerado, con las troneras llenas y la separación al reborde medida — encia_puente.disenar")

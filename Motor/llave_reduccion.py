@@ -7,7 +7,15 @@ Apoya en los dientes que no se tallan; sobre los que se tallan, su cara de adent
 corta la llave en el plano que contiene la vía de entrada y la dirección vestíbulo-lingual del diente, desde un poco más
 allá del centro del diente hasta afuera (del lado que se pide): con la llave puesta sobre el diente tallado, el hueco que
 se ve (o se mide con la sonda) en la ranura es la reducción hecha más la holgura. La mitad que queda sin ranura mantiene la
-llave en una pieza.
+llave en una pieza. Otras dos formas, sólo en la pared del lado pedido (el techo queda): la ranura **horizontal**, una
+banda a la altura del punto marcado sobre la cara (muestra la reducción de la cara de lado a lado), y la **ventana en
+cruz**, esa banda más una vertical del mismo largo, centradas en el punto.
+
+Los **canales para la fresa**: un agujero perpendicular a la cara en el punto marcado, del diámetro de la fresa más la
+holgura, con una torre alrededor cuya cara de arriba es el tope: con el tope de la fresa (su cuello o un anillo) apoyado
+ahí, la punta entra en el diente exactamente la profundidad pedida (el largo de la fresa desde el tope hasta la punta,
+del fabricante, menos la altura de la torre sobre la cara). Si la pared de la llave ya queda más lejos que eso, la fresa
+no llega: avisa.
 
 Si además se da el escaneo del diente ya tallado (`tallada`, en el mismo lugar que el objetivo), la llave mide la
 reducción en cada ranura: la distancia del objetivo a lo tallado, en las caras axiales y en las oclusales o incisales.
@@ -51,6 +59,10 @@ class CotasLlave:
     fuente: str
     reduccion_minima_mm: float = 0.0   # opcional: avisa donde la reducción medida queda por debajo
     fuente_reduccion: str = ""
+    ranura_largo_mm: float = 0.0  # el largo de la ranura horizontal y de cada brazo de la cruz
+    canal_fresa_mm: float = 0.0   # diámetro de la fresa de los canales (0 = sin canales)
+    canal_fresa_largo_mm: float = 0.0   # de su tope (cuello o anillo) a la punta, del fabricante
+    canal_profundidad_mm: float = 0.0   # cuánto entra en el diente (con fuente_reduccion)
 
     def verificar(self):
         _fuente(self.fuente)
@@ -60,6 +72,14 @@ class CotasLlave:
             raise ValueError("la pared va de 0,3 a 6 mm, y no menos que el mínimo del material")
         if not 0.8 <= self.ranura_mm <= 4.0:
             raise ValueError("la ranura va de 0,8 a 4 mm de ancho")
+        if self.ranura_largo_mm and not 2.0 <= self.ranura_largo_mm <= 20.0:
+            raise ValueError("el largo de la ranura horizontal o de la cruz va de 2 a 20 mm")
+        if self.canal_fresa_mm:
+            _fuente(self.fuente_reduccion)
+            if not (0.5 <= self.canal_fresa_mm <= 3.0 and 2.0 <= self.canal_fresa_largo_mm <= 25.0
+                    and 0.2 <= self.canal_profundidad_mm <= 3.0):
+                raise ValueError("el canal: fresa de 0,5 a 3 mm de diámetro, de 2 a 25 mm del tope a la punta, y una "
+                                 "profundidad de 0,2 a 3 mm")
         if self.reduccion_minima_mm:
             _fuente(self.fuente_reduccion)
             if not 0.2 <= self.reduccion_minima_mm <= 3.0:
@@ -91,6 +111,12 @@ def _region(objetivo, eje, R, Bl, d, paso_mm):
     return mayor, float(total.area() - A.area())
 
 
+def _a_trimesh(sol):
+    m = sol.to_mesh()
+    return trimesh.Trimesh(np.asarray(m.vert_properties)[:, :3].astype(float), np.asarray(m.tri_verts).astype(np.int64),
+                           process=False)
+
+
 def _solido(Vs, Fs):
     import manifold3d as mf
     return mf.Manifold(mf.Mesh(vert_properties=np.asarray(Vs, np.float32), tri_verts=np.asarray(Fs, np.uint32)))
@@ -114,19 +140,33 @@ def _direcciones(c_xy, Bxy, centro_xy, lado):
     return tg, vb
 
 
-def _medir_reduccion(objetivo, tallada, R, c, tg, vb, ancho, cotas):
-    """La reducción en la ranura: el objetivo junto al plano de la ranura (del cruce hacia afuera, a no más de
-    `RADIO_DIENTE_MM` del punto), su distancia a lo tallado, separada en caras oclusales/incisales y axiales."""
+def _en_la_ranura(L, c, tg, vb, tipo, ancho, largo):
+    """Qué puntos (marco local) caen en la ranura: la vertical, del cruce hacia afuera a no más de `RADIO_DIENTE_MM` del
+    punto; la horizontal, la banda de `ancho` a la altura del punto, `largo` a lo largo de la arcada, del lado pedido; la
+    cruz, esa banda más la vertical de `ancho` y `largo` de alto, también sólo del lado pedido."""
+    d = L[:, :2] - c[:2]
+    u, v, z = d @ tg, d @ vb, L[:, 2] - c[2]
+    if tipo == "vertical":
+        return (np.abs(u) < ancho / 2) & (v >= -CRUCE_MM) & (np.linalg.norm(d, axis=1) < RADIO_DIENTE_MM)
+    lado = (v >= -1.0) & (v < RADIO_DIENTE_MM)
+    banda = (np.abs(u) < largo / 2) & (np.abs(z) < ancho / 2)
+    if tipo == "cruz":
+        banda |= (np.abs(u) < ancho / 2) & (np.abs(z) < largo / 2)
+    return lado & banda
+
+
+def _medir_reduccion(objetivo, tallada, R, c, tg, vb, ancho, cotas, tipo="vertical", largo=0.0):
+    """La reducción en la ranura: el objetivo que cae en ella (`_en_la_ranura`), su distancia a lo tallado, separada en
+    caras oclusales/incisales y axiales."""
     Lc = objetivo.triangles_center @ R.T
     d = Lc[:, :2] - c[:2]
-    cerca = np.linalg.norm(d, axis=1) < RADIO_DIENTE_MM + 1
+    cerca = np.linalg.norm(d, axis=1) < RADIO_DIENTE_MM + largo + 1
     sub = objetivo.submesh([np.flatnonzero(cerca)], append=True)
     n = int(np.clip(sub.area / 0.02, 2000, 200000))
     P, cara = trimesh.sample.sample_surface(sub, n, seed=0)
     N = sub.face_normals[cara] @ R.T
     L = P @ R.T
-    d = L[:, :2] - c[:2]
-    en = (np.abs(d @ tg) < ancho / 2) & (d @ vb >= -CRUCE_MM) & (np.linalg.norm(d, axis=1) < RADIO_DIENTE_MM)
+    en = _en_la_ranura(L, c, tg, vb, tipo, ancho, largo)
     dist = mas_cercano(tallada, P[en])[1] if en.any() else np.zeros(0)
     Nz = N[en, 2]
     tallado = dist > TALLADO_MM
@@ -142,11 +182,13 @@ def _medir_reduccion(objetivo, tallada, R, c, tg, vb, ancho, cotas):
             "puntos_en_la_ranura": int(en.sum()), "puntos_tallados": int(tallado.sum())}
 
 
-def disenar(V, F, eje, borde, cotas: CotasLlave, ranuras=(), tallada=None, paso_mm: float = 0.2) -> dict:
+def disenar(V, F, eje, borde, cotas: CotasLlave, ranuras=(), tallada=None, canales=(), paso_mm: float = 0.2) -> dict:
     """La llave sobre el objetivo `V, F` (escaneo abierto o modelo: el encerado sobre la arcada) con la vía de entrada
-    `eje` (de los dientes hacia la llave) y el `borde` en planta. `ranuras`: [{"punto": p (sobre el diente: el borde
-    incisal o el surco central), "lado": "vestibular"|"lingual"}]. `tallada`: (V, F) del escaneo con los dientes ya
-    tallados, en el mismo lugar. Devuelve la malla, lo medido y los avisos."""
+    `eje` (de los dientes hacia la llave) y el `borde` en planta. `ranuras`: [{"punto": p, "lado": "vestibular"|"lingual",
+    "tipo": "vertical" (por defecto: el punto en el borde incisal o el surco central) | "horizontal" | "cruz" (el punto
+    sobre la cara, a la altura que se quiere ver)}]. `tallada`: (V, F) del escaneo con los dientes ya tallados, en el
+    mismo lugar. `canales`: un punto sobre la cara por cada canal para la fresa. Devuelve la malla, lo medido y los
+    avisos."""
     import manifold3d as mf
 
     cotas.verificar()
@@ -204,18 +246,35 @@ def disenar(V, F, eje, borde, cotas: CotasLlave, ranuras=(), tallada=None, paso_
         tg, vb = _direcciones(c[:2], Bl[:, :2], centro, rr.get("lado"))
         a = cotas.ranura_mm / 2
         lejos = RADIO_DIENTE_MM + 25.0
-        Q = np.array([c[:2] - tg * a - vb * CRUCE_MM, c[:2] + tg * a - vb * CRUCE_MM,
-                      c[:2] + tg * a + vb * lejos, c[:2] - tg * a + vb * lejos])
-        if (Q[:, 0] * np.roll(Q[:, 1], -1) - np.roll(Q[:, 0], -1) * Q[:, 1]).sum() < 0:
-            Q = Q[::-1]
-        caja = mf.Manifold.extrude(mf.CrossSection([Q]), z1 - z0).translate([0.0, 0.0, z0]).transform(T)
+        tipo = rr.get("tipo") or "vertical"
+        if tipo not in ("vertical", "horizontal", "cruz"):
+            raise ValueError("la ranura es «vertical», «horizontal» o «cruz»")
+        if tipo != "vertical" and not cotas.ranura_largo_mm:
+            raise ValueError(f"una ranura {tipo} necesita su largo")
+        lg = cotas.ranura_largo_mm / 2
+
+        def caja_planta(u0, u1, v0, v1, zz0, zz1):
+            Q = np.array([c[:2] + tg * u0 + vb * v0, c[:2] + tg * u1 + vb * v0,
+                          c[:2] + tg * u1 + vb * v1, c[:2] + tg * u0 + vb * v1])
+            if (Q[:, 0] * np.roll(Q[:, 1], -1) - np.roll(Q[:, 0], -1) * Q[:, 1]).sum() < 0:
+                Q = Q[::-1]
+            return mf.Manifold.extrude(mf.CrossSection([Q]), zz1 - zz0).translate([0.0, 0.0, zz0]).transform(T)
+        if tipo == "vertical":
+            caja = caja_planta(-a, a, -CRUCE_MM, lejos, z0, z1)
+        else:
+            # sólo la pared del lado pedido: desde 1 mm adentro del diente (ahí no hay llave) hacia afuera
+            caja = caja_planta(-lg, lg, -1.0, lejos, c[2] - a, c[2] + a)
+            if tipo == "cruz":
+                caja = caja + caja_planta(-a, a, -1.0, lejos, c[2] - lg, c[2] + lg)
         quita = (llave ^ caja).volume()
         llave = llave - caja
-        fila = {"lado": rr.get("lado"), "volumen_quitado_mm3": round(float(quita), 2), "corta": bool(quita > 1e-3)}
+        fila = {"lado": rr.get("lado"), "tipo": tipo, "volumen_quitado_mm3": round(float(quita), 2),
+                "corta": bool(quita > 1e-3)}
         if not fila["corta"]:
             avisos.append("una ranura no corta la llave: el punto quedó fuera del borde")
         if malla_tallada is not None:
-            fila["reduccion"] = _medir_reduccion(objetivo, malla_tallada, R, c, tg, vb, cotas.ranura_mm, cotas)
+            fila["reduccion"] = _medir_reduccion(objetivo, malla_tallada, R, c, tg, vb, cotas.ranura_mm, cotas, tipo,
+                                                 cotas.ranura_largo_mm)
             red = fila["reduccion"]
             if not red["puntos_tallados"]:
                 avisos.append("en una ranura el diente no está tallado (el objetivo y lo tallado coinciden ahí): "
@@ -231,6 +290,46 @@ def disenar(V, F, eje, borde, cotas: CotasLlave, ranuras=(), tallada=None, paso_
         info.append(fila)
     medido["ranuras"] = info
 
+    # los canales para la fresa: perpendiculares a la cara (la normal alisada a 1,5 mm), con la torre del tope
+    canal_info, canal_ejes = [], []
+    if len(canales):
+        if not cotas.canal_fresa_mm:
+            raise ValueError("hay canales marcados pero faltan la fresa y la profundidad")
+        from scipy.spatial import cKDTree
+        arbol = cKDTree(objetivo.triangles_center)
+        r_aguj = cotas.canal_fresa_mm / 2 + h
+        r_torre = r_aguj + cotas.espesor_minimo_mm
+        alto_tope = cotas.canal_fresa_largo_mm - cotas.canal_profundidad_mm   # del objetivo a la cara del tope
+        for P in np.asarray(canales, float).reshape(-1, 3):
+            q, _, _ = mas_cercano(objetivo, P[None])
+            q = q[0]
+            ks = arbol.query_ball_point(q, 1.5)
+            n = (objetivo.face_normals[ks] * objetivo.area_faces[ks, None]).sum(0)
+            n /= max(np.linalg.norm(n), 1e-12)
+            x = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
+            x /= np.linalg.norm(x)
+            M = np.eye(4)[:3]
+            M[:, 0], M[:, 1], M[:, 2], M[:, 3] = x, np.cross(n, x), n, q
+            # la pared de la llave en esa dirección: hasta dónde llega desde la cara
+            loc, _, _ = _a_trimesh(llave).ray.intersects_location([q + n * 0.01], [n], multiple_hits=True)
+            t_pared = float(np.max((loc - q) @ n)) if len(loc) else 0.0
+            fila = {"alto_del_tope_mm": round(alto_tope, 3), "pared_mm": round(t_pared, 3)}
+            if alto_tope < t_pared + 0.05:
+                fila["llega"] = False
+                avisos.append(f"un canal: la pared de la llave ya está a {t_pared:.2f} mm de la cara y el tope de la fresa "
+                              f"tendría que quedar a {alto_tope:.2f}: la fresa no llega a la profundidad pedida (una fresa "
+                              f"más larga o una pared más fina)".replace(".", ","))
+            else:
+                fila["llega"] = True
+                torre = mf.Manifold.cylinder(alto_tope - (h + 0.3 * w), r_torre, r_torre, 32).translate(
+                    [0.0, 0.0, h + 0.3 * w]).transform(M)
+                llave = llave + torre
+            aguj = mf.Manifold.cylinder(alto_tope + 6.0, r_aguj, r_aguj, 32).translate([0.0, 0.0, -1.0]).transform(M)
+            llave = llave - aguj
+            canal_ejes.append((q, n))
+            canal_info.append(fila)
+    medido["canales"] = canal_info
+
     piezas = [p for p in llave.decompose() if p.volume() > ESQUIRLA_MM3]
     if len(piezas) > 1:
         avisos.append(f"la llave quedó en {len(piezas)} pedazos: una ranura la partió (cambiarla de lado o achicarla)")
@@ -244,8 +343,27 @@ def disenar(V, F, eje, borde, cotas: CotasLlave, ranuras=(), tallada=None, paso_
     arriba = Vk[(Vk @ R.T)[:, 2] > z_min + 0.5] if len(Vk) else Vk
     al = mas_cercano(objetivo, arriba[:: max(1, len(arriba) // 20000)])[1] if len(arriba) else np.array([0.0])
     medido["al_objetivo_min_mm"] = round(float(al.min()), 3)
+    # cada canal medido sobre la malla: el eje libre (la fresa pasa) y la cara del tope (desde arriba, por el anillo
+    # entre el agujero y el borde de la torre): la profundidad = el largo de la fresa menos esa altura
+    for fila, (q, n) in zip(canal_info, canal_ejes):
+        loc, _, _ = malla.ray.intersects_location([q - n * 0.5], [n], multiple_hits=True)
+        fila["libre"] = not len(loc)
+        if fila["llega"]:
+            r_med = (cotas.canal_fresa_mm / 2 + h + cotas.canal_fresa_mm / 2 + h + cotas.espesor_minimo_mm) / 2
+            x = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
+            x /= np.linalg.norm(x)
+            o = np.array([q + n * (fila["alto_del_tope_mm"] + 5.0) + r_med * (np.cos(t) * x + np.sin(t) * np.cross(n, x))
+                          for t in np.linspace(0, 2 * np.pi, 8, endpoint=False)])
+            loc, rayo, _ = malla.ray.intersects_location(o, np.repeat(-n[None], len(o), 0), multiple_hits=False)
+            if len(loc):
+                tope = float(np.median((loc - q) @ n))
+                fila["tope_medido_mm"] = round(tope, 3)
+                fila["profundidad_mm"] = round(cotas.canal_fresa_largo_mm - tope, 3)
+        if not fila["libre"]:
+            avisos.append("un canal no quedó libre: la fresa no pasa")
     estanca = bool(malla.is_watertight)
     aprueba = estanca and len(piezas) == 1 and all(f["corta"] for f in info) and \
+        all(f["llega"] and f["libre"] for f in canal_info) and \
         not any(a.startswith("en una ranura el diente no está tallado") for a in avisos)
     return {"vertices": Vk, "caras": Fk, "aprueba": aprueba, "avisos": avisos, "medido": medido, "estanca": estanca,
             "cuerpos": len(piezas), "volumen_mm3": round(float(llave.volume()), 1)}

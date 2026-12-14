@@ -115,6 +115,57 @@ rd = lr.disenar(Ve, Fe, Z, Badentro, cotas)
 ok(rd["medido"]["envuelve_el_borde_mm2"] == 0, "contraprueba: con el borde lejos del borde del escaneo no se suma nada",
    f"{rd['medido']['envuelve_el_borde_mm2']} mm²")
 
+# ══ 1c. La ranura horizontal, la ventana en cruz y el canal para la fresa ═══════════════════════════════════════════
+# el punto sobre la cara vestibular del diente (y = 9) a z = 4. Horizontal de 1,6 × 6: saca la pared vestibular entre
+# z = 3,2 y 4,8 para |x| < 3; el techo y la pared lingual quedan. Lo tallado está 1,0 mm adentro en la cara: la reducción
+# axial en la banda es 1,0. La cruz suma la vertical de 1,6 de ancho entre z = 1 y 7.
+ch = lr.CotasLlave(H, W, 1.5, 1.6, FU, ranura_largo_mm=6)
+CARA = [0.0, 9.0, 4.0]
+rh = lr.disenar(V, F, Z, B, ch, ranuras=[{"punto": CARA, "lado": "vestibular", "tipo": "horizontal"}], tallada=(Vt, Ft))
+mh = trimesh.Trimesh(rh["vertices"], rh["caras"])
+en_banda, fuera_banda = cruces(mh, [0.0, 25.0, 4.0], [0, -1.0, 0]), cruces(mh, [0.0, 25.0, 6.0], [0, -1.0, 0])
+ok(rh["aprueba"] and rh["cuerpos"] == 1 and len(en_banda) == 2 and len(fuera_banda) == 4
+   and len(cruces(mh, [0.0, 5.0, 7.0], [0, 0, 1.0])) == 2,
+   "horizontal: en la banda (z = 4) sólo queda la pared lingual; arriba (z = 6) las dos; el techo sigue; una pieza",
+   f"{len(en_banda)} · {len(fuera_banda)} cruces · {rh['avisos']}")
+ax = rh["medido"]["ranuras"][0]["reduccion"]["axial"]
+ok(ax is not None and abs(ax["mediana_mm"] - 1.0) < 0.05, "horizontal: la reducción axial medida en la banda es 1,0",
+   f"{ax}")
+rc = lr.disenar(V, F, Z, B, ch, ranuras=[{"punto": CARA, "lado": "vestibular", "tipo": "cruz"}])
+mc = trimesh.Trimesh(rc["vertices"], rc["caras"])
+ok(rc["aprueba"] and len(cruces(mc, [0.0, 25.0, 6.5], [0, -1.0, 0])) == 2 and len(cruces(mc, [2.0, 25.0, 6.5], [0, -1.0, 0])) == 4
+   and len(cruces(mc, [2.0, 25.0, 4.0], [0, -1.0, 0])) == 2,
+   "cruz: el brazo vertical abre x = 0 en z = 6,5 (no x = 2), y el horizontal abre x = 2 en z = 4")
+# el canal en (0, 9, 5): la normal es +y. Fresa de 1 mm, 6 mm del tope a la punta, 0,5 de profundidad: el tope queda a
+# 5,5 de la cara (la torre sobresale de la pared, que está a 2,1)
+cf = lr.CotasLlave(H, W, 1.5, 1.6, FU, canal_fresa_mm=1.0, canal_fresa_largo_mm=6.0, canal_profundidad_mm=0.5,
+                   fuente_reduccion="banco de prueba, NO clínico")
+rf = lr.disenar(V, F, Z, B, cf, canales=[[0.0, 9.0, 5.0]])
+mf_ = trimesh.Trimesh(rf["vertices"], rf["caras"])
+cn = rf["medido"]["canales"][0]
+ok(rf["aprueba"] and cn["llega"] and cn["libre"] and abs(cn["tope_medido_mm"] - 5.5) < 0.05 and abs(cn["profundidad_mm"] - 0.5) < 0.05,
+   "canal: libre, el tope medido a 5,5 de la cara y la fresa entra 0,5", f"{cn} · {rf['avisos']}")
+ok(not mf_.contains([[0.0, 9.0 + 3.0, 5.0]])[0] and mf_.contains([[1.35, 9.0 + 3.0, 5.0]])[0]
+   and not mf_.contains([[0.0, 9.0 + 6.0, 5.0]])[0],
+   "canal: el agujero vacío (r 0,6), la torre alrededor (r 2,1) y nada por encima del tope")
+cf2 = lr.CotasLlave(H, W, 1.5, 1.6, FU, canal_fresa_mm=1.0, canal_fresa_largo_mm=2.4, canal_profundidad_mm=0.5,
+                    fuente_reduccion="banco de prueba, NO clínico")
+rf2 = lr.disenar(V, F, Z, B, cf2, canales=[[0.0, 9.0, 5.0]])
+ok(not rf2["aprueba"] and not rf2["medido"]["canales"][0]["llega"] and any("no llega" in x for x in rf2["avisos"]),
+   "contraprueba: una fresa de 2,4 mm (tope a 1,9, la pared a 2,1): no llega, avisa y no aprueba", f"{rf2['avisos']}")
+for kw, que in ((dict(canal_fresa_mm=1.0, canal_fresa_largo_mm=6.0, canal_profundidad_mm=0.5), "un canal sin la fuente de la profundidad"),
+                (dict(ranura_largo_mm=30), "una ranura de 30 mm de largo")):
+    try:
+        lr.disenar(V, F, Z, B, lr.CotasLlave(H, W, 1.5, 1.6, FU, **kw), canales=[[0.0, 9.0, 5.0]])
+        ok(False, f"se niega {que}")
+    except ValueError as e:
+        ok(True, f"se niega {que}", str(e))
+try:
+    lr.disenar(V, F, Z, B, cotas, ranuras=[{"punto": CARA, "lado": "vestibular", "tipo": "horizontal"}])
+    ok(False, "se niega una ranura horizontal sin largo")
+except ValueError as e:
+    ok(True, "se niega una ranura horizontal sin largo", str(e))
+
 # ══ 2. Contrapruebas ══════════════════════════════════════════════════════════════════════════════════════════════
 r0 = lr.disenar(V, F, Z, B, cotas)
 m0 = trimesh.Trimesh(r0["vertices"], r0["caras"])
@@ -198,6 +249,21 @@ if os.path.exists(REAL):
     ok(red["axial"] and abs(red["axial"]["mediana_mm"] - esperada) < 0.06,
        f"caso real: la reducción vestibular medida en la ranura es la de la preparación ({esperada} mm)", f"{red}")
     ok(rr["aprueba"], "caso real: aprueba", f"{rr['avisos']}")
+    # la ranura horizontal a 4 mm del borde incisal, sobre la cara vestibular del 11 (el punto más vestibular a esa
+    # altura, junto a la línea media del diente): ahí la carilla también es de 0,5
+    cara11 = [7.18, -3.94, 33.59]
+    rh = lr.disenar(pre.vertices, pre.faces, eje, Br, lr.CotasLlave(H, W, 1.5, 1.6, FU, ranura_largo_mm=6),
+                    ranuras=[{"punto": cara11, "lado": "vestibular", "tipo": "horizontal"}], tallada=(tal.vertices, tal.faces))
+    axh = rh["medido"]["ranuras"][0]["reduccion"]["axial"]
+    ok(rh["estanca"] and rh["cuerpos"] == 1 and axh and abs(axh["mediana_mm"] - esperada) < 0.06,
+       f"caso real: la ranura horizontal mide la reducción vestibular de lado a lado ({esperada} mm)", f"{axh}")
+    # un canal a 3 mm del borde: fresa de 1 mm, 6 del tope a la punta, 0,5 de profundidad
+    rc = lr.disenar(pre.vertices, pre.faces, eje, Br,
+                    lr.CotasLlave(H, W, 1.5, 1.6, FU, canal_fresa_mm=1.0, canal_fresa_largo_mm=6.0, canal_profundidad_mm=0.5,
+                                  fuente_reduccion="banco de prueba, NO clínico"), canales=[[7.2, -4.97, 33.62]])
+    cn = rc["medido"]["canales"][0]
+    ok(rc["estanca"] and rc["cuerpos"] == 1 and cn["llega"] and cn["libre"] and abs(cn["profundidad_mm"] - 0.5) < 0.05,
+       "caso real: el canal queda libre y, con la fresa apoyada en su tope, entra 0,5", f"{cn}")
     # la ventana de la carilla se afina hacia su margen: el mínimo en la ranura es el del borde de la ventana
     ok(red["axial"]["min_mm"] < 0.3 and red["axial"]["max_mm"] < esperada + 0.06,
        "caso real: el mínimo es el del borde de la ventana (se afina) y el máximo no pasa la reducción pedida",
