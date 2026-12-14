@@ -2,6 +2,9 @@
 # (30 si es versión mayor): los paquetes con malware suelen detectarse y bajarse del registro en horas o pocos días, y
 # así nunca llegan a una propuesta. Las actualizaciones de SEGURIDAD no esperan.
 #
+# Sólo versiones menores y de corrección: un salto de versión mayor (vite 8, TypeScript 7, Tailwind 4) obliga a migrar
+# código y se decide aparte. Las actualizaciones de SEGURIDAD llegan igual, aunque sean mayores.
+#
 # Las propuestas llegan como pull request y el CI las prueba. No se fusionan en GitHub: el repo de trabajo es el local
 # y lo que sube por el espejo pisa a GitHub. Se aplica la misma versión en local, se prueba y se sube
 # (docs/general-seguridad.md).
@@ -16,6 +19,9 @@ updates:
       default-days: 7
       semver-major-days: 30
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
     groups:
       front:
         patterns: ['*']
@@ -30,6 +36,9 @@ updates:
       default-days: 7
       semver-major-days: 30
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
     groups:
       motor:
         patterns: ['*']
@@ -45,6 +54,8 @@ updates:
       semver-major-days: 30
     open-pull-requests-limit: 5
     ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
       # la versión del crate y la de wasm-bindgen-cli (instaladores.yml, .devcontainer) tienen que ser LA MISMA
       - dependency-name: wasm-bindgen
     groups:

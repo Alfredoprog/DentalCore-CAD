@@ -13,7 +13,7 @@ qué hace el repositorio contra eso y cómo hay que trabajar para que siga valie
 | pip sólo con paquetes ya compilados | `--only-binary=:all:` en el CI, `PIP_ONLY_BINARY` en el contenedor | un `setup.py` que corre código al instalar |
 | Revisor de dependencias | `.github/seguridad/revisar-dependencias.mjs` (corre en el CI y al preparar el contenedor) | un paquete que no viene del registro oficial, sin suma sha512, de git o de una url; un paquete **nuevo** con script de instalación; un crate que no es de crates.io; un requisito de Python sin versión exacta o con otro índice |
 | Firmas del registro | `npm audit signatures` | un paquete alterado después de publicado |
-| Espera antes de actualizar | `.github/dependabot.yml`: 7 días, 30 si es versión mayor | las versiones con malware, que suelen retirarse en horas o días. Las actualizaciones de seguridad no esperan |
+| Espera antes de actualizar | `.github/dependabot.yml`: 7 días, y sólo versiones menores (un salto mayor se decide aparte) | las versiones con malware, que suelen retirarse en horas o días. Las actualizaciones de seguridad no esperan |
 | Vulnerabilidades conocidas | `seguridad.yml` con OSV-Scanner, todas las semanas y con cada cambio de dependencias | las 661 dependencias (npm, Python completo con lo indirecto, Rust). Las aceptadas están en `.github/seguridad/osv-scanner.toml`, **cada una con motivo y vencimiento** |
 | Secretos | `secretos.yml` con gitleaks sobre toda la historia, en cada subida | una clave que llegó a un commit (se revoca y se cambia: borrarla no alcanza) |
 | Los propios workflows | `seguridad.yml` con zizmor | inyección por expresiones `${{ }}`, permisos de más, credenciales que quedan en el disco |
