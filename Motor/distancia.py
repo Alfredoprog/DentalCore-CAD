@@ -47,14 +47,18 @@ def _arboles(V, F):
     T = V[F]
     c = T.mean(axis=1)
     r = np.sqrt(((T - c[:, None]) ** 2).sum(axis=2).max(axis=1))
-    # clases de tamaño: hasta 3 × la mediana, y de ahí cada una 3 veces la anterior (una malla de la encía mezcla
-    # triángulos de 0,1 mm con planos de 10: con un solo ρ, la bola de cada punto abarcaba media malla)
+    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    ln = np.linalg.norm(n, axis=1)
+    n = np.where(ln[:, None] > 1e-30, n / np.maximum(ln, 1e-30)[:, None], 0.0)
+    # clases de tamaño: hasta 1,5 × la mediana, y de ahí cada una 1,5 veces la anterior (una malla de la encía mezcla
+    # triángulos de 0,1 mm con planos de 10: con un solo ρ, la bola de cada punto abarcaba media malla). Con ×3 la bola
+    # de un punto a 2 mm de un escaneo denso traía ~240 baricentros; con ×1,5, ~145 (la cubeta del 469, 14/12)
     med = max(float(np.median(r)), 1e-12)
-    clase = np.maximum(0, np.ceil(np.log(np.maximum(r, 1e-300) / (3.0 * med)) / np.log(3.0))).astype(int)
+    clase = np.maximum(0, np.ceil(np.log(np.maximum(r, 1e-300) / (1.5 * med)) / np.log(1.5))).astype(int)
     grupos = []
     for k in np.unique(clase):
         sel = np.nonzero(clase == k)[0]
-        grupos.append((sel, cKDTree(c[sel]), c[sel], r[sel]))
+        grupos.append((sel, cKDTree(c[sel]), c[sel], r[sel], n[sel]))
     return grupos
 
 
@@ -64,7 +68,7 @@ def _exacta(V, F, P, ip, t):
     return Q, np.linalg.norm(P[ip] - Q, axis=1)
 
 
-def _en_grupo(V, F, P, sel, arbol, c, r, hasta, cota):
+def _en_grupo(V, F, P, sel, arbol, c, r, nrm, hasta, cota):
     """Primero una cota: la distancia a los triángulos de los K_INICIAL baricentros más cercanos (exacta para esos, así
     que nunca menor que la verdadera). Después, todos los baricentros a menos de cota + ρ máx (los únicos que pueden
     estar más cerca), filtrados por el ρ de cada uno antes de la cuenta exacta. Con `hasta`, la bola no pasa de
@@ -127,7 +131,16 @@ def _en_grupo(V, F, P, sel, arbol, c, r, hasta, cota):
                 continue
             cand = np.concatenate([np.asarray(bolas[j], np.int64) for j in ib])
             rep = np.repeat(ip[ib], largo[ib])
-            sirve = np.linalg.norm(P[rep] - c[cand], axis=1) - r[cand] < np.minimum(d[rep], hasta)  # el ρ de cada uno
+            # la cota de cada triángulo: está en su plano y a menos de ρ de su baricentro, así que su distancia es al
+            # menos √(h² + max(0, s − ρ)²) (h: al plano, s: del pie del punto en el plano al baricentro). Lejos de una
+            # superficie casi plana, |P − c| − ρ deja pasar todo el disco de √(2·d·ρ) alrededor del pie; ésta, casi
+            # nada (14/12: la cubeta del 469 pasaba 100 triángulos por punto a la cuenta exacta)
+            w = P[rep] - c[cand]
+            h = np.einsum("ij,ij->i", w, nrm[cand])
+            s2 = np.maximum(np.einsum("ij,ij->i", w, w) - h * h, 0.0)
+            g = np.maximum(np.sqrt(s2) - r[cand], 0.0)
+            lim = np.minimum(d[rep], hasta)
+            sirve = h * h + g * g < lim * lim
             rep, cand = rep[sirve], cand[sirve]
             if not len(rep):
                 continue
