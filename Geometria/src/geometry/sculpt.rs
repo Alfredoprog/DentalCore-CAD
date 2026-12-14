@@ -1886,3 +1886,41 @@ pub fn frenar_espesor(base: &TriMeshData, m: &mut TriMeshData, espesor_min: f32)
     }
     frenados
 }
+
+/// ABRASIÓN (14/12): aplana las puntas de las cúspides en una faceta, `mm` por debajo de cada punta, como el desgaste.
+/// En planta, alrededor de cada punta (`puntas`, de `puntos_para_fijar`), lo que está por encima de (altura de la punta −
+/// `mm`) baja hasta esa altura: del todo a menos de `radio_mm / 2` de la punta y en degradé hasta `radio_mm`. Lo de
+/// abajo no se toca. Sólo geometría: `mm` y el radio son de la herramienta. Valores absolutos desde `base`.
+pub fn abrasion(base: &TriMeshData, origen: Vec3, eje: Vec3, puntas: &[Vec3], mm: f32, radio_mm: f32) -> TriMeshData {
+    let mut out = base.clone();
+    if mm <= 0.0 || puntas.is_empty() {
+        return out;
+    }
+    let (u, v, a) = build_orthonormal_basis(eje);
+    let n = out.positions.len();
+    let has_ext = out.is_external.len() == n;
+    let tips: Vec<(f32, f32, f32)> = puntas.iter().map(|p| { let r = *p - origen; (r.dot(u), r.dot(v), r.dot(a)) }).collect();
+    for i in 0..n {
+        if has_ext && !out.is_external[i] {
+            continue;
+        }
+        let r = out.positions[i] - origen;
+        let (x, y, h) = (r.dot(u), r.dot(v), r.dot(a));
+        let mut baja = 0.0f32;
+        for &(tx, ty, th) in &tips {
+            let d = (x - tx).hypot(y - ty);
+            if d >= radio_mm {
+                continue;
+            }
+            let sobra = h - (th - mm);
+            if sobra > 0.0 {
+                baja = baja.max(sobra * (1.0 - smoothstep(radio_mm * 0.5, radio_mm, d)));
+            }
+        }
+        if baja > 0.0 {
+            out.positions[i] -= a * baja;
+        }
+    }
+    out.compute_normals();
+    out
+}

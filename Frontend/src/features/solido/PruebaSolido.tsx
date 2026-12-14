@@ -284,6 +284,27 @@ export const PruebaSolido: React.FC = () => {
             anota({ titulo: '11e. Pintar y tirar 0,3 mm la cúspide',
                 ok: pintadosM > 0 && Math.abs(mv(k) - 0.3) < 1e-4 && lejosT === 0 && intraT === 0 && mv(iq) === 0 && !!ht && (ht.espesor?.bajo_minimo ?? 1) === 0 && difT === 0,
                 detalle: ht ? `${pintadosM} vértices pintados · la cúspide subió ${(1000 * mv(k)).toFixed(1)} µm · a más de 2,6 mm ${(1000 * lejosT).toFixed(1)} µm · el pintado quieto ${(1000 * mv(iq)).toFixed(1)} µm · el intradós ${(1000 * intraT).toFixed(1)} µm · el Motor: espesor mín ${(1000 * (ht.espesor?.min_mm ?? 0)).toFixed(0)} µm (${ht.espesor?.bajo_minimo} bajo), estanca ${ht.estanca ? 'sí' : 'no'} · deshacer deja ${(1000 * difT).toFixed(3)} µm` : (rt as { ok: false; error: string }).error });
+            // 11f. ABRASIÓN 0,3 mm: la cúspide más alta baja 0,3 sobre el eje de inserción (la faceta), el intradós no se mueve
+            // y el Motor no mide nada bajo el mínimo; volver a 0 da la de partida.
+            const pc = e.posiciones;
+            const ax = Array.from(s3.eje.length === 3 ? s3.eje : dir);
+            const alto = (a: Float32Array) => { let m = -Infinity; for (let i = 0; i < ext.length; i++) if (ext[i]) m = Math.max(m, a[3 * i] * ax[0] + a[3 * i + 1] * ax[1] + a[3 * i + 2] * ax[2]); return m; };
+            const nAb = e.abrasion(0.3);
+            const pab = e.posiciones;
+            let intraA = 0;
+            for (let i = 0; i < ext.length; i++) if (!ext[i]) intraA = Math.max(intraA, Math.hypot(pab[3 * i] - pc[3 * i], pab[3 * i + 1] - pc[3 * i + 1], pab[3 * i + 2] - pc[3 * i + 2]));
+            const bajoA = alto(pc) - alto(pab);
+            const sa = e.terminar();
+            const rab = await medirS(sa);
+            sa.free();
+            const ha = rab.ok ? rab.resultado : null;
+            e.abrasion(0);
+            const p0a = e.posiciones;
+            let vueltaA = 0;
+            for (let i = 0; i < pc.length; i++) vueltaA = Math.max(vueltaA, Math.abs(p0a[i] - pc[i]));
+            anota({ titulo: '11f. Abrasión 0,3 mm de las cúspides, y volver',
+                ok: nAb >= 3 && bajoA > 0.2 && bajoA <= 0.3 + 1e-3 && intraA === 0 && !!ha && (ha.espesor?.bajo_minimo ?? 1) === 0 && vueltaA === 0,
+                detalle: ha ? `${nAb} puntas · lo más alto bajó ${(1000 * bajoA).toFixed(0)} µm (sobre el eje de la cáscara) · el intradós ${(1000 * intraA).toFixed(1)} µm · el Motor: espesor mín ${(1000 * (ha.espesor?.min_mm ?? 0)).toFixed(0)} µm (${ha.espesor?.bajo_minimo} bajo) · al volver a 0 quedan ${(1000 * vueltaA).toFixed(3)} µm` : (rab as { ok: false; error: string }).error });
             e.free();
             // 12. EL MAPA DE ESPESOR (fase 7, #13) sobre la cáscara reforzada: el Motor midió 0 puntos bajo el mínimo lejos del
             // margen. El mapa de Apex (rayos por la normal; los de respaldo ×0,98) se equivoca hacia lo FINO: −1,2 % en la

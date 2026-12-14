@@ -8,7 +8,7 @@
 //! lo muestra, igual que las negativas del Motor en Python.
 use crate::geometry::connector::perforate_implant_screw_channel_watertight;
 use crate::geometry::smart_tools::SmartToolsEngine;
-use crate::geometry::sculpt::{frenar_espesor, pesos_fijos, pesos_tirar, puntos_para_fijar, respetar_fijos, CrownSculptor, MorphSession, PointSpatialGrid, SculptMode, SculptStrokeCache};
+use crate::geometry::sculpt::{abrasion, frenar_espesor, pesos_fijos, pesos_tirar, puntos_para_fijar, respetar_fijos, CrownSculptor, MorphSession, PointSpatialGrid, SculptMode, SculptStrokeCache};
 use wasm_bindgen::prelude::*;
 
 use crate::core::library_manager::{ToothLibraryManager, ALL_FDI_TEETH};
@@ -458,6 +458,8 @@ pub struct Esculpidor {
     banda_mm: f32,
     pesos_tirar: Vec<f32>,
     base_tirar: Option<TriMeshData>,
+    /// La cáscara al empezar la abrasión (valores absolutos desde acá) y sus puntas de cúspide.
+    base_abrasion: Option<(TriMeshData, Vec<Vec3>)>,
     /// Cuánto queda fijo cada vértice (0 libre, 1 fijo): las puntas de las cúspides y el ecuador, si se pidieron.
     fijo: Vec<f32>,
     /// La cáscara al tomar con el morph (el morph arrastra desde ahí), para devolver lo fijo a su lugar.
@@ -479,7 +481,7 @@ impl Esculpidor {
         let cache = CrownSculptor::prepare_sculpt_cache(&s.malla);
         Esculpidor { s, cache, morph: None, historia: Vec::new(), base_transformacion: None, base_zonas: None,
                      rehechos: Vec::new(), fijo: Vec::new(), base_morph: None,
-                     movil: Vec::new(), quieto: Vec::new(), banda_mm: 1.5, pesos_tirar: Vec::new(), base_tirar: None }
+                     movil: Vec::new(), quieto: Vec::new(), banda_mm: 1.5, pesos_tirar: Vec::new(), base_tirar: None, base_abrasion: None }
     }
 
     #[wasm_bindgen(getter)] pub fn posiciones(&self) -> Vec<f32> { plano(&self.s.malla.positions) }
@@ -596,6 +598,31 @@ impl Esculpidor {
         Ok(frenados)
     }
 
+    /// ABRASIÓN: aplana las puntas de las cúspides `mm` (0–1,5) en facetas de 2,5 mm de radio (`sculpt::abrasion`), sin
+    /// bajar del espesor mínimo. Valor absoluto desde la cáscara de cuando se empezó (0 vuelve a ella). Devuelve cuántas
+    /// puntas aplanó; 0 si no encontró cúspides.
+    pub fn abrasion(&mut self, mm: f32) -> Result<u32, JsError> {
+        if !(0.0..=1.5).contains(&mm) { return Err(JsError::new("Abrasión entre 0 y 1,5 mm.")); }
+        self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None;
+        if self.base_abrasion.is_none() {
+            self.empezar_trazo();
+            let curva = &self.s.curva;
+            let origen = if curva.is_empty() { self.s.malla.center() } else { curva.iter().copied().sum::<Vec3>() / curva.len() as f32 };
+            let (puntas, _) = puntos_para_fijar(&self.s.malla, origen, self.s.eje_insercion, 1.5, 0.3);
+            self.base_abrasion = Some((self.s.malla.clone(), puntas));
+        }
+        let (base, puntas) = self.base_abrasion.as_ref().unwrap();
+        let curva = &self.s.curva;
+        let origen = if curva.is_empty() { base.center() } else { curva.iter().copied().sum::<Vec3>() / curva.len() as f32 };
+        let mut m = abrasion(base, origen, self.s.eje_insercion, puntas, mm, 2.5);
+        if frenar_espesor(base, &mut m, self.s.espesor_min) > 0 { m.compute_normals(); }
+        let n = puntas.len() as u32;
+        let antes = base.positions.clone();
+        self.s.malla = m;
+        if !self.fijo.is_empty() { respetar_fijos(&mut self.s.malla.positions, &antes, &self.fijo); self.s.malla.compute_normals(); }
+        Ok(n)
+    }
+
     /// Suelta lo que se tiraba: el próximo tirón empieza desde acá.
     pub fn soltar_tirar(&mut self) { self.base_tirar = None; }
 
@@ -609,7 +636,7 @@ impl Esculpidor {
             Some(p) => {
                 self.historia.push(std::mem::replace(&mut self.s.malla.positions, p));
                 self.s.malla.compute_normals();
-                self.morph = None; self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None;
+                self.morph = None; self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None; self.base_abrasion = None;
                 true
             }
             None => false,
@@ -644,7 +671,7 @@ impl Esculpidor {
         match self.historia.pop() {
             Some(p) => {
                 self.rehechos.push(std::mem::replace(&mut self.s.malla.positions, p));
-                self.s.malla.compute_normals(); self.morph = None; self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None; true
+                self.s.malla.compute_normals(); self.morph = None; self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None; self.base_abrasion = None; true
             }
             None => false,
         }
@@ -660,7 +687,7 @@ impl Esculpidor {
             || [sx, sy, sz].iter().any(|v| !(0.8..=1.2).contains(v)) {
             return Err(JsError::new("Mover ±2 mm, girar ±20°, escalar entre 0,8 y 1,2."));
         }
-        self.base_zonas = None; self.base_tirar = None;
+        self.base_zonas = None; self.base_tirar = None; self.base_abrasion = None;
         if self.base_transformacion.is_none() {
             self.empezar_trazo();
             self.base_transformacion = Some(self.s.malla.clone());
@@ -672,7 +699,7 @@ impl Esculpidor {
     }
 
     /// Deja fija la transformación actual (y el modelado por zonas): la próxima empieza desde acá.
-    pub fn fijar_transformacion(&mut self) { self.base_transformacion = None; self.base_zonas = None; }
+    pub fn fijar_transformacion(&mut self) { self.base_transformacion = None; self.base_zonas = None; self.base_abrasion = None; }
 
     /// MODELADO ANATÓMICO POR ZONAS (`apply_regional_morphing` de Apex, su «morphing anatómico» de la v0.6.2): sube o
     /// baja las cúspides, ahonda o llena la fosa y abomba o adelgaza el ecuador, en el marco de la pieza (z = eje de
@@ -685,7 +712,7 @@ impl Esculpidor {
         if cuspides_mm.abs() > 1.5 || fosa_mm.abs() > 1.2 || ecuador_mm.abs() > 1.2 {
             return Err(JsError::new("Cúspides ±1,5 mm; fosa y ecuador ±1,2 mm."));
         }
-        self.base_transformacion = None; self.base_tirar = None;
+        self.base_transformacion = None; self.base_tirar = None; self.base_abrasion = None;
         if self.base_zonas.is_none() {
             self.empezar_trazo();
             self.base_zonas = Some(self.s.malla.clone());

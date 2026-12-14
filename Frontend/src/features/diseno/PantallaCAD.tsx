@@ -731,6 +731,9 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const [subTirar, setSubTirar] = useState<'movil' | 'quieto' | 'borrar' | 'tirar'>('movil');
     const [banda, setBanda] = useState(1.5);
     const [pintados, setPintados] = useState(0);
+    /** Abrasión de las puntas de las cúspides (mm), absoluta desde que se empezó; «Zonas» y ella se fijan mutuamente. */
+    const [abrasionMm, setAbrasionMm] = useState(0);
+    const [puntasAbrasion, setPuntasAbrasion] = useState<number | null>(null);
     /** Lo que queda fijo al esculpir (puntas de las cúspides, ecuador) y cuántos puntos de cada cosa marcó el núcleo. */
     const [fijar, setFijar] = useState({ cuspides: false, ecuador: false });
     const [fijados, setFijados] = useState<number | null>(null);
@@ -1622,19 +1625,28 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     };
     const modelarZonas = (nuevo: typeof zonas) => {
         setZonas(nuevo);
+        setAbrasionMm(0);
         const e = esculpidor.current;
         if (!e) return;
         try { e.zonas(nuevo.cuspides, nuevo.fosa, nuevo.ecuador); redibujar(); setTrazos(e.trazos); }
         catch (err) { setErrorSolido(err instanceof Error ? err.message : String(err)); }
     };
-    const fijarTransformacion = () => { esculpidor.current?.fijar_transformacion(); setTransf(TRANSF0); setZonas(ZONAS0); };
+    const abradir = (mm: number) => {
+        setAbrasionMm(mm);
+        setZonas(ZONAS0);
+        const e = esculpidor.current;
+        if (!e) return;
+        try { setPuntasAbrasion(e.abrasion(mm)); redibujar(); setTrazos(e.trazos); }
+        catch (err) { setErrorSolido(err instanceof Error ? err.message : String(err)); }
+    };
+    const fijarTransformacion = () => { esculpidor.current?.fijar_transformacion(); setTransf(TRANSF0); setZonas(ZONAS0); setAbrasionMm(0); };
     const soltarEsculpido = () => { esculpidor.current?.morph_soltar(); tomado.current = null; setTrazos(esculpidor.current?.trazos ?? 0); };
     const cambiarBanda = (mm: number) => { setBanda(mm); try { esculpidor.current?.banda(mm); colorear(); } catch (err) { setErrorSolido(err instanceof Error ? err.message : String(err)); } };
     const limpiarPintura = () => { esculpidor.current?.limpiar_pintura(); setPintados(0); colorear(); };
     /** Shift + rueda: el radio del pincel de a 0,1 mm, entre 0,5 y 4 (el rango del control). */
     const ruedaEsculpido = (sube: boolean) => setPincel((x) => ({ ...x, radio: Math.round(Math.min(4, Math.max(0.5, x.radio + (sube ? 0.1 : -0.1))) * 10) / 10 }));
-    const deshacerEsculpido = () => { if (esculpidor.current?.deshacer()) { redibujar(); setTrazos(esculpidor.current.trazos); setRehechos(esculpidor.current.rehechos); setTransf(TRANSF0); setZonas(ZONAS0); } };
-    const rehacerEsculpido = () => { if (esculpidor.current?.rehacer()) { redibujar(); setTrazos(esculpidor.current.trazos); setRehechos(esculpidor.current.rehechos); setTransf(TRANSF0); setZonas(ZONAS0); } };
+    const deshacerEsculpido = () => { if (esculpidor.current?.deshacer()) { redibujar(); setTrazos(esculpidor.current.trazos); setRehechos(esculpidor.current.rehechos); setTransf(TRANSF0); setZonas(ZONAS0); setAbrasionMm(0); } };
+    const rehacerEsculpido = () => { if (esculpidor.current?.rehacer()) { redibujar(); setTrazos(esculpidor.current.trazos); setRehechos(esculpidor.current.rehechos); setTransf(TRANSF0); setZonas(ZONAS0); setAbrasionMm(0); } };
     // Ctrl/Cmd+Z deshace y Ctrl/Cmd+Y (o Shift+Ctrl+Z) rehace, mientras se esculpe y fuera de un campo de texto
     useEffect(() => {
         if (modoEsculpir === null) return;
@@ -2930,6 +2942,12 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                                            onChange={(e) => modelarZonas({ ...zonas, [k]: Number(e.target.value) })} className="w-24" />
                                                 </label>
                                             ))}
+                                            <label className="flex items-center justify-between gap-2" title="Aplana las puntas de las cúspides en facetas, como el desgaste: 0 en punta, más mm más planas">
+                                                <span className="text-muted">Abrasión de las cúspides (mm) <b className="tabular-nums text-body">{abrasionMm}</b></span>
+                                                <input id="zonas-abrasion" type="range" min={0} max={1.5} step={0.05} value={abrasionMm}
+                                                       onChange={(e) => abradir(Number(e.target.value))} className="w-24" />
+                                            </label>
+                                            {puntasAbrasion === 0 && abrasionMm > 0 && <div className="text-[11px] text-riesgo">No se encontraron puntas de cúspide para aplanar.</div>}
                                             <div className="text-faint text-[11px]">Por zonas de la anatomía, en el marco de la pieza. El borde junto al margen y el intradós quedan fijos, y nada baja del espesor mínimo.</div>
                                             <button onClick={fijarTransformacion} className="w-full h-7 rounded-md bg-surface border border-line font-semibold">Fijar y seguir</button>
                                         </div>

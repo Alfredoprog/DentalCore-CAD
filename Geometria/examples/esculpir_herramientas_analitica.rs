@@ -16,9 +16,11 @@
 //!    centro (margen 1 mm), lo que está sobre ella no se mueve.
 //! 5. EL TOPE DEL ESPESOR (`frenar_espesor`), con una cáscara analítica: dos losas paralelas, la de abajo intradós (z = 0)
 //!    y la de arriba externa (z = 1); bajar la de arriba 0,8 la deja a 0,2, y con mínimo 0,5 vuelve a 0,5 exacto.
+//! 6. ABRASIÓN 0,3 en la pieza de las cuatro cúspides (puntas en z = 7,0): lo más alto queda en 6,7 en cada cúspide,
+//!    el centro de la fosa (z = 6,03) y el costado no se mueven; con 0 queda igual.
 //! `cargo run --release --example esculpir_herramientas_analitica`
 use dentalcore_cad_geometria::geometry::mesh::TriMeshData;
-use dentalcore_cad_geometria::geometry::sculpt::{frenar_espesor, pesos_fijos, pesos_tirar, puntos_para_fijar, respetar_fijos, CrownSculptor, SculptMode};
+use dentalcore_cad_geometria::geometry::sculpt::{abrasion, frenar_espesor, pesos_fijos, pesos_tirar, puntos_para_fijar, respetar_fijos, CrownSculptor, SculptMode};
 use glam::Vec3;
 use std::f32::consts::PI;
 
@@ -238,6 +240,20 @@ fn main() {
     let intra_mov = (0..k).map(|i| baja.positions[i].distance(cascara.positions[i])).fold(0.0f32, f32::max);
     ok((zc - 0.5).abs() < 1e-4 && fr > 0 && intra_mov == 0.0, "el tope: bajar 0,8 la cara de 1 mm vuelve a 0,5 (el mínimo), sin tocar el intradós",
        format!("z {zc:.4} · frenó {fr} · intradós {intra_mov}"));
+
+    // ══ 6. ABRASIÓN ══
+    let ab = abrasion(&p0, Vec3::ZERO, Vec3::Z, &puntas, 0.3, 2.5);
+    let tope_ab = ab.positions.iter().map(|p| p.z).fold(f32::MIN, f32::max);
+    let alto_punta = puntas.iter().map(|p| p.z).fold(f32::MIN, f32::max);
+    let por_cuspide: Vec<f32> = esperadas.iter().map(|e| ab.positions.iter().filter(|p| Vec3::new(p.x, p.y, 0.0).distance(*e) < 0.6)
+        .map(|p| p.z).fold(f32::MIN, f32::max)).collect();
+    let centro = ab.positions.iter().zip(&p0.positions).filter(|(_, q)| q.x.hypot(q.y) < 0.3).map(|(p, q)| p.distance(*q)).fold(0.0f32, f32::max);
+    let costado = ab.positions.iter().zip(&p0.positions).filter(|(_, q)| q.z < 5.9).map(|(p, q)| p.distance(*q)).fold(0.0f32, f32::max);
+    ok((tope_ab - (alto_punta - 0.3)).abs() < 1e-4 && por_cuspide.iter().all(|z| (z - (alto_punta - 0.3)).abs() < 0.01) && centro == 0.0 && costado == 0.0,
+       "abrasión 0,3: cada cúspide queda 0,3 más baja (faceta), la fosa y el costado no se mueven",
+       format!("punta {alto_punta:.3} → {tope_ab:.3} · por cúspide {:?} · fosa {centro} · costado {costado}", por_cuspide.iter().map(|z| (z * 1000.0).round() / 1000.0).collect::<Vec<_>>()));
+    let ab0 = abrasion(&p0, Vec3::ZERO, Vec3::Z, &puntas, 0.0, 2.5);
+    ok(ab0.positions == p0.positions, "contraprueba: abrasión 0 deja la pieza igual", String::new());
 
     println!("{}", if fallos == 0 { "TODO OK".to_string() } else { format!("{} FALLAS", fallos) });
     std::process::exit(if fallos == 0 { 0 } else { 1 });
