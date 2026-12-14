@@ -495,18 +495,18 @@ export const CAPITULOS: Capitulo[] = [
     {
         id: 'cubeta', titulo: 'La cubeta individual', icono: 'inventory_2', minutos: 5,
         videos: [{ src: 'tour/cubeta.mp4', titulo: 'La cubeta individual, de punta a punta' }, { src: 'tour/cubeta-abierta.mp4', titulo: 'La cubeta abierta, para implantes' }],
-        resumen: 'La cubeta de impresión hecha a la medida de la arcada: espaciador parejo, topes, mango, perforaciones y ventanas para implantes.',
+        resumen: 'La cubeta de impresión hecha a la medida de la arcada: espaciador parejo, topes, mango, apoyos para los dedos, perforaciones y ventanas para implantes.',
         bloques: [
             { tipo: 'texto', parrafos: [
                 'Una **cubeta individual** es una cubeta de impresión hecha sobre un modelo previo del paciente. La de stock viene en talles y deja el material grueso en unos lugares y fino en otros; la individual deja el mismo espesor en todos lados, y el material se contrae parejo al fraguar.',
-                'El lugar del material es el **espaciador**. Los **topes** son columnas que lo cruzan y apoyan en el diente, para que la cubeta asiente siempre a la misma distancia; el **mango** sale hacia afuera desde adelante, y las **perforaciones** retienen el material (la otra forma es el adhesivo de cubeta).',
+                'El lugar del material es el **espaciador**. Los **topes** son columnas que lo cruzan y apoyan en el diente, para que la cubeta asiente siempre a la misma distancia; el **mango** sale hacia afuera desde adelante (plano, o en L con un brazo que sube para tomarla por fuera de los labios), los **apoyos para los dedos** son discos planos sobre los premolares donde se aprieta para asentarla pareja, y las **perforaciones** retienen el material (la otra forma es el adhesivo de cubeta).',
             ] },
             { tipo: 'texto', titulo: 'Cuánto espaciador', parrafos: [
                 'No hay acuerdo sobre el espesor ideal de material dentro de la cubeta: en la literatura va de 1 a 5 mm [93]. En un estudio con cubetas impresas y silicona de adición, los modelos salieron igual de exactos con 2 y con 4 mm de espaciador [93]. Por eso el programa no trae un valor: lo escribe el profesional con su fuente, igual que la pared y el mínimo de la resina, que da su fabricante.',
             ] },
             { tipo: 'texto', titulo: 'Lo que hace el programa', parrafos: [
-                'Propone el contorno (la huella del escaneo, achicada lo que se pida) y la vía de salida. Rellena los socavados en esa dirección, para que la cubeta no se trabe, y arma la cáscara con el espaciador y la pared. Los topes apoyan en el diente, el mango no baja del tejido más el espaciador en ninguna dirección, y cada perforación se hace perpendicular a la superficie sólo si atraviesa la pared entera.',
-                'Después mide lo que hizo: el espaciador real, la pared lejos del borde (el filo del borde, aparte), si cada tope llega al techo y cuántas perforaciones atraviesan.',
+                'Propone el contorno (la huella del escaneo, achicada lo que se pida) y la vía de salida. Rellena los socavados en esa dirección, para que la cubeta no se trabe, y arma la cáscara con el espaciador y la pared. Los topes apoyan en el diente, el mango y los apoyos no bajan del tejido más el espaciador en ninguna dirección (el espaciador queda vacío debajo), y cada perforación se hace perpendicular a la superficie sólo si atraviesa la pared entera.',
+                'Después mide lo que hizo: el espaciador real, la pared lejos del borde (el filo del borde, aparte), si cada tope llega al techo, cuánto sale el mango y cuánto sube su brazo, cuánto sobresale cada apoyo por encima de lo más alto del techo debajo (y si el borde lo corta) y cuántas perforaciones atraviesan.',
             ] },
             { tipo: 'texto', titulo: 'La cubeta abierta, para implantes', parrafos: [
                 'En la impresión de implantes con cubeta abierta, cada transferente lleva un tornillo largo que asoma por una **ventana** de la cubeta: con el material fraguado se afloja desde arriba y el transferente sale dentro de la impresión. Se marca un punto arriba de cada transferente (o scanbody) y el diámetro de la ventana, con su fuente.',

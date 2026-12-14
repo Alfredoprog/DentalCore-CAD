@@ -80,13 +80,14 @@ export const LECCIONES_CUBETA: PasoGuia<ProgresoCubeta>[] = [
         errores: ['Una pared más fina que el mínimo de la resina: el programa no la arma (la cubeta se dobla al sacarla y la impresión se deforma).'],
     },
     {
-        titulo: 'Topes, mango, perforaciones y ventanas',
+        titulo: 'Topes, mango, apoyos, perforaciones y ventanas',
         icono: 'push_pin',
         objetivo: 'Agregar lo que hace a la cubeta usable: que asiente siempre igual, que se pueda tomar, que retenga el material y, en implantes, que deje salir los transferentes.',
         videos: [{ src: 'tour/cubeta-abierta.mp4', titulo: 'La cubeta abierta, para implantes' }],
         queHacer: [
             { texto: 'Topes: escribí su diámetro, tocá «Marcar topes» y hacé clic en las puntas de cúspide o los bordes incisales donde va a apoyar (tres o cuatro, repartidos).', hecho: (p) => p.topes > 0 },
-            { texto: 'Mango: escribí largo, ancho y espesor, tocá «Marcar el mango» y hacé clic en el borde incisal de adelante. Sale hacia afuera de la arcada, a la altura del techo.', hecho: (p) => p.mango },
+            { texto: 'Mango: escribí largo, ancho y espesor, tocá «Marcar el mango» y hacé clic en el borde incisal de adelante. Sale hacia afuera de la arcada, a la altura del techo, con las esquinas redondeadas. Si escribís «Brazo que sube», en la punta se levanta un brazo a lo largo de la vía de salida (el mango en L), para tomarla por fuera de los labios.', hecho: (p) => p.mango },
+            { texto: 'Apoyos para los dedos: escribí el diámetro y cuánto sobresalen, tocá «Marcar apoyos» y hacé clic sobre los premolares, uno de cada lado. Son discos planos arriba donde se aprieta para que la cubeta asiente pareja; si el borde corta uno, avisa.' },
             { texto: 'Perforaciones: escribí el diámetro y cada cuántos mm. Se hacen perpendiculares a la superficie, sólo donde atraviesan la pared entera.' },
             { texto: 'Implantes con cubeta abierta: escribí el diámetro de la ventana, tocá «Marcar ventanas» y hacé clic arriba de cada transferente (o scanbody). Cada ventana atraviesa la cubeta por la vía de salida, para desatornillar el transferente con la cubeta puesta.' },
         ],
@@ -111,7 +112,7 @@ export const LECCIONES_CUBETA: PasoGuia<ProgresoCubeta>[] = [
         objetivo: 'Que el programa arme la cubeta y medir lo que salió.',
         queHacer: [
             { texto: 'Tocá «Armar la cubeta». Tarda alrededor de un minuto.', hecho: (p) => p.cubeta },
-            { texto: 'Leé lo medido: el espaciador real, la pared lejos del borde (y aparte el filo), los topes, el mango, cuántas perforaciones atraviesan y si las ventanas quedaron abiertas y rodeadas de pared.', hecho: (p) => p.aprueba },
+            { texto: 'Leé lo medido: el espaciador real, la pared lejos del borde (y aparte el filo), los topes, el mango (cuánto sale y cuánto sube el brazo), los apoyos, cuántas perforaciones atraviesan y si las ventanas quedaron abiertas y rodeadas de pared.', hecho: (p) => p.aprueba },
             { texto: 'Si aprueba, bajá el STL para imprimir.' },
         ],
         paraQue: [

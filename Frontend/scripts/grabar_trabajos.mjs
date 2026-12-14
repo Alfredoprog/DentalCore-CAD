@@ -1008,18 +1008,23 @@ if (trabajo === 'cubeta') {
         await clicEn(page.locator('#cubeta-marcar-topes'));
         for (const p of [[25.86, -9.6, -17.73], [-18.51, -5.08, 10.62]]) { await clic(await pantallaDe(p)); await espera(500); }
         await clicEn(page.locator('#cubeta-marcar-topes'));
-        await sub('El <b>mango</b>: sale del borde incisal hacia afuera');
-        for (const [k, x] of [['mango_largo_mm', '12'], ['mango_ancho_mm', '10'], ['mango_espesor_mm', '3']]) await escribir(page.locator(`#cubeta-${k}`), x);
+        await sub('El <b>mango</b>: sale del borde incisal hacia afuera, y con un <b>brazo que sube</b> queda en L<small>para tomarla por fuera de los labios</small>');
+        for (const [k, x] of [['mango_largo_mm', '12'], ['mango_ancho_mm', '10'], ['mango_espesor_mm', '3'], ['mango_alto_mm', '10']]) await escribir(page.locator(`#cubeta-${k}`), x);
         await clicEn(page.locator('#cubeta-marcar-mango'));
         await clic(await pantallaDe([-2.99, -0.97, 18.01]));
         await espera(600);
+        await sub('Los <b>apoyos para los dedos</b>: discos planos donde se aprieta para asentarla pareja<small>uno de cada lado</small>');
+        for (const [k, x] of [['apoyo_mm', '5'], ['apoyo_alto_mm', '3']]) await escribir(page.locator(`#cubeta-${k}`), x);
+        await clicEn(page.locator('#cubeta-marcar-apoyos'));
+        for (const p of [[19.82, -8.42, 0.33], [-11.63, -10.63, 11.87]]) { await clic(await pantallaDe(p)); await espera(500); }
+        await clicEn(page.locator('#cubeta-marcar-apoyos'));
         await sub('Las <b>perforaciones</b>: retienen el material; se hacen perpendiculares a la superficie');
         for (const [k, x] of [['perforacion_mm', '1,5'], ['perforacion_paso_mm', '5']]) await escribir(page.locator(`#cubeta-${k}`), x);
         await sub('<b>Armar la cubeta</b>');
         await clicEn(page.locator('#cubeta-armar'));
         await aguardar(page.locator('#cubeta-medidas').waitFor({ timeout: 900000 }));
         await vista([0.3, 1, 0.9], 120, [0, 1, 0]);
-        await sub('El programa <b>mide</b>: el espaciador real, la pared lejos del borde, los topes, el mango y las perforaciones<small>si algo no aprueba, lo dice</small>');
+        await sub('El programa <b>mide</b>: el espaciador real, la pared lejos del borde, los topes, el mango, los apoyos y las perforaciones<small>si algo no aprueba, lo dice</small>');
         await señalar(page.locator('#cubeta-medidas'), 3600);
         await girarVista(); await espera(1500);
     });

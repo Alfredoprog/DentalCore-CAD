@@ -4,7 +4,8 @@
  * 1. La arcada.
  * 2. Vía de salida y borde: el Motor los PROPONE (`cubeta_borde`) y se confirman o se corrigen; el borde se puede marcar a mano.
  * 3. Espaciador y pared, con su fuente.
- * 4. Topes, mango y perforaciones (cada uno opcional): sus medidas y, los topes y el mango, marcados sobre el escaneo.
+ * 4. Topes, mango (plano o en L), apoyos para los dedos, perforaciones y ventanas (cada uno opcional): sus medidas y,
+ *    los que van en un lugar, marcados sobre el escaneo.
  * 5. `cubeta`: la pantalla muestra lo que el Motor midió y sus avisos tal cual.
  */
 import { useMemo, useState } from 'react';
@@ -30,12 +31,16 @@ const MANGO = [
     { k: 'mango_ancho_mm', etiqueta: 'Ancho', ayuda: '' },
     { k: 'mango_espesor_mm', etiqueta: 'Espesor', ayuda: 'no menos que el mínimo del material' },
 ] as const;
+const APOYO = [
+    { k: 'apoyo_mm', etiqueta: 'Diámetro', ayuda: 'de cada apoyo: donde se aprieta con el dedo para asentar la cubeta pareja' },
+    { k: 'apoyo_alto_mm', etiqueta: 'Sobresale', ayuda: 'por encima de lo más alto del techo debajo; arriba es plano' },
+] as const;
 const PERFORACION = [
     { k: 'perforacion_mm', etiqueta: 'Diámetro', ayuda: 'de cada agujero' },
     { k: 'perforacion_paso_mm', etiqueta: 'Cada', ayuda: 'de centro a centro' },
 ] as const;
 
-type Modo = 'borde' | 'topes' | 'mango' | 'ventanas' | null;
+type Modo = 'borde' | 'topes' | 'mango' | 'ventanas' | 'apoyos' | null;
 
 export function PantallaCubeta() {
     const [carpeta, setCarpeta] = useState(() => localStorage.getItem('cad.carpeta') ?? '');
@@ -54,6 +59,7 @@ export function PantallaCubeta() {
     const [topes, setTopes] = useState<number[][]>([]);
     const [ventanas, setVentanas] = useState<number[][]>([]);
     const [mango, setMango] = useState<number[] | null>(null);
+    const [apoyos, setApoyos] = useState<number[][]>([]);
     const [ocupado, setOcupado] = useState<string | null>(null);
     const [aviso, setAviso] = useState<string[]>([]);
     const [cubeta, setCubeta] = useState<Cubeta | null>(null);
@@ -84,7 +90,7 @@ export function PantallaCubeta() {
         setOcupado(null);
         if (!r.ok) { setErrorCaso(r.error); return; }
         setArcada({ pieza: p, malla: r.resultado });
-        setEje(null); setBorde([]); setTopes([]); setVentanas([]); setMango(null); setCubeta(null); setAviso([]); setModo(null);
+        setEje(null); setBorde([]); setTopes([]); setVentanas([]); setMango(null); setApoyos([]); setCubeta(null); setAviso([]); setModo(null);
     };
     const proponer = async () => {
         if (!arcada) return;
@@ -99,10 +105,11 @@ export function PantallaCubeta() {
         if (!arcada || !eje) return;
         setOcupado('Armando la cubeta (alrededor de un minuto)…');
         const cotas: Record<string, unknown> = { fuente };
-        for (const { k } of [...MEDIDAS, ...MANGO, ...PERFORACION]) if (lleno(c[k] ?? '')) cotas[k] = num(c[k]);
+        for (const { k } of [...MEDIDAS, ...MANGO, ...APOYO, ...PERFORACION]) if (lleno(c[k] ?? '')) cotas[k] = num(c[k]);
+        if (mango && lleno(c.mango_alto_mm ?? '')) cotas.mango_alto_mm = num(c.mango_alto_mm);
         if (lleno(c.tope_mm ?? '')) cotas.tope_mm = num(c.tope_mm);
         if (lleno(c.ventana_mm ?? '')) cotas.ventana_mm = num(c.ventana_mm);
-        const r = await pedir<Cubeta>('cubeta', { malla: arcada.malla.malla, eje, borde, cotas, topes, mango, ventanas });
+        const r = await pedir<Cubeta>('cubeta', { malla: arcada.malla.malla, eje, borde, cotas, topes, mango, ventanas, apoyos });
         setOcupado(null);
         if (!r.ok) { setAviso([r.error]); return; }
         setAviso(r.resultado.avisos);
@@ -112,6 +119,7 @@ export function PantallaCubeta() {
 
     const medidasListas = MEDIDAS.every(({ k }) => lleno(c[k] ?? '')) && fuente.trim() !== '';
     const extrasBien = (topes.length === 0 || lleno(c.tope_mm ?? '')) && (ventanas.length === 0 || lleno(c.ventana_mm ?? '')) && (!mango || MANGO.every(({ k }) => lleno(c[k] ?? '')))
+        && (apoyos.length === 0 || APOYO.every(({ k }) => lleno(c[k] ?? '')))
         && (PERFORACION.every(({ k }) => lleno(c[k] ?? '')) || PERFORACION.every(({ k }) => !lleno(c[k] ?? '')));
     const [guia, setGuia] = useGuiaAbierta('cubeta');
     const progreso: ProgresoCubeta = {
@@ -134,6 +142,7 @@ export function PantallaCubeta() {
         if (modo === 'borde') setBorde((b) => [...b, p]);
         else if (modo === 'topes') setTopes((t) => [...t, p]);
         else if (modo === 'ventanas') setVentanas((v) => [...v, p]);
+        else if (modo === 'apoyos') setApoyos((v) => [...v, p]);
         else if (modo === 'mango') { setMango(p); setModo(null); }
     };
     const m = cubeta?.medido;
@@ -197,7 +206,7 @@ export function PantallaCubeta() {
 
                 {arcada && eje && (
                     <div className="p-3 rounded-xl bg-surface border border-line space-y-1.5">
-                        <div className="font-bold">4 · Topes, mango, perforaciones y ventanas</div>
+                        <div className="font-bold">4 · Topes, mango, apoyos, perforaciones y ventanas</div>
                         <div className="text-muted">Cada uno es opcional: lo que quede vacío no se agrega.</div>
                         {campo('tope_mm', 'Diámetro de cada tope', 'columna que cruza el espaciador y apoya en el diente')}
                         <div className="flex gap-1.5 items-center">
@@ -209,6 +218,7 @@ export function PantallaCubeta() {
                         {modo === 'topes' && <div className="text-muted">Clic en las puntas de cúspide o los bordes incisales donde apoya.</div>}
                         <div className="pt-1 text-muted font-semibold">Mango</div>
                         {MANGO.map(({ k, etiqueta, ayuda }) => campo(k, etiqueta, ayuda))}
+                        {campo('mango_alto_mm', 'Brazo que sube (opcional)', 'en la punta, a lo largo de la vía de salida: el mango en L, para tomarlo por fuera de los labios; vacío = placa plana')}
                         <div className="flex gap-1.5 items-center">
                             <span className="text-muted">{mango ? 'Marcado' : 'Sin mango'}</span>
                             <span className="ml-auto" />
@@ -216,6 +226,15 @@ export function PantallaCubeta() {
                             {mango && <button onClick={() => setMango(null)} className="h-7 px-2 rounded-md border border-line">Quitar</button>}
                         </div>
                         {modo === 'mango' && <div className="text-muted">Clic en el borde incisal de adelante: el mango sale de ahí hacia afuera.</div>}
+                        <div className="pt-1 text-muted font-semibold">Apoyos para los dedos</div>
+                        {APOYO.map(({ k, etiqueta, ayuda }) => campo(k, etiqueta, ayuda))}
+                        <div className="flex gap-1.5 items-center">
+                            <span className="text-muted">Apoyos: {apoyos.length || 'ninguno'}</span>
+                            <span className="ml-auto" />
+                            {boton('apoyos', 'cubeta-marcar-apoyos', 'Marcar apoyos')}
+                            {apoyos.length > 0 && <button onClick={() => setApoyos((v) => v.slice(0, -1))} className="h-7 px-2 rounded-md border border-line">Deshacer</button>}
+                        </div>
+                        {modo === 'apoyos' && <div className="text-muted">Clic sobre los premolares, uno de cada lado: ahí se aprieta para asentarla.</div>}
                         <div className="pt-1 text-muted font-semibold">Perforaciones</div>
                         {PERFORACION.map(({ k, etiqueta, ayuda }) => campo(k, etiqueta, ayuda))}
                         <div className="pt-1 text-muted font-semibold">Ventanas (cubeta abierta, implantes)</div>
@@ -247,7 +266,8 @@ export function PantallaCubeta() {
                         <div>Pared, lejos del borde: lo más fino {mm(m.pared.min_mm)} · mediana {mm(m.pared.mediana_mm)} (mín. del material {mm(m.pared.minimo_mm, 1)})</div>
                         <div className="text-muted">En el filo del borde: {mm(m.pared.borde_min_mm)}</div>
                         {m.topes.length > 0 && <div>Topes: {m.topes.filter((t) => t.toca_la_cubeta).length} de {m.topes.length} llegan al techo</div>}
-                        {m.mango && <div>Mango {mm(m.mango.largo_mm, 0)} × {mm(m.mango.ancho_mm, 0)} · al tejido {mm(m.mango.al_tejido_min_mm)}</div>}
+                        {m.mango && <div>Mango {mm(m.mango.largo_mm, 0)} × {mm(m.mango.ancho_mm, 0)} · sale {mm(m.mango.sale_mm, 1)}{m.mango.sube_mm > 0.05 ? ` · el brazo sube ${mm(m.mango.sube_mm, 1)}` : ''} · al tejido {mm(m.mango.al_tejido_min_mm)}</div>}
+                        {m.apoyos.length > 0 && <div id="cubeta-apoyos-medido">Apoyos: {m.apoyos.filter((x) => x.toca_la_cubeta && x.entero).length} de {m.apoyos.length} enteros sobre el techo · sobresalen {m.apoyos.map((x) => mm(x.sobre_el_techo_mm, 1)).join(', ')}</div>}
                         {m.ventanas.length > 0 && <div id="cubeta-ventanas-medido">Ventanas: {m.ventanas.filter((v) => v.libre).length} de {m.ventanas.length} abiertas de lado a lado{m.ventanas.some((v) => v.rodeada < 1) ? ' · alguna corta el borde' : ' · todas rodeadas de pared'}</div>}
                         {m.perforaciones.hechas > 0 && <div>Perforaciones: {m.perforaciones.atraviesan} de {m.perforaciones.hechas} atraviesan</div>}
                         <div>{cubeta.cuerpos === 1 ? 'Una sola pieza' : `${cubeta.cuerpos} partes`} · {cubeta.estanca ? 'estanca' : 'NO estanca'} · {cubeta.volumen_mm3.toFixed(0)} mm³</div>
@@ -263,7 +283,7 @@ export function PantallaCubeta() {
             <div className="flex-1 relative">
                 {arcada ? (
                     <LienzoCAD url={archivoDelMotor(arcada.malla.archivo)} pieza={cubeta?.archivo ? archivoDelMotor(cubeta.archivo) : null} margen={curva}
-                               anclajes={modo === 'borde' ? borde : [...topes, ...ventanas, ...(mango ? [mango] : [])]} onClic={modo ? clic : null} clicSoloEscaneo />
+                               anclajes={modo === 'borde' ? borde : [...topes, ...ventanas, ...apoyos, ...(mango ? [mango] : [])]} onClic={modo ? clic : null} clicSoloEscaneo />
                 ) : (
                     <CasoCAD angosta={false} carpeta={carpeta} onCarpeta={setCarpeta} catalogo={catalogo} error={errorCaso}
                              cargando={leyendo} subiendo={subiendo} abierta={null}

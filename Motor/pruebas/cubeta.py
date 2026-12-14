@@ -106,6 +106,56 @@ ok(m.contains([[0, -18, 3.0]])[0] and mg["al_tejido_min_mm"] > S - 0.06,
 pf = r["medido"]["perforaciones"]
 ok(pf["hechas"] >= 6 and pf["atraviesan"] == pf["hechas"], "las perforaciones atraviesan todas", f"{pf}")
 
+# ══ 2b. El mango en L con las esquinas redondeadas y los apoyos para los dedos ═══════════════════════════════════
+# el mango sale de (0, −12) hacia −y: la placa de y = −9 a −22, de z = 1,5 a 4,5 (el techo); el brazo, en su punta (y de
+# −19 a −22), sube 8 mm sobre el techo: hasta z = 12,5. El apoyo de 8 mm en (12, 6), sobre la losa: el techo ahí está a
+# 4,5, el apoyo llega a 7,5; el espaciador debajo (z de 0 a 2) sigue vacío. Lejos del diente: la cáscara que lo
+# cubre baja en rampa hasta 8,5 mm de su eje, y ahí el techo debajo del apoyo es más alto (lo más alto es lo que vale).
+cl = cu.CotasCubeta(S, W, 2.0, FU, mango_largo_mm=10, mango_ancho_mm=8, mango_espesor_mm=3, mango_alto_mm=8,
+                    apoyo_mm=8, apoyo_alto_mm=3, perforacion_mm=1.5, perforacion_paso_mm=5)
+rl = cu.disenar(V, F, Z, B, cl, mango=[0, -12, 0], apoyos=[[12, 6, 0], [-12, 6, 0]])
+ml = trimesh.Trimesh(rl["vertices"], rl["caras"], process=False)
+ok(rl["aprueba"] and rl["cuerpos"] == 1, "con el mango en L y dos apoyos: aprueba, en una pieza", f"{rl['avisos']}")
+mgl = rl["medido"]["mango"]
+ok(abs(mgl["sube_mm"] - 8) < 0.05 and abs(mgl["sale_mm"] - 10) < 0.05 and ml.contains([[0, -20.5, 11.5]])[0]
+   and not ml.contains([[0, -15, 8.0]])[0],
+   "el brazo sube 8 mm sobre el techo en la punta (y = −20,5, z = 11,5 adentro) y no antes (y = −15, z = 8 afuera)",
+   f"sube {mgl['sube_mm']} · sale {mgl['sale_mm']}")
+ok(not ml.contains([[3.6, -21.6, 3.0]])[0] and ml.contains([[0, -21.6, 3.0]])[0],
+   "la esquina de la placa está redondeada (1,5 mm): el rincón (3,6; −21,6) queda afuera, el medio del canto adentro",
+   f"radio {mgl['esquinas_mm']}")
+ap = rl["medido"]["apoyos"]
+ok(len(ap) == 2 and all(abs(x["sobre_el_techo_mm"] - 3) < 0.05 and x["toca_la_cubeta"] and x["entero"] for x in ap)
+   and ml.contains([[12, 6, 7.2]])[0] and not ml.contains([[12, 6, 7.8]])[0] and not ml.contains([[12, 6, 1.0]])[0],
+   "cada apoyo llega 3 mm sobre el techo (z = 7,5) y deja el espaciador vacío debajo",
+   f"{[x['sobre_el_techo_mm'] for x in ap]} · al tejido {[x['al_tejido_min_mm'] for x in ap]}")
+pfl = rl["medido"]["perforaciones"]
+ok(pfl["hechas"] >= 4 and pfl["atraviesan"] == pfl["hechas"], "con los apoyos, las perforaciones siguen atravesando todas",
+   f"{pfl}")
+# contrapruebas: sin brazo no sube; un apoyo pegado al borde queda cortado y no aprueba
+rp0 = cu.disenar(V, F, Z, B, cu.CotasCubeta(S, W, 2.0, FU, mango_largo_mm=10, mango_ancho_mm=8, mango_espesor_mm=3),
+                 mango=[0, -12, 0])
+mp0 = trimesh.Trimesh(rp0["vertices"], rp0["caras"], process=False)
+ok(not mp0.contains([[0, -20.5, 11.5]])[0] and abs(rp0["medido"]["mango"]["sube_mm"]) < 0.05
+   and not mp0.contains([[3.8, -21.8, 3.0]])[0],
+   "contraprueba: sin brazo, el mango es la placa plana (no sube) y también con las esquinas redondeadas (2 mm)",
+   f"sube {rp0['medido']['mango']['sube_mm']}")
+rb = cu.disenar(V, F, Z, B, cu.CotasCubeta(S, W, 2.0, FU, apoyo_mm=8, apoyo_alto_mm=3), apoyos=[[15, 9, 0]])
+ok(not rb["aprueba"] and not rb["medido"]["apoyos"][0]["entero"] and any("cortado" in x for x in rb["avisos"]),
+   "contraprueba: un apoyo a 2 mm del borde queda cortado: avisa y no aprueba", f"{rb['avisos']}")
+for kw, que in ((dict(apoyo_mm=8, apoyo_alto_mm=0.5), "un apoyo de 0,5 mm de alto"),
+                (dict(mango_largo_mm=5, mango_ancho_mm=8, mango_espesor_mm=3, mango_alto_mm=8), "un brazo sobre un mango más corto que el doble de su espesor")):
+    try:
+        cu.disenar(V, F, Z, B, cu.CotasCubeta(S, W, 2.0, FU, **kw), mango=[0, -12, 0])
+        ok(False, f"se niega {que}")
+    except ValueError as e:
+        ok(True, f"se niega {que}", str(e))
+try:
+    cu.disenar(V, F, Z, B, cu.CotasCubeta(S, W, 2.0, FU), apoyos=[[10, 5, 0]])
+    ok(False, "se niega a poner apoyos sin su diámetro")
+except ValueError as e:
+    ok(True, "se niega a poner apoyos sin su diámetro", str(e))
+
 # ══ 3. Contrapruebas: otro espaciador, sin tope, sin mango, sin perforar ═════════════════════════════════════════
 r0 = cu.disenar(V, F, Z, B, cu.CotasCubeta(0.5, W, 2.0, FU))
 m0 = trimesh.Trimesh(r0["vertices"], r0["caras"], process=False)
@@ -244,6 +294,18 @@ if os.path.exists(REAL):
     ok(rr["medido"]["topes"][0]["toca_la_cubeta"] and rr["medido"]["mango"]["al_tejido_min_mm"] > S - 0.1,
        "caso real: el tope llega al techo y el mango no baja del espaciador",
        f"mango al tejido {rr['medido']['mango']['al_tejido_min_mm']} mm")
+    # el mango en L y un apoyo de 5 mm en cada lado, sobre lo más alto de los premolares (16 < |x| < 21)
+    cr = cu.CotasCubeta(S, W, 2.0, FU, mango_largo_mm=10, mango_ancho_mm=8, mango_espesor_mm=3, mango_alto_mm=10,
+                        apoyo_mm=5, apoyo_alto_mm=3)
+    ap_r = [Vr[sel][np.argmax(alto[sel])] for sel in ((Vr[:, 0] > 16) & (Vr[:, 0] < 21), (Vr[:, 0] < -16) & (Vr[:, 0] > -21))]
+    rl = cu.disenar(Vr, Fr, eje, Br, cr, mango=Vr[med][np.argmax(alto[med])], apoyos=ap_r)
+    apr, mgr = rl["medido"]["apoyos"], rl["medido"]["mango"]
+    ok(rl["cuerpos"] == 1 and rl["estanca"] and abs(mgr["sube_mm"] - 10) < 0.1 and mgr["al_tejido_min_mm"] > S - 0.1
+       and all(x["toca_la_cubeta"] and abs(x["sobre_el_techo_mm"] - 3) < 0.05 and x["al_tejido_min_mm"] > S - 0.1 for x in apr)
+       and (all(x["entero"] for x in apr) or (not rl["aprueba"] and any("cortado" in x for x in rl["avisos"]))),
+       "caso real: el mango en L sube 10 mm, los apoyos sobresalen 3 mm del techo, ninguno baja del espaciador, y el "
+       "que el borde corta (la arcada inferior es angosta en premolares) se avisa y no aprueba",
+       f"aprueba {rl['aprueba']} · {[(x['sobre_el_techo_mm'], x['al_tejido_min_mm'], x['entero']) for x in apr]} · {rl['avisos']}")
 else:
     print("(sin el caso real 012: se salta)")
 

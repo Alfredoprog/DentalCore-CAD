@@ -6,8 +6,11 @@ por el **espaciador** (el lugar del material de impresión) y con su **espesor**
 
 - los **topes**: columnas que atraviesan el espaciador y apoyan en el diente (puntas de cúspide, bordes incisales), para
   que la cubeta asiente siempre a la misma distancia;
-- el **mango**: una placa que sale hacia afuera de la arcada desde el punto elegido, a la altura del techo de la cubeta
-  y sin bajar del tejido más el espaciador;
+- el **mango**: una placa con las esquinas redondeadas que sale hacia afuera de la arcada desde el punto elegido, a la
+  altura del techo de la cubeta y sin bajar del tejido más el espaciador; con `mango_alto_mm`, en L: en la punta sube un
+  brazo a lo largo de la vía de salida, para tomarla por fuera de los labios;
+- los **apoyos para los dedos**: discos sobre el techo (en premolares, típicamente) donde se aprieta con los dedos para
+  asentar la cubeta pareja; arriba son planos, a `apoyo_alto_mm` por encima del punto más alto del techo debajo;
 - las **perforaciones**: agujeros perpendiculares a la superficie (la retención del material), repartidos parejo sobre
   el tejido; sólo donde la pared está a la distancia esperada y el agujero la atraviesa entera;
 - las **ventanas** de la cubeta abierta para implantes: un agujero por la vía de salida sobre cada transferente, para
@@ -42,6 +45,9 @@ class CotasCubeta:
     mango_largo_mm: float = 0.0   # 0 = sin mango
     mango_ancho_mm: float = 0.0
     mango_espesor_mm: float = 0.0
+    mango_alto_mm: float = 0.0    # el brazo que sube en la punta del mango (0 = placa plana)
+    apoyo_mm: float = 0.0         # diámetro de cada apoyo para los dedos (0 = sin apoyos)
+    apoyo_alto_mm: float = 0.0    # cuánto sobresale del techo
     perforacion_mm: float = 0.0   # diámetro de cada agujero (0 = sin perforar)
     perforacion_paso_mm: float = 0.0   # de centro a centro
     ventana_mm: float = 0.0       # diámetro de la ventana sobre cada transferente (0 = cubeta cerrada)
@@ -57,6 +63,12 @@ class CotasCubeta:
         if self.mango_largo_mm and not (3 <= self.mango_largo_mm <= 30 and 3 <= self.mango_ancho_mm <= 30
                                         and self.espesor_minimo_mm <= self.mango_espesor_mm <= 8):
             raise ValueError("el mango: largo y ancho de 3 a 30 mm, espesor del mínimo del material a 8 mm")
+        if self.mango_alto_mm and not (self.mango_largo_mm and 2 <= self.mango_alto_mm <= 30
+                                       and self.mango_largo_mm >= 2 * self.mango_espesor_mm):
+            raise ValueError("el brazo del mango sube de 2 a 30 mm, y pide un mango de al menos el doble de largo que "
+                             "de espesor")
+        if self.apoyo_mm and not (4 <= self.apoyo_mm <= 20 and 1 <= self.apoyo_alto_mm <= 10):
+            raise ValueError("los apoyos para los dedos: de 4 a 20 mm de diámetro y de 1 a 10 mm de alto")
         if self.perforacion_mm and not (0.8 <= self.perforacion_mm <= 4 and self.perforacion_mm + 1 <= self.perforacion_paso_mm <= 20):
             raise ValueError("las perforaciones: de 0,8 a 4 mm, separadas al menos 1 mm (paso hasta 20 mm)")
         if self.ventana_mm and not 3.0 <= self.ventana_mm <= 20.0:
@@ -145,17 +157,24 @@ def _al_borde(Pxy, Bxy):
     return d
 
 
+def _circulo_adentro(Bl, centro_xy, radio):
+    """Si el círculo de `radio` alrededor de `centro_xy` queda entero adentro del contorno en planta `Bl`."""
+    from matplotlib.path import Path
+    return bool(Path(np.asarray(Bl)[:, :2]).contains_point(centro_xy)
+                and _al_borde(np.asarray(centro_xy, float)[None], np.asarray(Bl)[:, :2])[0] >= radio)
+
+
 def _cilindro(mf, centro_xy, radio, z0, z1, T):
     c = mf.Manifold.cylinder(z1 - z0, radio, radio, LADOS_CILINDRO)
     return c.translate([float(centro_xy[0]), float(centro_xy[1]), float(z0)]).transform(T)
 
 
-def disenar(V, F, eje, borde, cotas: CotasCubeta, topes=(), mango=None, ventanas=(), paso_mm: float = 0.3) -> dict:
+def disenar(V, F, eje, borde, cotas: CotasCubeta, topes=(), mango=None, ventanas=(), apoyos=(), paso_mm: float = 0.3) -> dict:
     """La cubeta sobre la arcada `V, F` (escaneo abierto) con la vía de salida `eje` (de los dientes hacia la cubeta) y
     el `borde` en planta (puntos, ≥ 3). `topes`: puntos sobre el tejido donde apoya cada tope. `mango`: un punto sobre el
     tejido (adelante, en el borde incisal): de ahí sale la placa hacia afuera de la arcada. `ventanas`: un punto sobre cada
-    transferente (cubeta abierta): ahí se abre un agujero de `ventana_mm` por la vía de salida, de lado a lado. Devuelve
-    la malla, lo medido y los avisos."""
+    transferente (cubeta abierta): ahí se abre un agujero de `ventana_mm` por la vía de salida, de lado a lado.
+    `apoyos`: un punto sobre el tejido por cada apoyo para los dedos. Devuelve la malla, lo medido y los avisos."""
     import manifold3d as mf
 
     cotas.verificar()
@@ -227,14 +246,27 @@ def disenar(V, F, eje, borde, cotas: CotasCubeta, topes=(), mango=None, ventanas
         hacia = p[:2] - Bl[:, :2].mean(0)
         hacia /= max(np.linalg.norm(hacia), 1e-9)
         lado = np.array([-hacia[1], hacia[0]])
-        a0, a1, h = -3.0, cotas.mango_largo_mm, cotas.mango_ancho_mm / 2
-        Q = np.array([p[:2] + hacia * a0 - lado * h, p[:2] + hacia * a1 - lado * h,
-                      p[:2] + hacia * a1 + lado * h, p[:2] + hacia * a0 + lado * h])
-        if (Q[:, 0] * np.roll(Q[:, 1], -1) - np.roll(Q[:, 0], -1) * Q[:, 1]).sum() < 0:
-            Q = Q[::-1]
+        a0, a1, h, em = -3.0, cotas.mango_largo_mm, cotas.mango_ancho_mm / 2, cotas.mango_espesor_mm
+
+        def rectangulo(desde, hasta):
+            q = np.array([p[:2] + hacia * desde - lado * h, p[:2] + hacia * hasta - lado * h,
+                          p[:2] + hacia * hasta + lado * h, p[:2] + hacia * desde + lado * h])
+            return q[::-1] if (q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1]).sum() < 0 else q
+
+        def redondeado(q, r):
+            # las esquinas redondeadas (no lastiman el labio ni la mano): se achica y se vuelve a agrandar con arcos
+            return mf.CrossSection([q]).offset(-r, mf.JoinType.Miter).offset(r, mf.JoinType.Round, quality=48)
+
+        Q = rectangulo(a0, a1)
+        r_esq = min(2.0, h / 2, em / 2) if cotas.mango_alto_mm else min(2.0, h / 2)
         z_techo = z + s + w
-        placa = mf.Manifold.extrude(mf.CrossSection([Q]), cotas.mango_espesor_mm).translate(
-            [0.0, 0.0, z_techo - cotas.mango_espesor_mm]).transform(T)
+        placa = mf.Manifold.extrude(redondeado(Q, r_esq), em).translate([0.0, 0.0, z_techo - em])
+        if cotas.mango_alto_mm:
+            # el brazo: en la punta, del espesor del mango, sube a lo largo de la vía de salida
+            brazo = mf.Manifold.extrude(redondeado(rectangulo(a1 - em, a1), min(r_esq, em / 2 - 0.05)),
+                                        em + cotas.mango_alto_mm).translate([0.0, 0.0, z_techo - em])
+            placa = placa + brazo
+        placa = placa.transform(T)
         libre = _bajo_el_tejido(escaneo, R, np.c_[Q, np.zeros(4)], s, min(paso_mm, 0.2), redondo=True)
         if libre is not None:
             placa = placa - _solido(*libre)
@@ -243,9 +275,57 @@ def disenar(V, F, eje, borde, cotas: CotasCubeta, topes=(), mango=None, ventanas
         mp = placa.to_mesh()
         Vp = np.asarray(mp.vert_properties)[:, :3].astype(float)
         d = mas_cercano(escaneo, Vp)[1]
+        Lp = Vp @ R.T
         mango_info = {"largo_mm": cotas.mango_largo_mm, "ancho_mm": cotas.mango_ancho_mm,
-                      "espesor_mm": cotas.mango_espesor_mm, "al_tejido_min_mm": round(float(d.min()), 3)}
+                      "espesor_mm": cotas.mango_espesor_mm, "al_tejido_min_mm": round(float(d.min()), 3),
+                      # medidos sobre la malla: lo que sube por encima del techo y hasta dónde llega hacia afuera
+                      "sube_mm": round(float(Lp[:, 2].max() - z_techo), 3),
+                      "sale_mm": round(float(((Lp[:, :2] - p[:2]) @ hacia).max()), 3),
+                      "esquinas_mm": round(float(r_esq), 3)}
     medido["mango"] = mango_info
+
+    # los apoyos para los dedos: un disco por punto, plano arriba, a `apoyo_alto_mm` por encima de lo más alto del techo
+    # debajo; desde el intradós (no llena el espaciador) y adentro del borde
+    apoyo_info, huellas_apoyo = [], []
+    if len(apoyos):
+        if not cotas.apoyo_mm:
+            raise ValueError("hay apoyos para los dedos marcados pero falta su diámetro")
+        from distancia import columnas
+        ra = cotas.apoyo_mm / 2
+        ang = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+        mc = cubeta.to_mesh()
+        Vc, Fc = np.asarray(mc.vert_properties)[:, :3].astype(float), np.asarray(mc.tri_verts).astype(np.int64)
+        for P in np.asarray(apoyos, float).reshape(-1, 3):
+            p = P @ R.T
+            huella = np.vstack([p[:2]] + [p[:2] + f * ra * np.c_[np.cos(ang), np.sin(ang)] for f in (0.5, 1.0)])
+            zt = _alturas(escaneo, R, np.c_[huella, np.zeros(len(huella))])
+            if np.isnan(zt[0]):
+                raise ValueError("un apoyo para los dedos cae fuera del escaneo")
+            # el techo debajo: lo más alto de la cubeta en la huella
+            ic, zc = columnas(Vc, Fc, R, huella)
+            techo_bajo = float(zc.max()) if len(zc) else float(np.nanmax(zt)) + s + w
+            z_arriba = techo_bajo + cotas.apoyo_alto_mm
+            disco = _cilindro(mf, p, ra, float(np.nanmin(zt)) + s - 1.0, z_arriba, T)
+            cuad = np.array([[p[0] - ra - 1, p[1] - ra - 1], [p[0] + ra + 1, p[1] - ra - 1],
+                             [p[0] + ra + 1, p[1] + ra + 1], [p[0] - ra - 1, p[1] + ra + 1]])
+            libre = _bajo_el_tejido(escaneo, R, np.c_[cuad, np.zeros(4)], s, min(paso_mm, 0.2), redondo=True)
+            if libre is not None:
+                disco = disco - _solido(*libre)
+            disco = disco ^ _prisma(mf, Bl, T)
+            toca = (disco ^ cubeta).volume() > 1e-3
+            cubeta = cubeta + disco
+            huellas_apoyo.append(p[:2])
+            md = disco.to_mesh()
+            Vd = np.asarray(md.vert_properties)[:, :3].astype(float)
+            da = mas_cercano(escaneo, Vd)[1] if len(Vd) else np.array([np.inf])
+            apoyo_info.append({"diametro_mm": cotas.apoyo_mm, "sobre_el_techo_mm": round(z_arriba - techo_bajo, 3),
+                               "al_tejido_min_mm": round(float(da.min()), 3), "toca_la_cubeta": bool(toca),
+                               "entero": bool(_circulo_adentro(Bl, p[:2], ra))})
+            if not toca:
+                avisos.append("un apoyo para los dedos no toca la cubeta: moverlo adentro del borde")
+            elif not apoyo_info[-1]["entero"]:
+                avisos.append("un apoyo para los dedos queda cortado por el borde de la cubeta: correrlo hacia adentro")
+    medido["apoyos"] = apoyo_info
 
     # las ventanas: un cilindro por la vía de salida sobre cada transferente, desde debajo del tejido hasta arriba de todo
     Wl = np.asarray(ventanas, float).reshape(-1, 3) @ R.T
@@ -284,6 +364,8 @@ def disenar(V, F, eje, borde, cotas: CotasCubeta, topes=(), mango=None, ventanas
             sirve &= np.linalg.norm(Pl[:, None, :2] - tl[None, :, :2], axis=2).min(1) > cotas.tope_mm / 2 + rp + 1.0
         if huella_mango is not None:
             sirve &= ~Path(huella_mango).contains_points(Pl[:, :2], radius=-2 * (rp + 1.0))
+        if huellas_apoyo:
+            sirve &= np.linalg.norm(Pl[:, None, :2] - np.asarray(huellas_apoyo)[None], axis=2).min(1) > cotas.apoyo_mm / 2 + rp + 1.0
         if len(Wl):
             sirve &= np.linalg.norm(Pl[:, None, :2] - Wl[None, :, :2], axis=2).min(1) > cotas.ventana_mm / 2 + rp + 1.0
         P = P[sirve]
@@ -353,6 +435,8 @@ def disenar(V, F, eje, borde, cotas: CotasCubeta, topes=(), mango=None, ventanas
         lejos &= np.linalg.norm(Vl[:, None, :2] - tl[None, :, :2], axis=2).min(1) > cotas.tope_mm / 2 + w
     if huella_mango is not None:
         lejos &= ~Path(huella_mango).contains_points(Vl[:, :2], radius=-2 * w)
+    if huellas_apoyo:
+        lejos &= np.linalg.norm(Vl[:, None, :2] - np.asarray(huellas_apoyo)[None], axis=2).min(1) > cotas.apoyo_mm / 2 + w
     if len(Wl):
         lejos &= np.linalg.norm(Vl[:, None, :2] - Wl[None, :, :2], axis=2).min(1) > cotas.ventana_mm / 2 + w
     adentro = (dv < s + min(0.3, w / 4))[Ft].all(1)
@@ -399,11 +483,12 @@ def disenar(V, F, eje, borde, cotas: CotasCubeta, topes=(), mango=None, ventanas
 
     cuerpos = len(grandes)
     if cuerpos > 1:
-        avisos.append(f"la cubeta quedó en {cuerpos} partes: revisar el borde, los topes y el mango")
+        avisos.append(f"la cubeta quedó en {cuerpos} partes: revisar el borde, los topes, el mango y los apoyos")
     if not tm.is_watertight:
         avisos.append("la cubeta NO es estanca: no se puede imprimir")
     return {"aprueba": bool(tm.is_watertight and cuerpos == 1 and not bajo
                             and all(t["toca_la_cubeta"] for t in tope_info)
+                            and all(x["toca_la_cubeta"] and x["entero"] for x in apoyo_info)
                             and all(v["libre"] and v["rodeada"] == 1.0 for v in vent_info)
                             and not (r["separador"] and r["separador"]["adentro_del_diente"])),
             "avisos": avisos, "vertices": Vt, "caras": Ft, "estanca": bool(tm.is_watertight),

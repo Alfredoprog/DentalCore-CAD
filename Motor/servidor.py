@@ -3925,11 +3925,12 @@ def _cubeta_borde(estado, a):
             "procedencia": {"modulo": "Motor/cubeta.py borde_propuesto · protesis_total.eje_del_reborde"}}
 
 
-@operacion("cubeta", "cubeta individual: cáscara con espaciador, topes, mango, perforaciones y ventanas — cubeta.disenar")
+@operacion("cubeta", "cubeta individual: cáscara con espaciador, topes, mango (plano o en L), apoyos para los dedos, perforaciones y ventanas — cubeta.disenar")
 def _cubeta(estado, a):
     """`malla`, `eje`, `borde` (puntos), `cotas` {espaciador_mm, espesor_mm, espesor_minimo_mm, tope_mm, mango_largo_mm,
-    mango_ancho_mm, mango_espesor_mm, perforacion_mm, perforacion_paso_mm, ventana_mm, fuente}, `topes` (puntos), `mango`
-    (un punto o null), `ventanas` (un punto sobre cada transferente), `paso_mm` (0,3). Escribe la cubeta en STL y Draco."""
+    mango_ancho_mm, mango_espesor_mm, mango_alto_mm, apoyo_mm, apoyo_alto_mm, perforacion_mm, perforacion_paso_mm,
+    ventana_mm, fuente}, `topes` (puntos), `mango` (un punto o null), `ventanas` (un punto sobre cada transferente),
+    `apoyos` (un punto por apoyo para los dedos), `paso_mm` (0,3). Escribe la cubeta en STL y Draco."""
     import cubeta as cu
     from exportar_draco import codificar
     from exportar_stl import escribir_stl
@@ -3946,10 +3947,11 @@ def _cubeta(estado, a):
         cotas = cu.CotasCubeta(num("espaciador_mm"), num("espesor_mm"), num("espesor_minimo_mm"), str(c.get("fuente", "")),
                                tope_mm=num("tope_mm"), mango_largo_mm=num("mango_largo_mm"),
                                mango_ancho_mm=num("mango_ancho_mm"), mango_espesor_mm=num("mango_espesor_mm"),
-                               perforacion_mm=num("perforacion_mm"), perforacion_paso_mm=num("perforacion_paso_mm"),
+                               mango_alto_mm=num("mango_alto_mm"), apoyo_mm=num("apoyo_mm"),
+                               apoyo_alto_mm=num("apoyo_alto_mm"), perforacion_mm=num("perforacion_mm"), perforacion_paso_mm=num("perforacion_paso_mm"),
                                ventana_mm=num("ventana_mm"))
         r = cu.disenar(V, F, eje, np.asarray(a["borde"], float), cotas, topes=a.get("topes") or [],
-                       mango=a.get("mango"), ventanas=a.get("ventanas") or [], paso_mm=float(a.get("paso_mm", 0.3)))
+                       mango=a.get("mango"), ventanas=a.get("ventanas") or [], apoyos=a.get("apoyos") or [], paso_mm=float(a.get("paso_mm", 0.3)))
     except KeyError as e:
         return {"aprueba": False, "avisos": [f"faltan datos de la cubeta (eje, borde y medidas): {e}"]}
     except ValueError as e:
@@ -3962,7 +3964,7 @@ def _cubeta(estado, a):
     return {"aprueba": r["aprueba"], "avisos": r["avisos"], "archivo": nom + ".drc", "stl": nom + ".stl",
             "estanca": r["estanca"], "volumen_mm3": r["volumen_mm3"], "cuerpos": r["cuerpos"], "medido": r["medido"],
             "procedencia": {"modulo": "Motor/cubeta.py (cáscara de ferula.disenar en planta con el espaciador; topes, "
-                                      "mango, perforaciones y ventanas exactos)", "fuente": cotas.fuente}}
+                                      "mango, apoyos, perforaciones y ventanas exactos)", "fuente": cotas.fuente}}
 
 
 @operacion("llave_reduccion", "llave de reducción: cáscara sobre el objetivo con ranuras; mide lo tallado — llave_reduccion.disenar")

@@ -576,7 +576,8 @@ export interface Cubeta {
         retencion_entra_mm: number | null;
         descartado_mm2: number[];
         topes: { apoya_mm: number; toca_la_cubeta: boolean; alto_mm: number }[];
-        mango: { largo_mm: number; ancho_mm: number; espesor_mm: number; al_tejido_min_mm: number } | null;
+        mango: { largo_mm: number; ancho_mm: number; espesor_mm: number; al_tejido_min_mm: number; sube_mm: number; sale_mm: number; esquinas_mm: number } | null;
+        apoyos: { diametro_mm: number; sobre_el_techo_mm: number; al_tejido_min_mm: number; toca_la_cubeta: boolean; entero: boolean }[];
         perforaciones: { candidatos: number; hechas: number; atraviesan: number };
         ventanas: { libre: boolean; rodeada: number }[];
     };
