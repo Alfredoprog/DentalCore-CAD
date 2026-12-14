@@ -3658,7 +3658,9 @@ def _encerado(estado, a):
 def _anclaje(estado, a):
     """Sobre el sólido que midió `medir_solido` (`malla`): `lado` «mesial» o «distal» (por el marco de la corona: su eje
     mesial, perpendicular al de inserción), `altura_sobre_margen_mm` (el centro de la bola, medido desde el punto más
-    bajo del margen por el eje de inserción) y `cotas` (las de `anclaje.CotasAnclaje`, con fuente). Mide contra la
+    bajo del margen por el eje de inserción) y `cotas` (las de `anclaje.CotasAnclaje`, con fuente). O, en lugar de lado y
+    altura, `punto`: un clic sobre la cara de la corona; el anclaje sale de ahí hacia afuera (la normal de la cara, sin la
+    parte del eje de inserción) y se dice si quedó del lado mesial o distal. Mide contra la
     arcada (el reborde) y, si viene, el `antagonista`. Escribe `anclaje_<malla>.stl` y `.drc`, y deja la corona con el
     anclaje como el sólido para enviar; si se vuelve a poner, se arma sobre la corona sin anclaje."""
     import trimesh
@@ -3677,29 +3679,49 @@ def _anclaje(estado, a):
     previo = estado.setdefault("anclajes", {}).get(nombre)
     Vc, Fc = previo["base"] if previo and previo["resultado"] is sol else sol
     lado = a.get("lado")
-    if lado not in ("mesial", "distal"):
-        return {"aprueba": False, "avisos": ["`lado`: «mesial» o «distal»."]}
+    if a.get("punto") is None and lado not in ("mesial", "distal"):
+        return {"aprueba": False, "avisos": ["`lado`: «mesial» o «distal» (o un `punto` marcado sobre la corona)."]}
     try:
         cot = CotasAnclaje(**{k: (a.get("cotas") or {}).get(k) for k in ("diametro_bola_mm", "diametro_cuello_mm",
                                                                          "largo_cuello_mm", "separacion_reborde_mm", "fuente")})
         # el marco es local: mundo = local · Rᵀ + c (como en `oclusion`); Z local = el eje de inserción
         R = np.asarray(mc["R"], float)
         e = R[:, 2] / np.linalg.norm(R[:, 2])
-        d = (np.asarray(mc["mesial"], float) @ R.T) * (1 if lado == "mesial" else -1)
-        d = d - (d @ e) * e
-        d = d / np.linalg.norm(d)
-        M = np.asarray(mc["margen"], float) @ R.T + np.asarray(mc["c"], float)
-        h = float(a["altura_sobre_margen_mm"])
-        if not h > 0:
-            raise ValueError("la altura del centro de la bola sobre el margen tiene que ser mayor que cero.")
-        base = M[np.argmin(M @ e)]
-        centro = np.asarray(Vc, float).mean(0)
-        o = centro + ((base @ e + h) - centro @ e) * e
+        mes = np.asarray(mc["mesial"], float) @ R.T
         corona = trimesh.Trimesh(np.asarray(Vc, float), np.asarray(Fc), process=False)
-        hits, _, _ = corona.ray.intersects_location([o], [d])
-        if not len(hits):
-            raise ValueError(f"a {h:g} mm sobre el margen la corona no tiene cara {lado}: bajar la altura.")
-        punto = hits[np.argmax((hits - o) @ d)]
+        M = np.asarray(mc["margen"], float) @ R.T + np.asarray(mc["c"], float)
+        base = M[np.argmin(M @ e)]
+        if a.get("punto") is not None:
+            # EL PUNTO MARCADO: sale hacia afuera por la normal de la cara (sin la parte del eje de inserción: la removible
+            # entra por ahí); una cara que mira hacia oclusal o gingival no tiene hacia dónde sacarlo de costado
+            from distancia import mas_cercano
+            q, dq, t = mas_cercano(corona, np.asarray(a["punto"], float).reshape(1, 3))
+            if dq[0] > 0.5:
+                raise ValueError(f"el punto está a {dq[0]:.2f} mm de la corona: se marca sobre su cara.")
+            nrm = corona.face_normals[int(t[0])]
+            d = nrm - (nrm @ e) * e
+            if np.linalg.norm(d) < 0.5:
+                raise ValueError("ahí la cara mira hacia oclusal o hacia la encía (más de 60° del costado): el anclaje sale "
+                                 "de costado, se marca en una cara proximal o axial.")
+            d = d / np.linalg.norm(d)
+            lado = "mesial" if d @ mes > 0 else "distal"
+            punto = q[0]
+            h = float((punto - base) @ e)
+            if not h > 0:
+                raise ValueError("el punto marcado está por debajo del margen.")
+        else:
+            d = mes * (1 if lado == "mesial" else -1)
+            d = d - (d @ e) * e
+            d = d / np.linalg.norm(d)
+            h = float(a["altura_sobre_margen_mm"])
+            if not h > 0:
+                raise ValueError("la altura del centro de la bola sobre el margen tiene que ser mayor que cero.")
+            centro = np.asarray(Vc, float).mean(0)
+            o = centro + ((base @ e + h) - centro @ e) * e
+            hits, _, _ = corona.ray.intersects_location([o], [d])
+            if not len(hits):
+                raise ValueError(f"a {h:g} mm sobre el margen la corona no tiene cara {lado}: bajar la altura.")
+            punto = hits[np.argmax((hits - o) @ d)]
         ant = a.get("antagonista")
         r = disenar(Vc, Fc, punto, d, e, cot, reborde=estado["mallas"].get(nombre),
                     antagonista=estado["mallas"].get(ant) if ant else None)
@@ -3715,6 +3737,7 @@ def _anclaje(estado, a):
     with open(os.path.join(estado["salida"], f"anclaje_{nombre}.drc"), "wb") as fh:
         fh.write(codificar(V, F, tolerancia_mm=0.01).datos)
     r.update({"archivo": f"anclaje_{nombre}.drc", "stl": f"anclaje_{nombre}.stl", "lado": lado,
+              "altura_sobre_margen_mm": round(h, 3), "direccion": [float(x) for x in d],
               "procedencia": {"modulo": "Motor/anclaje.py · disenar", "union": "manifold3d (Apache-2.0)"}})
     return r
 

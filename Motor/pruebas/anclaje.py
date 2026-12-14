@@ -118,6 +118,21 @@ ok(np.allclose(r["medido"]["centro_bola"], [0, 6.5, 4], atol=1e-3) and len(est["
 ok(est["solidos"]["arc"] is est["anclajes"]["arc"]["resultado"], "la corona con el anclaje queda como el sólido a enviar")
 r = op(est, {"malla": "arc", "lado": "distal", "altura_sobre_margen_mm": 9.0, "cotas": cot})
 ok(not r["aprueba"] and "cara" in r["avisos"][0], "a 9 mm (más alto que la corona) no hay cara: lo dice", r["avisos"][0][:60])
+# EL PUNTO MARCADO: un clic a 45° sobre la pared (mundo), a 4 de altura. Sale por la normal de la cara: el centro de la
+# bola queda a `largo_cuello` del punto (como con el lado: −4 → −6,5), y es mesial porque (1, 1)/√2 · (0, 1) > 0
+c45 = np.array([np.cos(np.pi / 4), np.sin(np.pi / 4), 0.0])
+r = op(est, {"malla": "arc", "punto": list(4 * c45 + [0, 0, 4]), "cotas": cot})
+cb = np.asarray(r["medido"]["centro_bola"])          # la cara es una de 256: su normal, a menos de 0,7° de los 45°
+ok(r["aprueba"] and r["lado"] == "mesial" and abs(np.hypot(cb[0], cb[1]) - 6.5) < 0.01 and abs(cb[2] - 4) < 0.01
+   and np.degrees(np.arccos(cb[:2] @ c45[:2] / np.hypot(cb[0], cb[1]))) < 0.8
+   and abs(r["altura_sobre_margen_mm"] - 4.0) < 0.02,
+   "el punto marcado: sale por la normal de la cara, lado y altura medidos", f"{r['lado']} {np.round(r['medido']['centro_bola'], 3)} h {r['altura_sobre_margen_mm']}")
+r = op(est, {"malla": "arc", "punto": list(-4 * c45 + [0, 0, 4]), "cotas": cot})
+ok(r["aprueba"] and r["lado"] == "distal", "del otro lado, distal", f"{r['lado']} {r.get('avisos')}")
+r = op(est, {"malla": "arc", "punto": [0.5, 0.5, 7.0], "cotas": cot})
+ok(not r["aprueba"] and "oclusal" in r["avisos"][0], "un clic en la cara de arriba se niega (no sale de costado)", r["avisos"][0][:70])
+r = op(est, {"malla": "arc", "punto": [9.0, 0.0, 2.0], "cotas": cot})
+ok(not r["aprueba"] and "se marca sobre su cara" in r["avisos"][0], "un clic lejos de la corona se niega", r["avisos"][0][:60])
 r = op(est, {"malla": "otra", "lado": "distal", "altura_sobre_margen_mm": 4.0, "cotas": cot})
 ok(not r["aprueba"] and "sólida" in r["avisos"][0], "sin corona sólida, lo dice", r["avisos"][0][:60])
 
