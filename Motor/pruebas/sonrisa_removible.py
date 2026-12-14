@@ -240,6 +240,25 @@ ok(abs(rk5["antagonista"]["apertura_mm"] - 0.1) <= 0.02 and rk5["antagonista"]["
 ra = disenar(V, F, [0, 0, 1], borde, cotas(), paso_mm=PASO, exterior=[encerado()], antagonista=placa(8.7))
 ok(abs(ra["antagonista"]["apertura_mm"] - 0.1) <= 0.02 and ra["antagonista"]["cortado"] is None,
    "contraprueba: con «abrir» el plano a 8,7 abre 0,1 y no corta", f"{ra['antagonista']['apertura_mm']:.3f}")
+# ADAPTAR contra el plano a 8,7: la cúpula baja entera (no se aplana): lo más alto queda en 8,7, la mordida no se abre,
+# y en vez de una meseta de 3,19 mm² a 8,7 (el corte) queda una punta: a menos de 0,01 del plano, < 1 mm²; y alrededor
+# también bajó (a r = 1,5 la cúpula está más baja que la original, en el corte no)
+def alto_en(r_, rad):
+    v_ = r_["vertices"]
+    rr = np.hypot(v_[:, 0], v_[:, 1])
+    sel = np.abs(rr - rad) < 0.15
+    return float(v_[sel, 2].max()) if sel.any() else float("nan")
+rd = disenar(V, F, [0, 0, 1], borde, cotas(), paso_mm=PASO, exterior=[encerado()], antagonista=placa(8.7),
+             contra_antagonista="adaptar")
+vd = rd["vertices"]
+meseta = lambda r_: float(np.pi * (np.hypot(r_["vertices"][:, 0], r_["vertices"][:, 1])[r_["vertices"][:, 2] > 8.69].max(initial=0.0)) ** 2)
+ok(rd["antagonista"]["apertura_mm"] <= 0.01 and float(vd[:, 2].max()) <= 8.7 + 0.02 and rd["espesor"]["bajo_minimo"] == 0,
+   "adaptar contra un plano a 8,7: no abre, no pasa del plano, nada bajo el mínimo", f"z máx {float(vd[:, 2].max()):.3f}")
+ok(meseta(rd) < 1.0 < meseta(rk), "y no queda una meseta: lo que toca el plano es una punta (< 1 mm²; el corte deja 3,2)",
+   f"adaptar {meseta(rd):.2f} mm² · cortar {meseta(rk):.2f} mm²")
+ok(alto_en(rd, 1.5) < alto_en(rk, 1.5) - 0.03, "alrededor también bajó (a r = 1,5, más bajo que con el corte)",
+   f"adaptar {alto_en(rd, 1.5):.3f} · cortar {alto_en(rk, 1.5):.3f}")
+ok(any("bajó en degradé" in x for x in rd["avisos"]), "y lo avisa", f"{[x[:80] for x in rd['avisos'] if 'sonrisa' in x]}")
 try:
     disenar(V, F, [0, 0, 1], borde, cotas(), paso_mm=PASO, exterior=[encerado()], antagonista=placa(8.7), contra_antagonista="x")
     ok(False, "contraprueba: un modo que no existe se rechaza")

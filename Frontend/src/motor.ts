@@ -680,7 +680,7 @@ export interface FerulaDisenada {
         arco?: { giro_grados: number; apertura_incisal_mm: number; apertura_pedida_mm: number | null; hueco_min_mm: number; no_llega_mm: number | null } | null;
         /** la sonrisa removible contra el antagonista: lo que chocaba en la mordida escaneada y, con «cortar», lo cortado */
         en_mordida?: { hueco_min_mm: number; columnas_que_chocan: number; area_que_choca_mm2: number } | null;
-        cortado?: { mm_max: number; area_mm2: number; minimo_choca_mm: number } | null } | null;
+        cortado?: { mm_max: number; area_mm2: number; minimo_choca_mm: number; modo?: 'cortar' | 'adaptar' } | null } | null;
     aplanado?: { plano_mm: number; subio_max_mm: number } | null;
     rampa?: { angulo_grados: number; ancho_mm: number; largo_mm: number; sube_max_mm: number; agrega_mm3: number; topa_con_el_antagonista: boolean } | null;
     desoclusion?: Record<'lateral_izquierda' | 'lateral_derecha', { resto_separado_desde_mm: number | null; separacion_al_final_mm: number | null;

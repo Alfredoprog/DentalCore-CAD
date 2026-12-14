@@ -69,7 +69,7 @@ export function PantallaFerula() {
     // la SONRISA REMOVIBLE: la cara de afuera es el encerado de esta arcada (armado en «Encerado»), donde deja más que el espesor
     const [conEncerado, setConEncerado] = useState(false);
     /** Si la sonrisa choca con el antagonista en la mordida escaneada: cortar el encerado contra él, o abrir la mordida. */
-    const [contraAntagonista, setContraAntagonista] = useState<'cortar' | 'abrir'>('cortar');
+    const [contraAntagonista, setContraAntagonista] = useState<'cortar' | 'adaptar' | 'abrir'>('cortar');
     const [aplanar, setAplanar] = useState<number[][]>([]);
     const [marcandoAplanado, setMarcandoAplanado] = useState(false);
     // la rampa canina: dos clics SOBRE LA FÉRULA ya diseñada (donde apoya el canino y hacia dónde va en la lateralidad)
@@ -277,9 +277,10 @@ export function PantallaFerula() {
                             <label className="flex gap-1.5 items-center" title="Si el encerado pasa del antagonista en la mordida escaneada: cortarlo contra él (la mordida queda como está; nunca baja del espesor mínimo) o abrir la mordida hasta que entre">
                                 <span className="text-muted">Si choca con el antagonista</span>
                                 <select id="ferula-contra-antagonista" value={contraAntagonista}
-                                        onChange={(e) => { setContraAntagonista(e.target.value as 'cortar' | 'abrir'); olvidarDiseno(); }}
+                                        onChange={(e) => { setContraAntagonista(e.target.value as 'cortar' | 'adaptar' | 'abrir'); olvidarDiseno(); }}
                                         className="flex-1 h-7 rounded-md border border-line bg-surface px-1">
                                     <option value="cortar">cortar el encerado</option>
+                                    <option value="adaptar">bajar la anatomía (adaptar)</option>
                                     <option value="abrir">abrir la mordida</option>
                                 </select>
                             </label>
@@ -465,7 +466,7 @@ export function PantallaFerula() {
                         <div>Separador (mediana): {mm(ferula.separador?.mediana_mm)}</div>
                         <div>Entra en la retención: {mm(ferula.retencion?.entra_mm)} (permitido {mm(ferula.retencion?.permitida_mm)})</div>
                         {ferula.antagonista?.cortado && (
-                            <div id="ferula-cortado">Encerado cortado contra el antagonista: hasta {mm(ferula.antagonista.cortado.mm_max)} en {ferula.antagonista.cortado.area_mm2.toFixed(1).replace('.', ',')} mm²</div>
+                            <div id="ferula-cortado">Encerado {ferula.antagonista.cortado.modo === 'adaptar' ? 'bajado en degradé' : 'cortado'} contra el antagonista: hasta {mm(ferula.antagonista.cortado.mm_max)} en {ferula.antagonista.cortado.area_mm2.toFixed(1).replace('.', ',')} mm²</div>
                         )}
                         {ferula.antagonista && (
                             <div>Antagonista{ferula.antagonista.modo === 'arco' ? ' (por el arco, en los incisivos)' : ''}: {ferula.antagonista.apertura_mm >= 0 ? 'abre' : 'cierra'} {mm(Math.abs(ferula.antagonista.apertura_mm))}{ferula.antagonista.arco ? ` · giro ${ferula.antagonista.arco.giro_grados.toFixed(2)}°` : ' para dejar la impronta'}</div>

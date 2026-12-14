@@ -92,6 +92,11 @@ class CotasFerula:
                              f"({self.espesor_minimo_mm} mm).")
 
 
+#: «Adaptar» la sonrisa contra el antagonista: el ancho del degradé alrededor de lo que baja. Es de la herramienta (cómo
+#: se reparte la deformación), no una cota clínica.
+ADAPTAR_DEGRADE_MM = 1.5
+
+
 def marco(eje) -> np.ndarray:
     """Filas: x, y, z del marco de inserción (z = `eje`)."""
     z = np.asarray(eje, float)
@@ -227,15 +232,17 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
     él. `contra_antagonista` (sólo con `exterior`): qué pasa si la sonrisa choca con el antagonista en la mordida
     escaneada. «abrir»: la mordida se abre hasta que entre (y el antagonista marca su impronta). «cortar»: el encerado se
     corta contra el antagonista en la mordida escaneada, sin tocar la cáscara de espesor mínimo; la mordida sólo se abre si
-    la cáscara mínima choca igual. Devuelve la malla, lo medido y los avisos."""
+    la cáscara mínima choca igual. «adaptar»: igual, pero en vez de aplanarla la anatomía del encerado baja entera, en
+    degradé alrededor. Devuelve la malla, lo medido y los avisos."""
     from scipy import ndimage
     from scipy.spatial import cKDTree
     from skimage.measure import marching_cubes
     import trimesh
 
     cotas.verificar()
-    if contra_antagonista not in ("abrir", "cortar"):
-        raise ValueError("contra el antagonista, la sonrisa se «abrir» (abre la mordida) o se «cortar» (corta el encerado).")
+    if contra_antagonista not in ("abrir", "cortar", "adaptar"):
+        raise ValueError("contra el antagonista, la sonrisa: «abrir» (abre la mordida), «cortar» (corta el encerado) o "
+                         "«adaptar» (baja la anatomía del encerado, en degradé).")
     if not 0.05 <= paso_mm <= 0.5:
         raise ValueError(f"paso de grilla de {paso_mm} mm: fuera de rango (0,05 a 0,5).")
     B = np.asarray(borde, float)
@@ -395,7 +402,7 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
     # angosta, por la EXACTA a su superficie: así la cara de afuera copia el encerado por debajo del vóxel
     d_w = None
     # la cáscara de espesor mínimo, antes del encerado: el corte contra el antagonista nunca baja de ella
-    campo_min = campo.copy() if ext_l and contra_antagonista == "cortar" and antagonista is not None else None
+    campo_min = campo.copy() if ext_l and contra_antagonista != "abrir" and antagonista is not None else None
     if ext_l:
         W = np.zeros(dims, bool)
         for Ve, Fe in ext_l:
@@ -549,10 +556,31 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
                                  "area_que_choca_mm2": round(float(((p_s - techo)[c_s] < 0).sum()) * paso_mm ** 2, 2)}
                 antes = techo
                 corte = np.where(np.isfinite(p_s), p_s, np.inf)
-                campo = np.minimum(np.maximum(campo, (gz[None, None, :] - corte[:, :, None]).astype(campo.dtype)), campo_min)
+                if contra_antagonista == "cortar":
+                    campo = np.minimum(np.maximum(campo, (gz[None, None, :] - corte[:, :, None]).astype(campo.dtype)), campo_min)
+                else:
+                    # ADAPTAR: la anatomía baja entera (no se aplana) lo que pasa al antagonista, y alrededor baja en degradé
+                    # (`ADAPTAR_DEGRADE_MM`, de la herramienta): la pieza corrida hacia abajo, intersecada con la de antes
+                    # (así el intradós no se mueve), y nunca por debajo de la cáscara mínima
+                    D = np.where(c_s, np.maximum(0.0, techo - p_s), 0.0)
+                    r_px = max(1, int(round(ADAPTAR_DEGRADE_MM / paso_mm)))
+                    yy, xx = np.mgrid[-r_px:r_px + 1, -r_px:r_px + 1]
+                    D2 = ndimage.gaussian_filter(ndimage.grey_dilation(D, footprint=(xx ** 2 + yy ** 2) <= r_px ** 2),
+                                                 sigma=r_px / 2.0)
+                    D2 = np.maximum(D2, D)
+                    kz = D2 / paso_mm
+                    k0 = np.floor(kz).astype(int)
+                    fr = (kz - k0)[:, :, None]
+                    iz = np.arange(dims[2])[None, None, :] + k0[:, :, None]
+                    def tomar(i_):
+                        fuera = i_ >= dims[2]
+                        v_ = np.take_along_axis(campo, np.clip(i_, 0, dims[2] - 1), axis=2)
+                        return np.where(fuera, np.float32(paso_mm), v_)
+                    corrido = (1 - fr) * tomar(iz) + fr * tomar(iz + 1)
+                    campo = np.minimum(np.maximum(campo, corrido.astype(campo.dtype)), campo_min)
                 techo = techo_de(campo)
                 bajo_ = np.where(c_s & np.isfinite(techo), antes - techo, 0.0)
-                cortado = {"mm_max": round(float(bajo_.max()), 3),
+                cortado = {"mm_max": round(float(bajo_.max()), 3), "modo": contra_antagonista,
                            "area_mm2": round(float((bajo_ > 1e-6).sum()) * paso_mm ** 2, 2), "en_mordida": mordida_antes}
         del campo_min
 
@@ -880,7 +908,7 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
     if cortado is not None:
         def coma(x):
             return f"{x:.2f}".replace(".", ",")
-        avisos.append(f"la sonrisa chocaba con el antagonista en la mordida escaneada: el encerado se cortó contra él hasta "
+        avisos.append(f"la sonrisa chocaba con el antagonista en la mordida escaneada: el encerado se {'cortó contra él' if contra_antagonista == 'cortar' else 'bajó en degradé (adaptado)'} hasta "
                       f"{coma(cortado['mm_max'])} mm, en {cortado['area_mm2']:.1f} mm² (revisar la forma en «Encerado»)"
                       .replace(f"{cortado['area_mm2']:.1f}", f"{cortado['area_mm2']:.1f}".replace(".", ","))
                       + (f". La cáscara de espesor mínimo choca igual: la mordida se abre {coma(apertura)} mm"
