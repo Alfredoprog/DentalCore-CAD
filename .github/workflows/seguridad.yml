@@ -1,0 +1,115 @@
+# CADENA DE SUMINISTRO: lo que entra al CAD desde npm, PyPI y crates.io, y los propios workflows.
+# Qué revisa cada paso y por qué: docs/general-seguridad.md.
+#
+# Corre cuando cambia una dependencia o un workflow, y una vez por semana aunque no cambie nada: las vulnerabilidades
+# nuevas se publican sobre versiones viejas, sin que el código se mueva.
+name: Seguridad
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Frontend/package.json'
+      - 'Frontend/package-lock.json'
+      - 'Frontend/.npmrc'
+      - 'requisitos.txt'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - '.github/**'
+      - '.devcontainer/**'
+  pull_request:
+  schedule:
+    - cron: '23 9 * * 1'   # lunes
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  dependencias:
+    name: De dónde viene cada dependencia
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.1'
+
+      - name: Registro oficial, sumas, sin scripts de instalación nuevos
+        run: node .github/seguridad/revisar-dependencias.mjs
+
+      - name: Instalar sin correr ningún script y verificar las firmas del registro
+        working-directory: Frontend
+        run: |
+          npm ci --ignore-scripts --no-fund
+          npm audit signatures
+          # esbuild es el único con script que importa: tiene que andar igual con el script apagado
+          node -e "const r=require('esbuild').transformSync('const a: number = 1', {loader: 'ts'}); if (!r.code.includes('const a = 1')) process.exit(1); console.log('esbuild OK sin su script de instalación')"
+
+  vulnerabilidades:
+    name: Vulnerabilidades conocidas (osv.dev)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    env:
+      OSV_VERSION: v2.7.1
+      OSV_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      # requisitos.txt tiene sólo lo directo: se instala (sólo paquetes ya compilados: ningún setup.py corre) y se
+      # escanea la lista completa, con lo indirecto.
+      - name: Lista completa de Python
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --only-binary=:all: --no-cache-dir -r requisitos.txt
+          mkdir -p "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/venv/bin/pip" freeze --all > "$RUNNER_TEMP/py/requirements.txt"
+          wc -l "$RUNNER_TEMP/py/requirements.txt"
+
+      - name: OSV-Scanner (binario oficial, con su suma verificada)
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/osv-scanner" "https://github.com/google/osv-scanner/releases/download/${OSV_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SHA256}  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+          "$RUNNER_TEMP/osv-scanner" scan source \
+            --config .github/seguridad/osv-scanner.toml \
+            -L Frontend/package-lock.json \
+            -L Geometria/Cargo.lock \
+            -L Desktop/src-tauri/Cargo.lock \
+            -L Integraciones/solidos/Cargo.lock \
+            -L "$RUNNER_TEMP/py/requirements.txt"
+
+  workflows:
+    name: Los workflows (zizmor)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      - name: zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -m pip install --only-binary=:all: --no-cache-dir zizmor==1.33.1
+          zizmor --min-severity medium .github/workflows

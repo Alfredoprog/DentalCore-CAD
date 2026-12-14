@@ -1,0 +1,63 @@
+# ACTUALIZACIONES DE DEPENDENCIAS, CON ESPERA. Dependabot no propone una versión hasta que lleva 7 días publicada
+# (30 si es versión mayor): los paquetes con malware suelen detectarse y bajarse del registro en horas o pocos días, y
+# así nunca llegan a una propuesta. Las actualizaciones de SEGURIDAD no esperan.
+#
+# Las propuestas llegan como pull request y el CI las prueba. No se fusionan en GitHub: el repo de trabajo es el local
+# y lo que sube por el espejo pisa a GitHub. Se aplica la misma versión en local, se prueba y se sube
+# (docs/general-seguridad.md).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /Frontend
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+    open-pull-requests-limit: 5
+    groups:
+      front:
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+    open-pull-requests-limit: 5
+    groups:
+      motor:
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  - package-ecosystem: cargo
+    directories: [/Geometria, /Desktop/src-tauri, /Integraciones/solidos]
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+    open-pull-requests-limit: 5
+    ignore:
+      # la versión del crate y la de wasm-bindgen-cli (instaladores.yml, .devcontainer) tienen que ser LA MISMA
+      - dependency-name: wasm-bindgen
+    groups:
+      rust:
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      acciones:
+        patterns: ['*']

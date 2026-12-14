@@ -18,3 +18,8 @@ Contanos qué encontraste, cómo reproducirlo y qué impacto puede tener.
 Un error que haga que el CAD **apruebe una pieza que no se puede fabricar o colocar** (espesor por debajo del mínimo
 declarado, una malla con agujeros que se exporta igual) es tan grave como una vulnerabilidad. Reportalo también por el
 canal privado y lo tratamos con la misma prioridad.
+
+## Cadena de suministro
+
+Cómo se protege lo que entra desde npm, PyPI y crates.io, el entorno de desarrollo aislado y la configuración de la
+cuenta: [docs/general-seguridad.md](docs/general-seguridad.md).

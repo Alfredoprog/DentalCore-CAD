@@ -1,0 +1,43 @@
+# EL ENTORNO AISLADO (.devcontainer) SE ARMA Y ANDA. Se prueba acá, en una máquina de GitHub, y no en la notebook: arma
+# la imagen (verificando cada suma), corre la preparación adentro sin privilegios, como la abre el editor, y le pide
+# al Motor que conteste.
+name: Entorno aislado
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.devcontainer/**'
+      - 'requisitos.txt'
+      - 'Frontend/package-lock.json'
+      - 'Geometria/Cargo.lock'
+      - '.github/workflows/entorno.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  armar:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Imagen
+        run: docker build --pull -t cad-entorno .devcontainer
+
+      - name: Preparar y probar adentro
+        run: |
+          sudo chown -R 1000:1000 .          # el usuario `cad` del contenedor
+          docker run --rm --cap-drop=ALL --security-opt=no-new-privileges \
+            -v "$PWD:/workspaces/cad" -w /workspaces/cad cad-entorno bash -c '
+              set -euo pipefail
+              bash .devcontainer/preparar.sh
+              r=$(echo "{\"id\":1,\"op\":\"capacidades\",\"args\":{}}" | .venv/bin/python Motor/servidor.py --salida /tmp/salida)
+              echo "$r" | head -c 400; echo
+              echo "$r" | grep -q "\"ok\": *true"
+              test -f Frontend/src/geometria/pkg/dentalcore_cad_geometria.js'

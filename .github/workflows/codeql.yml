@@ -1,0 +1,41 @@
+# ANÁLISIS DEL CÓDIGO PROPIO (CodeQL): inyecciones, rutas armadas con datos de afuera, workflows peligrosos.
+# En un repositorio privado de una cuenta personal GitHub no lo ofrece sin pagar: el trabajo se saltea solo mientras
+# el repositorio sea privado y empieza a correr el día que se hace público, sin tocar nada.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '41 9 * * 3'   # miércoles
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  analizar:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        lenguaje: [javascript-typescript, python, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: ${{ matrix.lenguaje }}
+          build-mode: none
+          queries: security-extended
+
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          category: /language:${{ matrix.lenguaje }}

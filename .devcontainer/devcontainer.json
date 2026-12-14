@@ -1,0 +1,22 @@
+// El CAD en un contenedor aislado: VS Code («Reopen in Container») o GitHub Codespaces. docs/general-seguridad.md
+{
+    "name": "DentalCore CAD (aislado)",
+    "build": { "dockerfile": "Dockerfile" },
+    "remoteUser": "cad",
+    "containerUser": "cad",
+    "init": true,
+    // sin privilegios extra: un paquete malicioso que corra adentro no puede cambiar de usuario ni tocar el sistema
+    "runArgs": ["--cap-drop=ALL", "--security-opt=no-new-privileges"],
+    "postCreateCommand": "bash .devcontainer/preparar.sh",
+    // la pantalla del CAD; vite sigue escuchando sólo en localhost del contenedor y el editor reenvía el puerto
+    "forwardPorts": [5281],
+    "portsAttributes": { "5281": { "label": "CAD", "onAutoForward": "notify" } },
+    "customizations": {
+        "vscode": {
+            "settings": {
+                "git.terminalAuthentication": false,
+                "extensions.autoUpdate": false
+            }
+        }
+    }
+}

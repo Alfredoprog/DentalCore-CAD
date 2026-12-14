@@ -10,7 +10,7 @@ try {
     python -m venv "$Base/venv"
     if ($LASTEXITCODE -ne 0) { throw "No se pudo crear el entorno" }
     $script:PythonExe = "$Base/venv/Scripts/python.exe"
-    Invoke-DentalCorePython -m pip install -r requisitos.txt mcp==1.30.0 pyinstaller==6.22.3
+    Invoke-DentalCorePython -m pip install --only-binary=:all: -r requisitos.txt mcp==1.30.0 pyinstaller==6.22.3
     Invoke-DentalCorePython -m PyInstaller Desktop/motor.spec --distpath "$Base/cad" --workpath "$Base/build"
     Invoke-DentalCorePython Integraciones/empaquetar.py "$Base/paquetes"
     Invoke-DentalCorePython Integraciones/prueba.py
