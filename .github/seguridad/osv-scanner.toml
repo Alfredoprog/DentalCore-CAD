@@ -64,10 +64,52 @@ effectiveUntil = 2027-01-31
 reason = "postcss-selector-parser: lentitud con selectores hechos a propósito; sólo al armar nuestro CSS. Se arregla con 6.1.5 (Dependabot)"
 
 # ── crates de Rust
+# heapless 0.8.0 llega indirecto por rstar (el índice espacial de Geometria y de los conectores), que sólo usa su Vec.
+# Cada aviso es de una función concreta que el CAD no llama. Se arregla cuando rstar suba a heapless 0.9.4 o más.
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0574"
 effectiveUntil = 2027-02-15
-reason = "heapless 0.8 (indirecto en Geometria): el fallo está en sorted_linked_list::FindMutView::pop, que el CAD no usa"
+reason = "heapless 0.8 por rstar: sorted_linked_list::FindMutView::pop"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0575"
+effectiveUntil = 2027-02-15
+reason = "heapless 0.8 por rstar: spsc::Spsc::peek"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0576"
+effectiveUntil = 2027-02-15
+reason = "heapless 0.8 por rstar: IndexMap::truncate"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0577"
+effectiveUntil = 2027-02-15
+reason = "heapless 0.8 por rstar: Drop que entra en pánico (Deque, HistoryBuf, IndexMap, vec::IntoIter): rstar guarda puntos y números, que no entran en pánico al destruirse"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0578"
+effectiveUntil = 2027-02-15
+reason = "heapless 0.8 por rstar: SortedLinkedList::zeroize"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0579"
+effectiveUntil = 2027-02-15
+reason = "heapless 0.8 por rstar: Deque::try_from"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0580"
+effectiveUntil = 2027-02-15
+reason = "heapless 0.8 por rstar: los pools (arc_pool, box_pool, object_pool)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0581"
+effectiveUntil = 2027-02-15
+reason = "heapless 0.8 por rstar: Deque::make_contiguous"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0582"
+effectiveUntil = 2027-02-15
+reason = "heapless 0.8 por rstar: IndexMap::insert con u16::MAX elementos"
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0649"

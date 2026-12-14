@@ -45,6 +45,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.1'
+          package-manager-cache: false   # sin caché: una caché envenenada terminaría en lo que se arma
 
       # rustup ya viene en las máquinas de GitHub: la versión, fija (la misma con la que se prueba en local)
       - name: Rust
