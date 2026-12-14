@@ -69,7 +69,8 @@ export const LECCIONES_ESQUELETICO: PasoGuia<ProgresoEsqueletico>[] = [
         queHacer: [
             { texto: 'Tocá «Agregar pilar» y hacé clic en el centro de la cara de arriba del diente. El programa dibuja su ecuador.', hecho: (p) => p.pilares > 0 },
             { texto: 'Clic en el reborde marginal del lado de la brecha: ahí va el apoyo, y de ahí nacen los brazos y la placa que baja a la brecha.' },
-            { texto: 'Clic donde termina el brazo retentivo (del lado de afuera, en general). La punta baja hasta el socavado que escribas.' },
+            { texto: 'Antes de agregar el pilar, elegí el retenedor: circunferencial (el brazo por el lado corto), anular (la vuelta larga, para el molar inclinado con el socavado del lado del apoyo) o barra en I (entra desde la encía; con un apoyo mesial es el RPI).' },
+            { texto: 'Clic donde termina el brazo retentivo (del lado de afuera, en general). La punta baja hasta el socavado que escribas. En la barra, el clic es dónde va la punta, y después otro sobre la encía, donde se une a la silla o al conector.' },
             { texto: 'Si querés recíproco, clic donde termina (del otro lado). Corre entero por encima del ecuador.', hecho: (p) => p.pilaresCompletos > 0 },
         ],
         paraQue: [
@@ -80,6 +81,8 @@ export const LECCIONES_ESQUELETICO: PasoGuia<ProgresoEsqueletico>[] = [
             { termino: 'Apoyo oclusal', def: 'La cuchara de metal sobre el reborde marginal del pilar.' },
             { termino: 'Brazo retentivo', def: 'El brazo que se flexiona al entrar y termina en el socavado: es lo que sujeta.' },
             { termino: 'Brazo recíproco', def: 'El brazo rígido del lado opuesto, todo por encima del ecuador.' },
+            { termino: 'Barra en I', def: 'Un retenedor que sube desde la encía, separado de ella, y toca el diente sólo cerca de la punta, en el socavado. Muestra menos metal y se usa en el RPI.' },
+            { termino: 'Anular', def: 'Un brazo que rodea casi todo el pilar, para el molar inclinado cuyo socavado queda del mismo lado que el apoyo.' },
         ],
         errores: [
             '«La punta no llega a un socavado de… mm»: de ese lado el diente no tiene esa retención. Probá otra profundidad, el otro lado del diente u otra vía de inserción.',

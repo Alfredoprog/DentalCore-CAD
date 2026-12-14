@@ -96,6 +96,50 @@ largo = eq.brazo(par, desde, hasta, CB, retentivo=True, por=[-A, 0, Z0])
 ok(largo["medido"]["largo_mm"] > 3 * np.pi / 2 * A - 1, "con «por» del otro lado da la vuelta larga",
    f"{largo['medido']['largo_mm']:.1f} mm")
 
+an = eq.brazo(par, desde, [A * np.cos(np.radians(60)), A * np.sin(np.radians(60)), Z0], CB, retentivo=True, anular=True)
+ok(abs(an["medido"]["abarca_grados"] - 330) < 2 and abs(an["medido"]["socavado_punta_mm"] - 0.25) < 0.02,
+   "anular: nace junto al apoyo y da la vuelta larga hasta la punta en el socavado, del mismo lado",
+   f"{an['medido']['abarca_grados']:.0f}° · punta {an['medido']['socavado_punta_mm']:.3f}")
+ok(eq.brazo(par, desde, hasta, CB, retentivo=True)["medido"]["abarca_grados"] < 100,
+   "contraprueba: sin «anular» el mismo brazo va por el lado corto")
+
+# ══ 2b. La barra en I: el pilar sobre una encía plana (z = 0,5) ════════════════════════════════════════════════════
+import manifold3d as _mf  # noqa: E402
+
+
+def _M(v, f):
+    return _mf.Manifold(_mf.Mesh(vert_properties=np.asarray(v, np.float32), tri_verts=np.asarray(f, np.uint32)))
+
+
+_losa = trimesh.creation.box([30, 30, 2])
+_losa.apply_translation([0, 0, -0.5])
+_esc = (_M(V, F) + _M(_losa.vertices, _losa.faces))
+_u = _esc.to_mesh()
+VBI = np.asarray(_u.vert_properties)[:, :3].astype(float)
+FBI = np.asarray(_u.tri_verts).astype(np.int64)
+_t = trimesh.Trimesh(VBI, FBI).subdivide_to_size(0.4)
+VBI, FBI = np.asarray(_t.vertices), np.asarray(_t.faces)
+parB = eq.Paralelizado(VBI, FBI, Z, [0, 0, 6])
+CBI = eq.CotasBarra(profundidad_socavado_mm=0.25, ancho_mm=2.0, espesor_mm=1.2, contacto_mm=1.0, alivio_mm=0.5, fuente=FU)
+bi = eq.barra(parB, [A, 0, 3], [10, 0, 0.5], CBI, VBI, FBI)
+mi = bi["medido"]
+z_soc = Z0 - C * np.sqrt(1 - ((A - 0.25) / A) ** 2)
+ok(abs(mi["socavado_punta_mm"] - 0.25) < 0.02 and abs(bi["linea"][-1, 2] - z_soc) < 0.03,
+   "barra en I: la punta en el socavado de 0,25 mm", f"{mi['socavado_punta_mm']:.4f} · z {bi['linea'][-1, 2]:.3f} (esperado {z_soc:.3f})")
+ok(abs(mi["contacto_mm"] - 1.0) < 0.05, "toca el diente 1,0 mm a lo largo de la cara", f"{mi['contacto_mm']:.3f}")
+ok(abs(mi["alivio_min_mm"] - 0.5) < 0.03 and mi["alivio_mediana_mm"] >= 0.5,
+   "donde no toca el diente, queda a 0,5 de la encía y del diente (lo menos)", f"{mi['alivio_min_mm']:.3f} · mediana {mi['alivio_mediana_mm']:.3f}")
+mbi = trimesh.Trimesh(bi["vertices"], bi["caras"], process=False)
+sol = (_M(bi["vertices"], bi["caras"]) ^ _esc).volume()
+ok(mbi.is_watertight and mbi.volume > 0 and sol < 0.05, "la barra es un sólido cerrado que no se mete en el diente ni en la encía",
+   f"{mbi.volume:.2f} mm³ · solape {sol:.4f} mm³")
+ok(bi["linea"][0, 2] < bi["linea"][-1, 2] - 1.5, "entra desde abajo: el origen está más bajo que la punta")
+bi0 = eq.barra(parB, [A, 0, 3], [10, 0, 0.5], eq.CotasBarra(0.25, 2.0, 1.2, 1.0, 0.0, FU), VBI, FBI)
+ok(bi0["medido"]["alivio_min_mm"] < 0.05, "contraprueba: con alivio 0 la barra apoya en la encía", f"{bi0['medido']['alivio_min_mm']:.3f}")
+bi5 = eq.barra(parB, [A, 0, 3], [10, 0, 0.5], eq.CotasBarra(0.5, 2.0, 1.2, 1.0, 0.5, FU), VBI, FBI)
+ok(abs(bi5["medido"]["socavado_punta_mm"] - 0.5) < 0.02 and bi5["linea"][-1, 2] < bi["linea"][-1, 2] - 0.2,
+   "contraprueba: con socavado 0,5 la punta baja más", f"{bi5['medido']['socavado_punta_mm']:.3f}")
+
 
 def falla(f, que, frase):
     try:
@@ -106,6 +150,11 @@ def falla(f, que, frase):
 
 
 falla(lambda: eq.brazo(par, desde, hasta, eq.CotasBrazo(0.25, 2, 1, 1.2, ""), True), "sin fuente: no", "fuente")
+falla(lambda: eq.barra(parB, [A, 0, 3], [10, 0, 0.5], eq.CotasBarra(0.25, 2, 1.2, 1.0, 0.5, ""), VBI, FBI), "barra sin fuente: no", "fuente")
+falla(lambda: eq.barra(parB, [A, 0, 3], [10, 0, 6.0], CBI, VBI, FBI), "barra con el origen arriba de la punta: no", "desde la encía")
+falla(lambda: eq.barra(parB, [A, 0, 3], [10, 0, 0.5], eq.CotasBarra(0.25, 2, 1.2, 4.0, 0.5, FU), VBI, FBI),
+      "barra con más contacto que el diente que queda: lo dice", "no hay")
+falla(lambda: eq.CotasBarra(0.0, 2, 1.2, 1.0, 0.5, FU).verificar(), "barra con la punta en el ecuador (sin socavado): no", "socavado")
 falla(lambda: eq.brazo(par, desde, hasta, eq.CotasBrazo(0.25, 2, 1, 1.2, "valor supuesto"), True), "«supuesto»: no", "fuente")
 falla(lambda: eq.brazo(par, desde, hasta, eq.CotasBrazo(0.25, 1, 2, 1.2, FU), True), "la punta más ancha que la base: no", "punta")
 
@@ -291,6 +340,17 @@ ok(ra["aprueba"] and os.path.exists(stl) and trimesh.load(stl).is_watertight and
    and abs(ra["medido"]["pilares"][0]["retentivo"]["socavado_punta_mm"] - 0.25) < 0.02 and ra["medido"]["pilares"][0]["reciproco"],
    "armazón: aprueba, escribe el STL estanco y lo medido por pilar", f"{ra.get('stl')}, avisos {ra['avisos']}")
 ok(len(json.dumps(ra)) > 0, "la respuesta se puede mandar como JSON")
+pil_an = [dict(pil[0], tipo="anular", reciproco=None), pil[1]]
+ran = OP["esqueletico_armazon"][0](est, {**args, "pilares": pil_an})
+ok(ran["aprueba"] and ran["medido"]["pilares"][0]["tipo"] == "anular"
+   and ran["medido"]["pilares"][0]["retentivo"]["abarca_grados"] > 180,
+   "armazón con un anular: aprueba y dice cuánto abarca", f"{ran['medido']['pilares'][0]['retentivo'].get('abarca_grados') if ran.get('medido') else ran['avisos']}")
+sin_o = OP["esqueletico_armazon"][0](est, {**args, "pilares": [dict(pil[0], tipo="barra"), pil[1]],
+                                          "barra": {"profundidad_socavado_mm": 0.25, "ancho_mm": 2, "espesor_mm": 1.2,
+                                                    "contacto_mm": 1, "alivio_mm": 0.5, "fuente": FU}})
+ok(not sin_o["aprueba"] and "origen" in sin_o["avisos"][0], "una barra sin origen: lo dice", sin_o["avisos"][0][:60])
+raro = OP["esqueletico_armazon"][0](est, {**args, "pilares": [dict(pil[0], tipo="gancho")]})
+ok(not raro["aprueba"] and "desconocido" in raro["avisos"][0], "un tipo de retenedor desconocido: se niega")
 falta = OP["esqueletico_armazon"][0](est, {**args, "brazo": {"profundidad_socavado_mm": 0.25}})
 ok(not falta["aprueba"] and "faltan datos" in falta["avisos"][0], "sin todas las medidas del brazo: lo dice", falta["avisos"][0][:60])
 

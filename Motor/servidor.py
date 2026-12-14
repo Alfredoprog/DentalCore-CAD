@@ -3838,8 +3838,10 @@ def _esqueletico_paralelizar(estado, a):
 
 @operacion("esqueletico_armazon", "esquelético: brazos, apoyos, conectores y malla en una pieza — esqueletico.armazon")
 def _esqueletico_armazon(estado, a):
-    """`malla`, `eje`, `pilares` [{centro, apoyo, retentivo, reciproco?}] (puntos sobre el escaneo), `brazo`
-    {profundidad_socavado_mm, ancho_base_mm, ancho_punta_mm, espesor_base_mm, fuente}, `apoyo` {largo_mm, ancho_mm,
+    """`malla`, `eje`, `pilares` [{centro, apoyo, retentivo, reciproco?, tipo?, origen?}] (puntos sobre el escaneo;
+    `tipo`: «circunferencial» (por defecto), «anular» (la vuelta larga) o «barra» (la barra en I, que entra desde
+    `origen`, un punto sobre la encía), `brazo` {profundidad_socavado_mm, ancho_base_mm, ancho_punta_mm, espesor_base_mm,
+    fuente}, `barra` {profundidad_socavado_mm, ancho_mm, espesor_mm, contacto_mm, alivio_mm, fuente} (si hay barras), `apoyo` {largo_mm, ancho_mm,
     espesor_mm, fuente}, `conector` {espesor_mm, espesor_minimo_mm, ancho_menor_mm, fuente}, `conector_borde` (puntos),
     `sillas` [{borde}], `silla` {alivio_mm, espesor_mm, agujero_mm, barra_mm, fuente}, `paso_mm` (0,2). Escribe el
     esquelético en STL y Draco."""
@@ -3854,9 +3856,19 @@ def _esqueletico_armazon(estado, a):
     try:
         eje = np.asarray(a["eje"], float)
         eje = eje / np.linalg.norm(eje)
-        b, ap, c = a["brazo"], a["apoyo"], a["conector"]
-        cb = eq.CotasBrazo(float(b["profundidad_socavado_mm"]), float(b["ancho_base_mm"]), float(b["ancho_punta_mm"]),
-                           float(b["espesor_base_mm"]), str(b.get("fuente", "")))
+        ap, c = a["apoyo"], a["conector"]
+        tipos = [p.get("tipo") or "circunferencial" for p in a["pilares"]]
+        if any(t not in ("circunferencial", "anular", "barra") for t in tipos):
+            return {"aprueba": False, "avisos": [f"tipo de retenedor desconocido: {tipos}"]}
+        cb = cbar = None
+        if any(t != "barra" for t in tipos) or any(p.get("reciproco") is not None for p in a["pilares"]):
+            b = a["brazo"]
+            cb = eq.CotasBrazo(float(b["profundidad_socavado_mm"]), float(b["ancho_base_mm"]), float(b["ancho_punta_mm"]),
+                               float(b["espesor_base_mm"]), str(b.get("fuente", "")))
+        if "barra" in tipos:
+            bb = a["barra"]
+            cbar = eq.CotasBarra(float(bb["profundidad_socavado_mm"]), float(bb["ancho_mm"]), float(bb["espesor_mm"]),
+                                 float(bb["contacto_mm"]), float(bb["alivio_mm"]), str(bb.get("fuente", "")))
         ca = eq.CotasApoyo(float(ap["largo_mm"]), float(ap["ancho_mm"]), float(ap["espesor_mm"]), str(ap.get("fuente", "")))
         cc = eq.CotasConector(float(c["espesor_mm"]), float(c["espesor_minimo_mm"]), str(c.get("fuente", "")))
         sillas = []
@@ -3869,10 +3881,17 @@ def _esqueletico_armazon(estado, a):
         for i, p in enumerate(a["pilares"], 1):
             par = eq.Paralelizado(V, F, eje, np.asarray(p["centro"], float))
             sa = eq.apoyo(par, p["apoyo"], ca)
-            sr = eq.brazo(par, p["apoyo"], p["retentivo"], cb, retentivo=True)
+            tipo = p.get("tipo") or "circunferencial"
+            if tipo == "barra":
+                if p.get("origen") is None:
+                    return {"aprueba": False, "avisos": [f"la barra del pilar {i} no tiene origen: un clic sobre la encía "
+                                                         f"donde se une a la silla o al conector."]}
+                sr = eq.barra(par, p["retentivo"], p["origen"], cbar, V, F)
+            else:
+                sr = eq.brazo(par, p["apoyo"], p["retentivo"], cb, retentivo=True, anular=tipo == "anular")
             piezas += [(f"el apoyo del pilar {i}", sa["vertices"], sa["caras"]),
                        (f"el retentivo del pilar {i}", sr["vertices"], sr["caras"])]
-            m = {"apoyo": sa["medido"], "retentivo": sr["medido"], "reciproco": None}
+            m = {"tipo": tipo, "apoyo": sa["medido"], "retentivo": sr["medido"], "reciproco": None}
             if p.get("reciproco") is not None:
                 sc = eq.brazo(par, p["apoyo"], p["reciproco"], cb, retentivo=False)
                 piezas.append((f"el recíproco del pilar {i}", sc["vertices"], sc["caras"]))
@@ -3898,7 +3917,8 @@ def _esqueletico_armazon(estado, a):
                        "sillas": [{"agujeros": x["agujeros"], "espesor_min_mm": x["espesor_min_mm"]} for x in sillas_m]},
             "procedencia": {"modulo": "Motor/esqueletico.py (paralelizado por cortes, brazos y apoyos exactos, cáscaras "
                                       "de ferula.disenar en planta)",
-                            "fuente": {"brazo": cb.fuente, "apoyo": ca.fuente, "conector": cc.fuente}}}
+                            "fuente": {"brazo": cb.fuente if cb else None, "barra": cbar.fuente if cbar else None,
+                                       "apoyo": ca.fuente, "conector": cc.fuente}}}
 
 
 @operacion("cubeta_borde", "cubeta individual: la vía de salida y el borde PROPUESTOS (la huella del escaneo achicada lo declarado) — cubeta.borde_propuesto")

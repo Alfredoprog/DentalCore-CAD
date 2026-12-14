@@ -9,7 +9,8 @@ socavado d la primera altura, por debajo, donde r cae d.
 El brazo es una media caña que se afina hacia la punta: la cara plana copia el diente (cada punto proyectado sobre la
 superficie, como el colado sobre el modelo refractario), la curva va por fuera. El retentivo corre por encima del
 ecuador los dos primeros tercios y en el último baja hasta que la punta queda en la línea de socavado elegida; el
-recíproco va entero por encima. El apoyo es una cuchara sobre la cara oclusal, desde el borde del diente hacia el centro.
+recíproco va entero por encima. El anular es el mismo brazo por la vuelta larga. La barra en I entra desde la encía: la
+punta en el socavado, toca el diente lo pedido hacia cervical y de ahí baja y sale al origen a `alivio_mm` del tejido. El apoyo es una cuchara sobre la cara oclusal, desde el borde del diente hacia el centro.
 
 Todas las medidas (profundidad del socavado, anchos y espesor del brazo, largo, ancho y espesor del apoyo) son del
 profesional con su fuente: dependen de la aleación y del diente, y el módulo se niega sin ella.
@@ -266,9 +267,12 @@ def _angulo(par: Paralelizado, P_mundo):
     return float(np.arctan2(L[1], L[0]))
 
 
-def _arco(t0, t1, por=None):
-    """De t0 a t1 por el lado donde está `por` (o el más corto). Devuelve t0 y el giro con signo."""
+def _arco(t0, t1, por=None, larga=False):
+    """De t0 a t1 por el lado donde está `por` (o el más corto; con `larga`, el más largo: el anular). Devuelve t0 y
+    el giro con signo."""
     d = (t1 - t0 + np.pi) % (2 * np.pi) - np.pi
+    if larga and por is None:
+        return t0, d - np.sign(d) * 2 * np.pi if d != 0 else 2 * np.pi
     if por is not None:
         dp = (por - t0) % (2 * np.pi)
         dd = d % (2 * np.pi)
@@ -297,10 +301,12 @@ def _tubo(anillos: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
     return m.vertices.view(np.ndarray), m.faces.view(np.ndarray)
 
 
-def brazo(par: Paralelizado, desde, hasta, cotas: CotasBrazo, retentivo: bool, por=None) -> dict:
-    """El brazo de `desde` (donde nace, junto al apoyo) a `hasta` (la punta), puntos en el mundo."""
+def brazo(par: Paralelizado, desde, hasta, cotas: CotasBrazo, retentivo: bool, por=None, anular=False) -> dict:
+    """El brazo de `desde` (donde nace, junto al apoyo) a `hasta` (la punta), puntos en el mundo. Con `anular`, el
+    retenedor anular: da la vuelta larga alrededor del pilar (el molar inclinado, con el socavado del mismo lado que el
+    apoyo)."""
     cotas.verificar()
-    t0, giro = _arco(_angulo(par, desde), _angulo(par, hasta), None if por is None else _angulo(par, por))
+    t0, giro = _arco(_angulo(par, desde), _angulo(par, hasta), None if por is None else _angulo(par, por), larga=anular)
     ze0, re0 = par.ecuador(t0)
     largo = abs(giro) * re0
     n = max(8, int(np.ceil(largo / PASO_BRAZO_MM)) + 1)
@@ -352,9 +358,121 @@ def brazo(par: Paralelizado, desde, hasta, cotas: CotasBrazo, retentivo: bool, p
                        "socavado_punta_mm": float(soc[-1]),
                        "socavado_max_mm": float(soc.max()),
                        "fraccion_sobre_el_ecuador": float(np.mean(soc <= 1e-3)),
+                       "abarca_grados": float(abs(np.degrees(giro))),
                        "ancho_base_mm": float(w[0]), "ancho_punta_mm": float(w[-1]),
                        "espesor_base_mm": float(esp[0]), "espesor_punta_mm": float(esp[-1])},
             "interna_local": interna}       # para las pruebas; el servidor no la manda
+
+
+@dataclass
+class CotasBarra:
+    """La barra en I (el retenedor a barra, el del RPI): entra desde la encía y toca el diente sólo en la punta."""
+    profundidad_socavado_mm: float   # dónde queda la punta (lo que mide la galga)
+    ancho_mm: float                  # de la media caña
+    espesor_mm: float
+    contacto_mm: float               # cuánto toca el diente, desde la punta hacia cervical
+    alivio_mm: float                 # cuánto queda separada de la encía donde la cruza
+    fuente: str
+
+    def verificar(self):
+        _fuente(self.fuente)
+        if not 0 < self.profundidad_socavado_mm <= 1.0:
+            raise ValueError("la profundidad del socavado de la barra va de 0 a 1 mm (la punta tiene que estar en el socavado)")
+        if not 0.5 <= self.ancho_mm <= 4.0 or not 0.3 <= self.espesor_mm <= 3.0:
+            raise ValueError("el ancho de la barra va de 0,5 a 4 mm y el espesor de 0,3 a 3 mm")
+        if not 0.3 <= self.contacto_mm <= 4.0:
+            raise ValueError("el contacto de la barra con el diente va de 0,3 a 4 mm")
+        if not 0.0 <= self.alivio_mm <= 2.0:
+            raise ValueError("el alivio de la barra sobre la encía va de 0 a 2 mm")
+
+
+def barra(par: Paralelizado, punta, origen, cotas: CotasBarra, V=None, F=None, paso_mm: float = PASO_BRAZO_MM) -> dict:
+    """La barra en I: la punta en el socavado pedido, en el ángulo de `punta` (un clic sobre la cara del pilar); toca el
+    diente `contacto_mm` hacia cervical; desde ahí baja por la vertical y sale hacia `origen` (un clic sobre la encía o
+    el reborde, donde se une a la silla o al conector), siempre a `alivio_mm` del tejido (la encía, el diente): cada
+    punto que queda más cerca se empuja hacia afuera por la normal del tejido. La sección es una media caña con la
+    cara plana hacia el tejido. `V, F`: la arcada entera (por defecto, el recorte del pilar)."""
+    cotas.verificar()
+    tejido = par.m if V is None else trimesh.Trimesh(np.asarray(V, float), np.asarray(F), process=False)
+    th = _angulo(par, punta)
+    zt = par.socavado(th, cotas.profundidad_socavado_mm)
+    if np.isnan(zt):
+        raise ValueError(f"la punta no llega a un socavado de {cotas.profundidad_socavado_mm} mm en ese lado del pilar")
+    # el contacto: sobre la cara, de la punta hacia cervical
+    # (a lo largo de la cara, no de la altura: debajo del ecuador la cara se mete)
+    zc = np.arange(zt, zt - cotas.contacto_mm - 1e-9, -PASO_Z_MM)
+    rc = par.radio(np.full(len(zc), th), zc)
+    if np.any(np.isnan(rc)):
+        raise ValueError(f"debajo de la punta no hay {cotas.contacto_mm} mm de diente para el contacto: la barra "
+                         f"llegaría a la encía. Menos contacto o una punta más alta.".replace(".", ",", 1))
+    sc = np.r_[0, np.cumsum(np.hypot(np.diff(zc), np.diff(rc)))]
+    hasta_ = sc <= cotas.contacto_mm + 1e-9
+    zc, rc, sc = zc[hasta_], rc[hasta_], sc[hasta_]
+    paso_c = max(1, int(round(paso_mm / 2 / PASO_Z_MM)))
+    idx = np.unique(np.r_[np.arange(0, len(zc), paso_c), len(zc) - 1])
+    zc, rc = zc[idx], rc[idx]
+    Cc = np.stack([rc * np.cos(th), rc * np.sin(th), zc], -1)               # local, la cara del diente
+    O = par.a_local(np.atleast_2d(origen))[0]
+    if O[2] >= Cc[-1, 2]:
+        raise ValueError("la barra entra desde la encía: el origen tiene que quedar más abajo que el contacto con el diente.")
+    # la vuelta, del contacto al origen: baja por la vertical y sale (cuadrática con el control debajo del contacto)
+    P0 = Cc[-1]
+    K = np.array([P0[0], P0[1], O[2] + cotas.alivio_mm])
+    largo_aprox = np.linalg.norm(K - P0) + np.linalg.norm(O - K)
+    s = np.linspace(0, 1, max(8, int(np.ceil(largo_aprox / paso_mm)) + 1))[1:]
+    Ca = ((1 - s) ** 2)[:, None] * P0 + (2 * (1 - s) * s)[:, None] * K + (s ** 2)[:, None] * (O + [0, 0, cotas.alivio_mm])
+    # a `alivio` del tejido: empujar por la normal del tejido lo que quede más cerca (varias vueltas, después alisar)
+    for _ in range(6):
+        W = par.a_mundo(Ca)
+        q, d, _ = mas_cercano(tejido, W)
+        falta = cotas.alivio_mm - d
+        if falta.max() < 0.01:
+            break
+        nrm = (W - q) / np.maximum(d, 1e-9)[:, None]
+        cerca = d < 1e-6
+        if cerca.any():
+            nrm[cerca] = par.a_mundo(np.atleast_2d([0, 0, 1.0])) - par.a_mundo(np.atleast_2d([0, 0, 0.0]))
+        W = W + nrm * np.clip(falta, 0, None)[:, None]
+        Ca = par.a_local(W)
+        Ca[1:-1] = (Ca[:-2] + 2 * Ca[1:-1] + Ca[2:]) / 4
+    C = np.vstack([Ca[::-1], Cc[::-1]])            # del origen a la punta
+    en_diente = np.r_[np.zeros(len(Ca), bool), np.ones(len(Cc), bool)]
+    T = np.gradient(C, axis=0)
+    T /= np.linalg.norm(T, axis=1, keepdims=True)
+    # la normal: hacia afuera del tejido (en el diente, radial; en la vuelta, desde el tejido más cercano)
+    W = par.a_mundo(C)
+    q, d, _ = mas_cercano(tejido, W)
+    N = par.a_local(W) - par.a_local(q)
+    radial = np.stack([np.cos(np.full(len(C), th)), np.sin(np.full(len(C), th)), np.zeros(len(C))], -1)
+    N = np.where((d > 1e-3)[:, None], N, radial)
+    N = np.where(en_diente[:, None], radial, N)
+    N = N - np.einsum("ij,ij->i", N, T)[:, None] * T
+    N /= np.linalg.norm(N, axis=1, keepdims=True)
+    B = np.cross(T, N)
+    k = PUNTOS_SECCION
+    uu = np.cos(np.linspace(np.pi, 0, k + 1))
+    anillos = []
+    for i in range(len(C)):
+        Q = C[i] + B[i] * (uu[:, None] * cotas.ancho_mm / 2)
+        if en_diente[i]:
+            Q, t = par.sobre_la_cara(Q)
+            if np.any(t > 0.5):
+                raise ValueError("el ancho de la barra sale de la cara del diente en el contacto")
+        afuera = Q + N[i] * (cotas.espesor_mm * np.sqrt(np.clip(1 - uu ** 2, 0, 1)))[:, None]
+        anillos.append(np.concatenate([afuera, Q[1:-1][::-1]]))
+    Vb, Fb = _tubo([par.a_mundo(a) for a in anillos])
+    # lo medido: la punta, el contacto, el alivio donde no toca (pasado 0,5 mm del contacto y antes de 1 mm del origen)
+    soc = par.socavado_en(C)
+    largos = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
+    fin_contacto = largos[np.flatnonzero(en_diente)[0]]
+    libre = (~en_diente) & (largos > 1.0) & (largos < fin_contacto - 0.5)
+    _, dl, _ = mas_cercano(tejido, par.a_mundo(C[libre])) if libre.any() else (None, np.zeros(0), None)
+    return {"vertices": Vb, "caras": Fb, "linea": par.a_mundo(C),
+            "medido": {"socavado_punta_mm": float(soc[-1]), "contacto_mm": float(largos[-1] - fin_contacto),
+                       "largo_mm": float(largos[-1]),
+                       "alivio_min_mm": float(dl.min()) if len(dl) else None,
+                       "alivio_mediana_mm": float(np.median(dl)) if len(dl) else None,
+                       "ancho_mm": cotas.ancho_mm, "espesor_mm": cotas.espesor_mm}}
 
 
 def apoyo(par: Paralelizado, donde, cotas: CotasApoyo) -> dict:

@@ -539,7 +539,10 @@ export interface EsqueleticoArmazon {
     medido: {
         conector: { espesor_min_mm: number | null; espesor_mediana_mm: number | null };
         pilares: {
-            retentivo: { socavado_punta_mm: number; largo_mm: number };
+            tipo: 'circunferencial' | 'anular' | 'barra';
+            /** el anular dice cuánto abarca; la barra, cuánto toca el diente y su alivio sobre la encía */
+            retentivo: { socavado_punta_mm: number; largo_mm: number; abarca_grados?: number; contacto_mm?: number;
+                         alivio_min_mm?: number | null };
             reciproco: { socavado_max_mm: number; largo_mm: number } | null;
             apoyo: { espesor_centro_mm: number; largo_mm: number; ancho_mm: number };
         }[];
