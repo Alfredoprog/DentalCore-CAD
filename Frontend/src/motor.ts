@@ -319,7 +319,7 @@ export interface Telescopica {
         espesor_primaria_oclusal_mm: number | null; cemento_minimo_mm: number; espesor_secundaria_mm: number | null;
         espesor_secundaria_oclusal_mm: number | null; espacio_radial_mm: number | null; espacio_oclusal_mm: number | null;
         escalon_mm: number | null; secundaria_toca_escaneo: number; volumen_primaria_mm3: number; volumen_secundaria_mm3: number;
-        cerradas: boolean; piezas: number[] };
+        cerradas: boolean; piezas: number[]; eje?: number[] };
 }
 
 /** `tallado_virtual`: el diente sano tallado en la computadora (el muñón del provisorio cáscara). */

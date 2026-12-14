@@ -700,6 +700,12 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const [teleCfg, setTeleCfg] = useState({ cemento: 0.03, alto: 6, conic: 2, collar: 0.5, hombro: 0.45, fuentePri: '',
         radial: 0.03, oclusal: 0.05, espesor: 0.4, fuenteSec: '', espMin: 0.3, altoMin: 4, conicMin: 1, conicMax: 4, fuenteCrit: '' });
     const [tele, setTele] = useState<Telescopica | null>(null);
+    /** EJE COMÚN de las telescópicas de un mismo removible: cada pilar armado se anota (malla, margen y su eje propio) y
+     * el Motor busca desde los muñones (`eje_comun_munones`) el eje que menos retención deja en todos; las siguientes se
+     * arman con ése, y las paredes quedan paralelas. */
+    const [pilaresTele, setPilaresTele] = useState<{ fdi: number; malla: string; margen: number[][]; eje: number[] }[]>([]);
+    const [ejeComunTele, setEjeComunTele] = useState<{ eje: number[]; detalle: string } | null>(null);
+    const [usarEjeComun, setUsarEjeComun] = useState(true);
     const [errorTele, setErrorTele] = useState<string | null>(null);
     const [armandoTele, setArmandoTele] = useState(false);
     const [verTele, setVerTele] = useState<'primaria' | 'secundaria'>('primaria');
@@ -1253,7 +1259,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
             secundaria: { espacio_radial_mm: c.radial, espacio_oclusal_mm: c.oclusal, espesor_mm: c.espesor, fuente: c.fuenteSec },
             criterios: { espesor_primaria_min_mm: c.espMin, alto_retentivo_min_mm: c.altoMin, conicidad_min_grados: c.conicMin,
                 conicidad_max_grados: c.conicMax, fuente: c.fuenteCrit },
-            ...(corona?.oclusal ? { eje: corona.oclusal } : {}) });
+            ...(ejeComunTele && usarEjeComun ? { eje: ejeComunTele.eje } : corona?.oclusal ? { eje: corona.oclusal } : {}) });
         setArmandoTele(false);
         if (!r.ok) { setErrorTele(r.error); return; }
         if (!r.resultado.primaria) { setErrorTele(r.resultado.avisos.join(' ')); return; }
@@ -1261,6 +1267,30 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
         setTele(r.resultado);
     };
 
+    const anotarPilarTele = () => {
+        if (!malla || !margen?.aprueba || !tele?.medidas.eje) return;
+        const e = tele.medidas.eje;
+        setPilaresTele((ps) => [...ps.filter((p) => !(p.malla === malla.malla && p.fdi === fdi)), { fdi, malla: malla.malla, margen: margen.puntos, eje: e }]);
+        setEjeComunTele(null);
+    };
+    const calcularEjeComunTele = async () => {
+        if (pilaresTele.length < 2) return;
+        setErrorTele(null);
+        // desde la media de los ejes propios (todos hacia oclusal: se dan vuelta los que miran al revés del primero)
+        const e0 = pilaresTele[0].eje;
+        const s_ = [0, 0, 0];
+        for (const p of pilaresTele) { const sg = p.eje[0] * e0[0] + p.eje[1] * e0[1] + p.eje[2] * e0[2] < 0 ? -1 : 1; for (let k = 0; k < 3; k++) s_[k] += sg * p.eje[k]; }
+        const n = Math.hypot(...s_);
+        const media = s_.map((v) => v / n);
+        const r = await pedir<{ aprueba: boolean; avisos: string[]; eje?: number[]; giro_grados?: number; retentiva_mm2?: number; retentiva_eje0_mm2?: number }>('eje_comun_munones', {
+            pilares: pilaresTele.map((p) => ({ malla: p.malla, margen: p.margen, fdi: p.fdi })), eje: media });
+        if (!r.ok) { setErrorTele(r.error); return; }
+        if (!r.resultado.eje) { setErrorTele(r.resultado.avisos.join(' ')); return; }
+        const ej = r.resultado.eje;
+        const ang = (a: number[]) => (180 / Math.PI) * Math.acos(Math.min(1, Math.abs(a[0] * ej[0] + a[1] * ej[1] + a[2] * ej[2])));
+        setEjeComunTele({ eje: ej, detalle: `${pilaresTele.map((p) => `${p.fdi} a ${ang(p.eje).toFixed(1)}°`).join(', ')} de su eje propio · área retentiva ${r.resultado.retentiva_mm2?.toFixed(1)} mm² (con la media de los ejes, ${r.resultado.retentiva_eje0_mm2?.toFixed(1)})` });
+        setUsarEjeComun(true); setTele(null);
+    };
     const armarModelo = async () => {
         setErrorModelo(null); setModelo(null); setTroquel(null);
         if (!malla) { setErrorModelo('Falta la arcada.'); return; }
@@ -2558,6 +2588,31 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                 {armandoTele ? 'Armando las dos coronas…' : 'Armar la telescópica'}
                             </button>
                             {errorTele && <div className="text-[11px] text-riesgo">{errorTele}</div>}
+                            <div id="tele-eje-comun" className="rounded-lg border border-line p-2 space-y-1 text-[11px]">
+                                <div className="font-semibold text-[12px]">Eje común (varios pilares del mismo removible)</div>
+                                <div className="text-muted">Armá cada pilar y anotalo; con dos o más, el eje que menos retención deja en todos sale de los muñones y las siguientes se arman con ése: las paredes quedan paralelas.</div>
+                                {tele?.medidas.eje && (
+                                    <button id="tele-anotar" onClick={anotarPilarTele}
+                                            className="w-full h-7 rounded-md bg-surface border border-line font-semibold">Anotar el pilar {fdi}</button>
+                                )}
+                                {pilaresTele.length > 0 && (
+                                    <div className="flex flex-wrap gap-1 items-center">
+                                        Anotados: {pilaresTele.map((p) => (
+                                            <button key={`${p.malla}-${p.fdi}`} title="Sacarlo" onClick={() => { setPilaresTele((ps) => ps.filter((q) => q !== p)); setEjeComunTele(null); }}
+                                                    className="px-1.5 h-5 rounded-full bg-surface border border-line tabular-nums">{p.fdi} ×</button>
+                                        ))}
+                                    </div>
+                                )}
+                                {pilaresTele.length >= 2 && (
+                                    <button id="tele-calcular-eje" onClick={() => void calcularEjeComunTele()}
+                                            className="w-full h-7 rounded-md bg-surface border border-line font-semibold">Calcular el eje común ({pilaresTele.length} pilares)</button>
+                                )}
+                                {ejeComunTele && (<>
+                                    <div id="tele-eje-detalle" className="text-muted">Eje común: {ejeComunTele.detalle}.</div>
+                                    <label className="flex items-center gap-1.5"><input id="tele-usar-eje" type="checkbox" checked={usarEjeComun}
+                                        onChange={(e) => { setUsarEjeComun(e.target.checked); setTele(null); }} />Armar con el eje común</label>
+                                </>)}
+                            </div>
                             {tele && (
                                 <div id="tele-medido" className="text-[11px] space-y-0.5">
                                     <div className="flex gap-1 pb-1">
