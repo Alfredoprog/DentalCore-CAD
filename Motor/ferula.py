@@ -772,10 +772,18 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
     t_base = np.abs(ndimage.map_coordinates(cotas.separador_mm - d_b, q, order=1))
     t_ext = np.abs(ndimage.map_coordinates(d_el - pared, q, order=1))
     pos = np.clip(((Vm - x0) / paso_mm).astype(int), 0, np.array(dims) - 1)
-    lejos_borde = Vm[:, 2] > z_b[pos[:, 0], pos[:, 1]] + cotas.espesor_periferico_mm + 2 * paso_mm
+    # el corte del borde es la superficie z = z_b(x, y): donde el borde sube empinado (la rampa hacia el cuello del
+    # encerado, en la sonrisa removible), la distancia en vertical a ella exagera la real por √(1 + |∇z_b|²). En 002,
+    # un vértice de la pared del corte quedaba a 1,7 mm en vertical (0,19 de verdad, con pendiente 8,9) y se medía
+    # como cara externa a 0,28 de la base: un espesor que no existe
+    gx, gy = np.gradient(np.where(np.isfinite(z_b), z_b, np.nanmin(z_b)), paso_mm)
+    inclin = np.sqrt(1.0 + ndimage.map_coordinates(gx, q[:2], order=1) ** 2 + ndimage.map_coordinates(gy, q[:2], order=1) ** 2)
+    sobre_corte = (Vm[:, 2] - ndimage.map_coordinates(z_b, q[:2], order=1)) / inclin
+    lejos_borde = ((Vm[:, 2] > z_b[pos[:, 0], pos[:, 1]] + cotas.espesor_periferico_mm + 2 * paso_mm)
+                   & (sobre_corte > cotas.espesor_periferico_mm + 2 * paso_mm))
     # los cortes (el del borde en altura y el de la huella en planta) también hacen caras: no son ni base ni cara externa
     t_xy = np.abs(ndimage.map_coordinates(afuera_xy, q[:2], order=1))
-    t_corte = np.minimum(t_xy, np.abs(Vm[:, 2] - ndimage.map_coordinates(z_b, q[:2], order=1)))
+    t_corte = np.minimum(t_xy, np.abs(sobre_corte))
     es_base = (t_base < t_ext) & (t_base < t_corte) & lejos_borde
     es_ext = (t_ext <= t_base) & (t_ext < t_corte) & lejos_borde
     es_w = np.zeros(len(Vm), bool)
@@ -853,7 +861,7 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
                "min_antes_de_empujar_mm": min_antes, "empujados": empujados, "agujeros_debajo": len(bajo_ferula)}
         if adentro.any():
             avisos.append(f"{int(adentro.sum())} puntos de la base quedan adentro del diente: la férula no asienta.")
-    esp_min, bajo, esp_med = None, 0, None
+    esp_min, bajo, esp_med, donde_bajo = None, 0, None, []
     ie = muestra(np.nonzero(es_ext | es_w)[0])
     caras_base = np.nonzero(es_base[m.faces].all(1))[0]
     if len(ie) and len(caras_base):
@@ -864,12 +872,18 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
         arriba_n = trimesh.Trimesh(Vm, m.faces, process=False).vertex_normals[ie, 2] > 0.9
         if arriba_n.any():
             ocl = esp[arriba_n]
-        bajo = int((esp < cotas.espesor_minimo_mm - 0.02).sum())
+        fino = esp < cotas.espesor_minimo_mm - 0.02
+        bajo = int(fino.sum())
+        # dónde: los más finos primero (la pantalla los marca), en el marco del escaneo (mundo = local · R)
+        orden = np.argsort(esp[fino])[:50]
+        Pw = np.asarray(Vm, float)[ie][fino][orden] @ R
+        donde_bajo = [[round(float(x), 3) for x in p_] + [round(float(e_), 3)] for p_, e_ in zip(Pw, esp[fino][orden])]
     if bajo:
         avisos.append(f"el espesor de la férula baja a {esp_min:.2f} mm en {bajo} puntos (de {len(ie)} medidos), por debajo "
                       f"del mínimo del material ({cotas.espesor_minimo_mm} mm): se rompe ahí "
-                      + ("(con el encerado por fuera: si es en su borde cervical, que termina en filo, la cáscara termina igual "
-                         "de fina ahí)." if ext_l else "(la impronta del antagonista es lo que más adelgaza)."))
+                      + (f"(falta menos de medio vóxel: la superficie se arma sobre una grilla de {paso_mm:g} mm; los puntos, "
+                         "en «donde_bajo_minimo»)." if esp_min >= cotas.espesor_minimo_mm - paso_mm / 2
+                         else "(la impronta del antagonista es lo que más adelgaza; los puntos, en «donde_bajo_minimo»)."))
     enc = None
     if d_w is not None:
         # cuánto copia el encerado la cara de afuera (donde manda él) y cuánto lo pasa la cáscara mínima (donde el
@@ -941,7 +955,8 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
                       "entra_mm": entra, "permitida_mm": cotas.retencion_mm},
         "espesor": {"oclusal_min_mm": float(ocl.min()) if len(ocl) else None,
                     "oclusal_mediana_mm": float(np.median(ocl)) if len(ocl) else None,
-                    "min_mm": esp_min, "mediana_mm": esp_med, "bajo_minimo": bajo, "minimo_mm": cotas.espesor_minimo_mm},
+                    "min_mm": esp_min, "mediana_mm": esp_med, "bajo_minimo": bajo, "minimo_mm": cotas.espesor_minimo_mm,
+                    "donde_bajo_minimo": donde_bajo},
         "separador": sep,
         "aplanado": None if plano_mm is None else {"plano_mm": plano_mm, "subio_max_mm": subio, "lados": lados},
         "rampa": rampa_info,

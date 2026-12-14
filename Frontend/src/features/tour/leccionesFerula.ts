@@ -160,7 +160,7 @@ export const LECCIONES_FERULA: PasoGuia<ProgresoFerula>[] = [
             '«Estanca» quiere decir que la malla es cerrada, sin agujeros: es lo que una impresora o una fresadora pueden leer.',
             'La rampa canina es una subida en la zona del canino: cuando la mandíbula se mueve de costado, el canino de enfrente sube por ella y separa los dientes de atrás. La inclinación la decide el profesional.',
             'La comprobación con el articulador mueve la mandíbula con la férula puesta y mide si, fuera de la rampa, algo sigue tocando.',
-            'La sonrisa removible es la misma construcción con otra cara de afuera: por dentro asienta igual (bloqueo, retención permitida y separador) y por fuera copia el encerado. Donde el encerado deja menos que el separador más el espesor (sobre todo en las retenciones del cuello, que se bloquean), manda el espesor y la cáscara queda más gruesa que el encerado: el programa dice cuánto. Donde el encerado termina en filo (su borde cervical), la cáscara también termina fina, y el aviso de espesor lo marca.',
+            'La sonrisa removible es la misma construcción con otra cara de afuera: por dentro asienta igual (bloqueo, retención permitida y separador) y por fuera copia el encerado. Donde el encerado deja menos que el separador más el espesor (sobre todo en las retenciones del cuello, que se bloquean), manda el espesor y la cáscara queda más gruesa que el encerado: el programa dice cuánto. Debajo del encerado siempre está la cáscara mínima: donde el encerado termina en filo (su borde cervical), la cáscara no queda más fina que el mínimo.',
         ],
         conceptos: [
             { termino: 'Lateralidad', def: 'El movimiento de la mandíbula hacia un costado.' },
