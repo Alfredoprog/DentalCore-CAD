@@ -795,9 +795,11 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
         es_w = (t_w < np.minimum(t_base, t_ext)) & (t_w < t_corte) & lejos_borde & (t_base > pared / 2)
         es_ext &= ~es_w
         es_base &= ~es_w
+    es_imp = np.zeros(len(Vm), bool)
     if antagonista is not None and imprimir is not None:
         t_ant = np.abs(Vm[:, 2] - imprimir[pos[:, 0], pos[:, 1]])
-        es_ext |= (t_ant < np.minimum(t_base, t_ext)) & lejos_borde
+        es_imp = (t_ant < np.minimum(t_base, t_ext)) & lejos_borde
+        es_ext |= es_imp
         es_base &= ~(t_ant < t_base)
     # EL SEPARADOR, LLEVADO HASTA LO DECLARADO EN LA MALLA: marching cubes deja la base donde el campo cruza en la grilla
     # y en el borde de un agujero del escaneo, o en un detalle más fino que el vóxel, queda más cerca (en 001, 130 de
@@ -826,6 +828,28 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
             u = (Vm[cand[corto]] - cp[corto]) / dist[corto, None]
             Vm[cand[corto]] = cp[corto] + u * cotas.separador_mm
             empujados = max(empujados, int(corto.sum()))
+            cand = cand[corto]
+        m.vertices = Vm
+    # EL ESPESOR, LLEVADO HASTA LO DECLARADO EN LA MALLA: lo mismo del lado de afuera. La cara externa sale de la grilla y
+    # pierde hasta medio vóxel contra la base (002 a paso 0,2: 0,566 con 0,6 de mínimo). Cada vértice de la cara externa
+    # (o del encerado) a menos del mínimo de la base, por MENOS de medio vóxel, se corre desde su punto más cercano de la
+    # base hasta el mínimo. Más que eso no es la grilla (se dice, no se tapa); la impronta del antagonista no se toca
+    # (correrla lo metería en él).
+    engrosados = 0
+    ib_caras = np.nonzero(es_base[m.faces].all(1))[0]
+    ie_todos = np.nonzero((es_ext | es_w) & ~es_imp)[0]
+    if len(ib_caras) and len(ie_todos):
+        Vm = np.array(m.vertices, float)
+        base_m = trimesh.Trimesh(Vm, m.faces[ib_caras], process=False)
+        cand = ie_todos
+        for _ in range(2):
+            cp, dist, _tri = mas_cercano(base_m, Vm[cand])
+            corto = (dist < cotas.espesor_minimo_mm - 0.002) & (dist > cotas.espesor_minimo_mm - paso_mm / 2) & (dist > 1e-9)
+            if not corto.any():
+                break
+            u = (Vm[cand[corto]] - cp[corto]) / dist[corto, None]
+            Vm[cand[corto]] = cp[corto] + u * (cotas.espesor_minimo_mm + 0.001)
+            engrosados = max(engrosados, int(corto.sum()))
             cand = cand[corto]
         m.vertices = Vm
     # los agujeros del escaneo debajo de la férula (sin el borde del escaneo, el lazo más largo): la base copia su borde
@@ -956,7 +980,7 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
         "espesor": {"oclusal_min_mm": float(ocl.min()) if len(ocl) else None,
                     "oclusal_mediana_mm": float(np.median(ocl)) if len(ocl) else None,
                     "min_mm": esp_min, "mediana_mm": esp_med, "bajo_minimo": bajo, "minimo_mm": cotas.espesor_minimo_mm,
-                    "donde_bajo_minimo": donde_bajo},
+                    "donde_bajo_minimo": donde_bajo, "llevados_al_minimo": engrosados},
         "separador": sep,
         "aplanado": None if plano_mm is None else {"plano_mm": plano_mm, "subio_max_mm": subio, "lados": lados},
         "rampa": rampa_info,
