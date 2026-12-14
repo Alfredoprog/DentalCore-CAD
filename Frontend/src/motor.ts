@@ -557,7 +557,8 @@ export interface ProtesisPropuesta {
 /** `protesis_montaje`: los dientes sobre la cresta (quedan como el encerado de la arcada). */
 export interface ProtesisMontaje {
     aprueba: boolean; avisos: string[]; archivo: string;
-    piezas: { fdi: number; sobre_la_curva_mm: number; punta_al_plano_mm: number; corrida_vestibular_mm: number; punta_a_la_esfera_mm: number | null }[];
+    piezas: { fdi: number; sobre_la_curva_mm: number; punta_al_plano_mm: number; corrida_vestibular_mm: number; punta_a_la_esfera_mm: number | null;
+        antagonista?: { corrido_mm: number; separacion_mm: number; en_contacto: boolean } | null }[];
     vecinas: { piezas: [number, number]; separacion_mm: number; solape_mm3: number }[];
     esfera: { centro: [number, number, number]; radio_mm: number } | null;
 }

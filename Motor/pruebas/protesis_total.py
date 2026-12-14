@@ -499,4 +499,58 @@ ok(ent.is_watertight and abs(ent.volume - (ba["volumen_mm3"] + sum(_t.Trimesh(q[
 sin = OP["protesis_base"][0]({**est, "encerados": {}}, {"malla": "sup", "eje": pr["eje"], "borde": pr["borde"], "cotas": {}})
 ok(not sin["aprueba"] and "Montar" in sin["avisos"][0], "base sin dientes montados: lo dice", sin["avisos"][0][:60])
 
+# ══ 9. LA INFERIOR CONTRA LA SUPERIOR YA MONTADA ══
+# La herradura inferior girada 180° sobre y (no espejada) y subida 40 mm: su cresta a z = 32, enfrentada a la superior
+# (cresta a 8, dientes hasta el plano a 22 adelante y 19 atrás). Con 10 mm de altura, el plano de la inferior queda a 22:
+# los posteriores a ~3 mm de los de arriba. Con los de enfrente y contacto 0,05, cada posterior baja hasta quedar a
+# 0,05 de ellos (medido aparte, con la distancia con signo de trimesh), nada metido; los anteriores, por el resalte de
+# 2 mm de arriba, pueden no alcanzar y se dice. Contraprueba: sin ellos los posteriores quedan a ~3 mm.
+import trimesh as _tm9  # noqa: E402
+Vant = np.vstack([P[f]["V"] for f in sorted(P)])
+_of = np.cumsum([0] + [len(P[f]["V"]) for f in sorted(P)])[:-1]
+Fant = np.vstack([np.asarray(P[f]["F"]) + o for f, o in zip(sorted(P), _of)])
+Vio = np.c_[-Vi[:, 0], Vi[:, 1], 40.0 - Vi[:, 2]]
+Fio = Fi                                             # un giro conserva la orientación de las caras
+ejei = pt.eje_del_reborde(Vio, Fio)
+ok(ejei[2] < -0.99, "la inferior enfrentada: su eje oclusal apunta hacia abajo (a la superior)", str(np.round(ejei, 3)))
+c9 = dict(altura_anterior_mm=10.0, altura_posterior_mm=10.0, adelante_anterior_mm=0.0, fuente=FU)
+sin9 = pt.montar(Vio, Fio, ejei, "inferior", pt.CotasMontaje(**c9))
+con9 = pt.montar(Vio, Fio, ejei, "inferior", pt.CotasMontaje(**c9, contacto_antagonista_mm=0.05), antagonista=(Vant, Fant))
+mant = _tm9.Trimesh(Vant, Fant, process=False)
+def sep9(r_, f, trimesh_=False):
+    """Separación de la pieza a los de enfrente (negativa = metida): con trimesh (rayos, independiente pero lento) o con
+    `distancia.con_signo` (exacta, validada contra trimesh en pruebas/distancia.py)."""
+    from distancia import con_signo
+    d_ = _tm9.proximity.signed_distance(mant, r_["piezas"][f]["V"]) if trimesh_ else con_signo(mant, r_["piezas"][f]["V"])
+    return float(-np.max(d_))
+post = [f for f in con9["piezas"] if f % 10 >= 4]
+s_con = {f: sep9(con9, f, trimesh_=True) for f in post}
+s_sin = {f: sep9(sin9, f) for f in post}
+ok(all(abs(v - 0.05) < 0.01 for v in s_con.values()), "con los de enfrente: cada posterior queda a 0,05 de ellos (medido aparte)",
+   f"{min(s_con.values()):.3f} a {max(s_con.values()):.3f} mm")
+ok(all(con9["medido"][f]["antagonista"]["en_contacto"] for f in post), "y lo informa en contacto",
+   str({f: con9["medido"][f]["antagonista"] for f in post[:2]}))
+ok(min(s_sin.values()) > 1.5, "contraprueba: sin los de enfrente, los posteriores quedan lejos (en su plano)",
+   f"{min(s_sin.values()):.2f} a {max(s_sin.values()):.2f} mm")
+ant9 = [f for f in con9["piezas"] if f % 10 <= 3]
+ok(all(sep9(con9, f) >= 0.04 for f in con9["piezas"]), "ningún diente se mete en los de enfrente",
+   f"mín {min(sep9(con9, f) for f in con9['piezas']):.3f} mm")
+sin_c = [f for f in ant9 if not con9["medido"][f]["antagonista"]["en_contacto"]]
+ok(all(any(str(f) in x for x in con9["avisos"]) for f in sin_c), "los que no alcanzan (anteriores con resalte) se dicen",
+   f"{sin_c} · {con9['avisos'][-1][:90] if con9['avisos'] else ''}")
+sol9 = max(v["solape_mm3"] for v in con9["vecinas"])
+ok(sol9 < 0.05, "corridos uno por uno, los vecinos no se pisan", f"solape máx {sol9:.4f} mm³")
+Vmal = np.c_[-Vi[:, 0], Vi[:, 1], 26.0 - Vi[:, 2]]   # 14 mm más abajo: la inferior se mete en los de arriba
+try:
+    pt.montar(Vmal, Fio, pt.eje_del_reborde(Vmal, Fio), "inferior", pt.CotasMontaje(**c9, contacto_antagonista_mm=0.05),
+              antagonista=(Vant, Fant))
+    ok(False, "contraprueba: con las arcadas fuera de relación se niega")
+except ValueError as e:
+    ok("no están en relación" in str(e), "contraprueba: con las arcadas fuera de relación se niega", str(e)[:70])
+try:
+    pt.montar(Vio, Fio, ejei, "inferior", pt.CotasMontaje(**c9), antagonista=(Vant, Fant))
+    ok(False, "los de enfrente sin la distancia de contacto se niegan")
+except ValueError as e:
+    ok(True, "los de enfrente sin la distancia de contacto se niegan", str(e)[:60])
+
 print("TODO OK" if not fallos else f"{fallos} FALLAS")

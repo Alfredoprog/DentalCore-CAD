@@ -3736,7 +3736,8 @@ def _protesis_propuesta(estado, a):
 @operacion("protesis_montaje", "prótesis total: los dientes de biblioteca sobre la cresta, en contacto, con las puntas en el plano oclusal — protesis_total.montar")
 def _protesis_montaje(estado, a):
     """`malla` (la arcada desdentada), `arcada` «superior»|«inferior», `eje` (el confirmado), `cotas` {altura_anterior_mm,
-    altura_posterior_mm, adelante_anterior_mm, fuente}, `piezas` (por lado, 1…7) y `forma` (de la biblioteca). Las piezas
+    altura_posterior_mm, adelante_anterior_mm, fuente, opcional contacto_antagonista_mm}, `piezas` (por lado, 1…7) y
+    `forma` (de la biblioteca); `antagonista` opcional: la otra malla, ya montada (los dientes van contra los suyos). Las piezas
     quedan como el ENCERADO de esa arcada: se ajustan con sus herramientas (mover, esculpir, guardar)."""
     import protesis_total as pt
     from colocar_corona import carpeta_forma
@@ -3752,9 +3753,23 @@ def _protesis_montaje(estado, a):
         c = a["cotas"]
         cotas = pt.CotasMontaje(float(c["altura_anterior_mm"]), float(c["altura_posterior_mm"]),
                                 float(c["adelante_anterior_mm"]), str(c.get("fuente", "")),
-                                None if c.get("radio_compensacion_mm") in (None, "") else float(c["radio_compensacion_mm"]))
+                                None if c.get("radio_compensacion_mm") in (None, "") else float(c["radio_compensacion_mm"]),
+                                None if c.get("contacto_antagonista_mm") in (None, "") else float(c["contacto_antagonista_mm"]))
+        antag = None
+        if a.get("antagonista"):
+            # los dientes YA MONTADOS de la otra arcada (su encerado), en el marco de los escaneos cargados en relación
+            otra = a["antagonista"]
+            pz = (estado.get("encerados", {}).get(otra) or {}).get("piezas") or {}
+            if not pz:
+                return {"aprueba": False, "avisos": [f"la otra arcada («{otra}») no tiene dientes montados: montala primero."]}
+            if (estado.get("protesis", {}).get(otra) or {}).get("arcada") == a.get("arcada"):
+                return {"aprueba": False, "avisos": ["los dientes de enfrente son de la misma arcada: van los de la otra."]}
+            Va_ = [np.asarray(q["V"], float) for q in pz.values()]
+            of_ = np.cumsum([0] + [len(x) for x in Va_])[:-1]
+            antag = (np.vstack(Va_), np.vstack([np.asarray(q["F"]) + o for q, o in zip(pz.values(), of_)]))
         r = pt.montar(V, F, eje, a.get("arcada"), cotas, piezas=a.get("piezas") or pt.PIEZAS_POR_LADO,
-                      biblioteca=carpeta_forma(a.get("forma")), cresta_marcada=a.get("cresta_marcada") or None)
+                      biblioteca=carpeta_forma(a.get("forma")), cresta_marcada=a.get("cresta_marcada") or None,
+                      antagonista=antag)
     except KeyError as e:
         return {"aprueba": False, "avisos": [f"faltan datos del montaje (arcada y cotas): {e}"]}
     except ValueError as e:

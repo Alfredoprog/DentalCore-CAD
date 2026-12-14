@@ -1,0 +1,71 @@
+name: DentalCore CAD · Integraciones Windows
+on:
+  push:
+    branches: [codex/dentalcore-cad]
+    paths:
+      - 'Integraciones/**'
+      - '.github/workflows/dentalcore-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verificar:
+    if: "!contains(github.event.head_commit.message, '[msix]')"
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Compilar Motor y conectores y verificar los paquetes
+        id: build
+        shell: pwsh
+        run: ./Integraciones/windows.ps1
+      - name: Generar sumas de verificación
+        shell: pwsh
+        run: |
+          Set-Location '${{ steps.build.outputs.paquetes }}'
+          Get-FileHash -Path *.mcpb,*.zip -Algorithm SHA256 | ForEach-Object {
+            "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)"
+          } | Set-Content SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DentalCore-CAD-Windows-x64
+          path: ${{ steps.build.outputs.paquetes }}
+          if-no-files-found: error
+          retention-days: 7
+  tienda:
+    if: contains(github.event.head_commit.message, '[msix]') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ vars.DENTALCORE_MSI_RUN || '48816725991' }}
+          name: instaladores-windows-latest
+          path: ${{ runner.temp }}/instaladores
+      - name: Construir y comprobar MSIX
+        shell: pwsh
+        env:
+          STORE_NAME: ${{ vars.DENTALCORE_STORE_NAME }}
+          STORE_PUBLISHER: ${{ vars.DENTALCORE_STORE_PUBLISHER }}
+          STORE_DISPLAY: ${{ vars.DENTALCORE_STORE_DISPLAY }}
+          STORE_VERSION: ${{ vars.DENTALCORE_STORE_VERSION }}
+        run: ./Integraciones/store/empaquetar.ps1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: DentalCore-CAD-MSIX
+          path: ${{ runner.temp }}/store/*.msix
+          retention-days: 7
+          if-no-files-found: error

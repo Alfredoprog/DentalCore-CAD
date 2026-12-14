@@ -75,6 +75,11 @@ export function PantallaProtesis() {
     const [cm, setCm] = useState<Record<string, string>>({});
     const [fuenteM, setFuenteM] = useState('');
     const [radioCurva, setRadioCurva] = useState('');
+    /** Las arcadas ya montadas en esta sesión (para montar la otra CONTRA sus dientes) y a cuánto de ellos queda cada
+     * diente: con eso, cada diente sube o baja por la normal del plano hasta los de enfrente. */
+    const [montadas, setMontadas] = useState<{ malla: string; cual: 'superior' | 'inferior' }[]>([]);
+    const [contraMalla, setContraMalla] = useState('');
+    const [contacto, setContacto] = useState('');
     const [cb, setCb] = useState<Record<string, string>>({});
     const [fuenteB, setFuenteB] = useState('');
     const [ocupado, setOcupado] = useState<string | null>(null);
@@ -134,11 +139,18 @@ export function PantallaProtesis() {
         const cotas: Record<string, unknown> = { fuente: fuenteM };
         for (const { k } of MONTAJE) cotas[k] = num(cm[k] ?? '');
         if (lleno(radioCurva)) cotas.radio_compensacion_mm = num(radioCurva);
-        const r = await pedir<ProtesisMontaje>('protesis_montaje', { malla: arcada.malla.malla, arcada: cual, eje, cotas, ...crestaMarcada });
+        const contra = contraMalla && lleno(contacto) ? contraMalla : null;
+        if (contra) cotas.contacto_antagonista_mm = num(contacto);
+        const r = await pedir<ProtesisMontaje>('protesis_montaje', { malla: arcada.malla.malla, arcada: cual, eje, cotas, ...crestaMarcada,
+            ...(contra ? { antagonista: contra } : {}) });
         setOcupado(null);
         if (!r.ok) { setAviso([r.error]); return; }
         setAviso(r.resultado.avisos);
-        if (r.resultado.archivo) setMontaje(r.resultado);
+        if (r.resultado.archivo) {
+            setMontaje(r.resultado);
+            const m = arcada.malla.malla;
+            setMontadas((x) => [...x.filter((y) => y.malla !== m), { malla: m, cual }]);
+        }
     };
     const armarBase = async () => {
         if (!arcada || !eje) return;
@@ -260,6 +272,18 @@ export function PantallaProtesis() {
                         <div className="text-muted">Dependen del paciente (labio, dimensión vertical, reabsorción): sin valores por defecto.</div>
                         {MONTAJE.map(({ k, etiqueta, ayuda }) => campo(`protesis-${k}`, cm[k] ?? '', (v) => setCm((c) => ({ ...c, [k]: v })), etiqueta, ayuda))}
                         {campo('protesis-radio-curva', radioCurva, setRadioCurva, 'Radio de la curva de compensación (opcional)', 'vacío = plano; con un radio, las puntas van sobre una esfera (Spee y Wilson) y cada diente se inclina hacia su centro')}
+                        {montadas.some((m) => m.cual !== cual) && (
+                            <div id="protesis-contra" className="space-y-1 rounded-lg border border-line p-2">
+                                <div className="font-semibold">Contra los dientes de enfrente (opcional)</div>
+                                <div className="text-muted">Los dos escaneos tienen que estar en su relación (la del registro de mordida). Cada diente sube o baja por la normal del plano hasta quedar a esa distancia de los de enfrente; el que no los alcanza (un anterior con resalte) queda en el plano y se dice.</div>
+                                <select id="protesis-contra-malla" value={contraMalla} onChange={(e) => setContraMalla(e.target.value)}
+                                        className="w-full h-7 rounded-md bg-app border border-line px-1.5">
+                                    <option value="">No: sólo el plano</option>
+                                    {montadas.filter((m) => m.cual !== cual).map((m) => <option key={m.malla} value={m.malla}>La {m.cual} montada ({m.malla})</option>)}
+                                </select>
+                                {contraMalla && campo('protesis-contacto', contacto, setContacto, 'A cuánto de los de enfrente (mm)', 'la distancia de contacto de cada diente; va con la fuente de abajo')}
+                            </div>
+                        )}
                         <input id="protesis-fuente-montaje" value={fuenteM} placeholder="Fuente (registro del paciente, rodete, literatura…)" onChange={(e) => setFuenteM(e.target.value)}
                                className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
                         <button id="protesis-montar" disabled={!!ocupado || !montajeListo} onClick={() => void montar()}
@@ -269,6 +293,9 @@ export function PantallaProtesis() {
                                 {montaje.esfera
                                     ? <div>{montaje.piezas.length} dientes, las puntas sobre la esfera de {mm(montaje.esfera.radio_mm, 0)} (máx. {mm(Math.max(...montaje.piezas.map((p) => Math.abs(p.punta_a_la_esfera_mm ?? 0))), 3)}); del plano, hasta {mm(Math.max(...montaje.piezas.map((p) => Math.abs(p.punta_al_plano_mm))), 2)}</div>
                                     : <div>{montaje.piezas.length} dientes, las puntas sobre el plano (máx. {mm(Math.max(...montaje.piezas.map((p) => Math.abs(p.punta_al_plano_mm))), 3)})</div>}
+                                {montaje.piezas.some((p) => p.antagonista) && (
+                                    <div id="protesis-contra-medido">Contra los de enfrente: {montaje.piezas.filter((p) => p.antagonista?.en_contacto).length} de {montaje.piezas.length} en contacto{montaje.piezas.some((p) => p.antagonista?.en_contacto) && <> (a {mm(Math.min(...montaje.piezas.filter((p) => p.antagonista?.en_contacto).map((p) => p.antagonista!.separacion_mm)), 2)}–{mm(Math.max(...montaje.piezas.filter((p) => p.antagonista?.en_contacto).map((p) => p.antagonista!.separacion_mm)), 2)})</>}; corridos hasta {mm(Math.max(...montaje.piezas.map((p) => Math.abs(p.antagonista?.corrido_mm ?? 0))), 1)} desde el plano</div>
+                                )}
                                 <div>Entre vecinos: separación máx. {mm(Math.max(...montaje.vecinas.map((v) => v.separacion_mm)), 3)}</div>
                                 <div className="text-muted">Para correr o girar un diente: pantalla «Encerado diagnóstico», con esta misma arcada (los dientes quedan como su encerado).</div>
                             </div>

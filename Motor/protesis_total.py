@@ -314,6 +314,7 @@ class CotasMontaje:
     adelante_anterior_mm: float
     fuente: str
     radio_compensacion_mm: float | None = None      # la esfera de las puntas (curva de Spee y de Wilson); None = plano
+    contacto_antagonista_mm: float | None = None    # con los dientes de la otra arcada montados: a cuánto de ellos queda cada uno
 
     def verificar(self) -> None:
         f = (self.fuente or "").strip()
@@ -328,6 +329,36 @@ class CotasMontaje:
         r = self.radio_compensacion_mm
         if r is not None and (not np.isfinite(r) or not 50.0 <= r <= 500.0):
             raise ValueError(f"radio de la curva de compensación de {r} mm: fuera de rango (50 a 500).")
+        k = self.contacto_antagonista_mm
+        if k is not None and (not np.isfinite(k) or not -0.2 <= k <= 1.0):
+            raise ValueError(f"contacto con los dientes de enfrente de {k} mm: fuera de rango (−0,2 a 1).")
+
+
+#: Hasta cuánto sube o baja un diente por la normal del plano buscando a los de enfrente. Más allá, las dos arcadas no
+#: están en relación (o ese diente no tiene antagonista: un anterior con resalte). Es de la herramienta, no clínico.
+ANTAGONISTA_BUSQUEDA_MM = 5.0
+
+
+def _al_antagonista(W, n, ant, contacto):
+    """Cuánto correr el diente `W` por `n` (hacia la otra arcada) para que quede a `contacto` de los dientes de enfrente
+    (`ant`, un Trimesh cerrado en el mismo marco). La separación es la distancia con signo de sus vértices (negativa =
+    metido). Devuelve (corrimiento, separación final) o (0, separación en el plano) si no los alcanza en
+    `ANTAGONISTA_BUSQUEDA_MM`; se niega si ya en el extremo de abajo está metido (las arcadas no están en relación)."""
+    from distancia import con_signo
+
+    def sep(t):
+        return float(-con_signo(ant, W + t * n).max())
+    lo, hi = -ANTAGONISTA_BUSQUEDA_MM, ANTAGONISTA_BUSQUEDA_MM
+    if sep(hi) > contacto:
+        return 0.0, sep(0.0)
+    if sep(lo) < contacto:
+        raise ValueError("los dientes de enfrente quedan metidos en éste aun bajándolo "
+                         f"{ANTAGONISTA_BUSQUEDA_MM:.0f} mm: las dos arcadas no están en relación (cargar los escaneos "
+                         "con su registro de mordida).")
+    while hi - lo > 0.002:
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if sep(mid) > contacto else (lo, mid)
+    return lo, sep(lo)
 
 
 def _a_la_esfera(W: np.ndarray, C: np.ndarray, radio: float, afuera: bool) -> float:
@@ -345,11 +376,15 @@ def _a_la_esfera(W: np.ndarray, C: np.ndarray, radio: float, afuera: bool) -> fl
 
 
 def montar(V: np.ndarray, F: np.ndarray, eje, arcada: str, cotas: CotasMontaje, piezas=PIEZAS_POR_LADO,
-           biblioteca: str | None = None, cresta_marcada=None) -> dict:
+           biblioteca: str | None = None, cresta_marcada=None, antagonista=None) -> dict:
     """Los dientes de biblioteca sobre la cresta (ver el docstring del módulo). `arcada`: «superior» o «inferior».
     `piezas`: los números de pieza por lado (1 = central … 7 = segundo molar), consecutivos desde el 1. Devuelve las
     piezas en el formato del encerado ({fdi: {V, F, marco, origen, biblioteca, procedencia}}), el plano y lo medido.
-    `cresta_marcada`: la cresta marcada a mano (ver `cresta`)."""
+    `cresta_marcada`: la cresta marcada a mano (ver `cresta`).
+    `antagonista` (V, F): los dientes YA MONTADOS de la otra arcada, en el mismo marco que este escaneo (los dos escaneos
+    cargados en su relación, la del registro de mordida). Con él y `cotas.contacto_antagonista_mm`, cada diente, puesto
+    sobre la cresta como siempre, sube o baja por la normal del plano hasta quedar a esa distancia de los de enfrente; el
+    que no los alcanza en `ANTAGONISTA_BUSQUEDA_MM` (un anterior con resalte) queda en el plano y se dice."""
     from colocar_corona import BIBLIOTECA, cargar, ejes_biblioteca
 
     cotas.verificar()
@@ -360,8 +395,15 @@ def montar(V: np.ndarray, F: np.ndarray, eje, arcada: str, cotas: CotasMontaje, 
         raise ValueError("las piezas van consecutivas desde el central (1, 2, 3…): el montaje las pone una al lado de la "
                          "otra desde la línea media.")
     carpeta = biblioteca or BIBLIOTECA
+    if (antagonista is None) != (cotas.contacto_antagonista_mm is None):
+        raise ValueError("los dientes de enfrente van con la distancia de contacto a la que queda cada diente (y su "
+                         "fuente), y la distancia con los dientes de enfrente.")
     cr = cresta(V, F, eje, cresta_marcada)
     R, O, adelante, lat = cr["marco"], cr["origen_linea_media"], cr["adelante"], cr["lateral"]
+    ant = None
+    if antagonista is not None:
+        import trimesh
+        ant = trimesh.Trimesh(np.asarray(antagonista[0], float) @ R.T, np.asarray(antagonista[1]), process=False)
     Pl = cr["puntos_l"]
     # la curva de cada lado arranca donde la cresta cruza la línea media y sigue hacia atrás
     dl = (Pl[:, :2] - O) @ lat
@@ -457,7 +499,13 @@ def montar(V: np.ndarray, F: np.ndarray, eje, arcada: str, cotas: CotasMontaje, 
                 if centro_esfera is not None:
                     W = W + np.r_[0.0, 0.0, _a_la_esfera(W, centro_esfera, cotas.radio_compensacion_mm,
                                                          afuera=arcada == "inferior")]
-                return W, Pm, Rt, c
+                contra = None
+                if ant is not None:                             # hasta los dientes de enfrente, por la normal del plano,
+                    corre, queda = _al_antagonista(W, n, ant, cotas.contacto_antagonista_mm)   # ANTES del contacto
+                    W = W + corre * n                           # con el vecino: así ése se busca a la altura final
+                    contra = {"corrido_mm": round(corre, 3), "separacion_mm": round(queda, 3),
+                              "en_contacto": bool(corre != 0.0 or abs(queda - cotas.contacto_antagonista_mm) < 0.01)}
+                return W, Pm, Rt, c, contra
 
             def mete(t):
                 W = pose(t)[0]
@@ -473,7 +521,7 @@ def montar(V: np.ndarray, F: np.ndarray, eje, arcada: str, cotas: CotasMontaje, 
             while hi - lo > CONTACTO_TOL_MM:
                 mid = (lo + hi) / 2
                 lo, hi = (mid, hi) if mete(mid) else (lo, mid)
-            W, Pm, Rt, c = pose(hi)
+            W, Pm, Rt, c, contra = pose(hi)
             if np.linalg.det(Rt) < 0:
                 raise ValueError(f"la {fdi} saldría espejada: el lado de la arcada no coincide con el cuadrante.")
             Ww = W @ R
@@ -485,7 +533,8 @@ def montar(V: np.ndarray, F: np.ndarray, eje, arcada: str, cotas: CotasMontaje, 
                            "punta_al_plano_mm": float((W @ n).max() - d_plano),
                            "punta_a_la_esfera_mm": None if dist is None else float(
                                (dist.min() if arcada == "inferior" else dist.max()) - cotas.radio_compensacion_mm),
-                           "corrida_vestibular_mm": cotas.adelante_anterior_mm if p <= 3 else 0.0}
+                           "corrida_vestibular_mm": cotas.adelante_anterior_mm if p <= 3 else 0.0,
+                           "antagonista": contra}
             prev, prev_t = _solido(W, Fb, "la pieza"), hi
     # lo medido por fuera de la construcción: separación entre vecinas (malla contra malla) y solape
     vecinas = []
@@ -504,6 +553,13 @@ def montar(V: np.ndarray, F: np.ndarray, eje, arcada: str, cotas: CotasMontaje, 
         avisos.append("quedan espacios entre " + ", ".join(f"{a}-{b} ({v['separacion_mm']:.2f} mm)" for v in lejos
                                                             for a, b in [v["piezas"]])
                       + ": la curva de la cresta dobla más de lo que el contacto puede seguir; ajustarlos en el encerado.")
+    if ant is not None:
+        sin = sorted(f for f, m_ in medido.items() if not m_["antagonista"]["en_contacto"])
+        if sin:
+            avisos.append("no alcanzan a los dientes de enfrente (quedan en el plano): " + ", ".join(
+                f"{f} ({medido[f]['antagonista']['separacion_mm']:.1f} mm)" for f in sin)
+                + (". En los anteriores es lo esperable con resalte; en un posterior, revisar el plano o el montaje de "
+                   "enfrente." if any(f % 10 > 3 for f in sin) else ". En los anteriores es lo esperable con resalte."))
     esfera = None if centro_esfera is None else {"centro": (centro_esfera @ R).tolist(),
                                                   "radio_mm": cotas.radio_compensacion_mm}
     return {"piezas": salida, "plano": {"normal": (n @ R).tolist(), "punto": (A @ R).tolist()}, "esfera": esfera,
