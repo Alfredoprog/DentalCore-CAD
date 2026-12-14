@@ -151,6 +151,11 @@ impl MeshCollider {
         (closest, closest.distance(point))
     }
 
+    /// El índice del triángulo más cercano a `point` (el del árbol, que es el de la malla).
+    pub fn triangulo_cercano(&self, point: Vec3) -> u32 {
+        self.bvh.project_local_point_and_get_location(to_pvec(point), false).1 .0
+    }
+
     /// Devuelve `(punto_más_cercano, distancia_euclídea, normal_geométrica_triángulo)`.
     pub fn closest_point_dist_and_tri_normal(&self, point: Vec3) -> (Vec3, f32, Vec3) {
         let (proj, (tri_idx, _)) = self.bvh.project_local_point_and_get_location(to_pvec(point), false);

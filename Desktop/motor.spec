@@ -25,6 +25,12 @@ for paquete in ('trimesh', 'skimage', 'potpourri3d', 'DracoPy', 'fast_simplifica
     binarios += b
     ocultos += h
 ocultos += collect_submodules('scipy.spatial') + ['matplotlib.path']
+# el núcleo Rust para el punto más cercano (`Motor/distancia.py`, `Geometria/src/ffi.rs`): si se compiló antes
+# (`cargo build --release --lib` en Geometria), va al lado del Motor; si no, el Motor usa su camino en Python
+for nombre in ('libdentalcore_cad_geometria.dylib', 'libdentalcore_cad_geometria.so', 'dentalcore_cad_geometria.dll'):
+    lib = os.path.join(RAIZ, 'Geometria', 'target', 'release', nombre)
+    if os.path.exists(lib):
+        binarios.append((lib, '.'))
 
 a = Analysis(
     [os.path.join(MOTOR, 'servidor.py')],

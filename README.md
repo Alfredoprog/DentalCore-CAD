@@ -75,6 +75,7 @@ python3 -m venv --system-site-packages .venv
 .venv/bin/pip install -r requisitos.txt
 cd Frontend && npm install
 npm run geometria      # compila el núcleo Rust a WebAssembly
+(cd ../Geometria && cargo build --release --lib)   # el mismo núcleo para el Motor: el punto más cercano, 7× más rápido (opcional)
 npm run dev            # abre el CAD; el Motor arranca solo como proceso hijo
 ```
 

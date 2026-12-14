@@ -58,6 +58,7 @@ jobs:
           python -m venv .venv
           ${{ matrix.venv_py }} -m pip install --upgrade pip
           ${{ matrix.venv_py }} -m pip install -r requisitos.txt pyinstaller
+          cargo build --release --lib --manifest-path Geometria/Cargo.toml   # el punto más cercano en Rust (Motor/distancia.py)
           ${{ matrix.venv_py }} -m PyInstaller Desktop/motor.spec --noconfirm --distpath Desktop/motor-dist --workpath Desktop/motor-build
 
       - name: El Motor arranca y contesta

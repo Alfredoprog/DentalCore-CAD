@@ -4,6 +4,8 @@
 pub mod carilla;
 pub mod core;
 pub mod corte;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ffi;
 pub mod geometry;
 pub mod puente;
 #[cfg(target_arch = "wasm32")]

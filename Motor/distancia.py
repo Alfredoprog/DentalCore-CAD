@@ -8,7 +8,12 @@ Cómo: los triángulos se ordenan en un árbol KD por su baricentro. Para cada p
 de sus 8 baricentros más cercanos da una cota d (regiones de Voronoi del triángulo, vectorizado). Un triángulo cuyo
 baricentro está a más de d + ρ (ρ: lo más lejos que un vértice queda de su baricentro) está a más de d: se miran todos
 los que están adentro de esa bola, y nada más. Los triángulos van en clases de tamaño, cada una con su árbol y su ρ: si no, un solo triángulo largo (un parche
-por orejas, una zona rala del escaneo, un plano de la encía) aflojaría la cota de todos."""
+por orejas, una zona rala del escaneo, un plano de la encía) aflojaría la cota de todos.
+
+Si está compilado el núcleo Rust (`Geometria`, `cargo build --release --lib`), el triángulo lo elige su árbol de cajas
+(14/12): descarta grupos enteros por su caja; la distancia del que elige es la cota, y todos los triángulos cuya caja
+cae adentro se miden exactos en doble precisión (ahí mismo, en Rust, en varios hilos). Sin la biblioteca (o con
+`DC_SIN_NATIVO`), el camino de abajo, en Python."""
 import numpy as np
 
 K_INICIAL = 8
@@ -154,11 +159,85 @@ def _en_grupo(V, F, P, sel, arbol, c, r, nrm, hasta, cota):
     return q, d, t
 
 
+_LIB = None
+
+
+def _nativo():
+    """La biblioteca del núcleo Rust (`Geometria/src/ffi.rs`, `cargo build --release --lib`), o None si no está compilada
+    (o si `DC_SIN_NATIVO` está puesto, para comparar): entonces se usa el camino en Python de abajo."""
+    global _LIB
+    if _LIB is None:
+        import ctypes
+        import os
+        import sys
+        _LIB = False
+        nombre = {"darwin": "libdentalcore_cad_geometria.dylib", "win32": "dentalcore_cad_geometria.dll"}.get(
+            sys.platform, "libdentalcore_cad_geometria.so")
+        # en el repo, lo que deja `cargo build`; en la app de escritorio, al lado del Motor congelado (`Desktop/motor.spec`)
+        lugares = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Geometria", "target", "release"),
+                   getattr(sys, "_MEIPASS", ""), os.path.dirname(sys.executable)]
+        ruta = next((os.path.join(d, nombre) for d in lugares if d and os.path.exists(os.path.join(d, nombre))), "")
+        if ruta:
+            try:
+                lib = ctypes.CDLL(ruta)
+                vp, sz = ctypes.c_void_p, ctypes.c_size_t
+                lib.dc_arbol_nuevo.restype, lib.dc_arbol_nuevo.argtypes = vp, [vp, sz, vp, sz]
+                lib.dc_arbol_liberar.restype, lib.dc_arbol_liberar.argtypes = None, [vp]
+                lib.dc_arbol_cercanos.restype, lib.dc_arbol_cercanos.argtypes = None, [vp, vp, sz, vp, vp, vp]
+                _LIB = lib
+            except (OSError, AttributeError):
+                _LIB = False
+    import os
+    return None if (not _LIB or os.environ.get("DC_SIN_NATIVO")) else _LIB
+
+
+class _ArbolNativo:
+    """El árbol de cajas de una malla en el núcleo Rust, en coordenadas centradas (así las cajas en simple precisión
+    pierden lo menos posible)."""
+
+    def __init__(self, lib, V, F):
+        self.lib, self.c = lib, V.mean(axis=0)
+        Vc = np.ascontiguousarray(V - self.c, np.float64)
+        Fc = np.ascontiguousarray(F, np.int64)
+        self.h = lib.dc_arbol_nuevo(Vc.ctypes.data, len(Vc), Fc.ctypes.data, len(Fc))
+
+    def cercanos(self, P):
+        """(puntos, distancias, triángulos), exactos en doble precisión (ver `Geometria/src/ffi.rs`)."""
+        Pc = np.ascontiguousarray(P - self.c, np.float64)
+        q, d, t = np.zeros((len(Pc), 3)), np.zeros(len(Pc)), np.zeros(len(Pc), np.int64)
+        self.lib.dc_arbol_cercanos(self.h, Pc.ctypes.data, len(Pc), q.ctypes.data, d.ctypes.data, t.ctypes.data)
+        return q + self.c, d, t
+
+    def __del__(self):
+        if getattr(self, "h", None):
+            self.lib.dc_arbol_liberar(self.h)
+            self.h = None
+
+
 def mas_cercano(malla, P, hasta: float = np.inf):
     """(puntos, distancias, triángulos) de cada punto de `P` a la malla: un `trimesh.Trimesh` o un par (V, F). Con un
     Trimesh, los árboles quedan en su caché (se invalidan solos si la geometría cambia). `hasta`: cuando sólo importa
     si un punto está a menos de eso (los que quedan más lejos salen a distancia infinita, sin punto ni triángulo)."""
     P = np.atleast_2d(np.asarray(P, float))
+    lib = _nativo()
+    if lib is not None and len(P):
+        # EL ÁRBOL DE CAJAS del núcleo Rust (14/12), exacto en doble precisión. Con un Trimesh queda en su caché como
+        # los árboles de abajo.
+        if hasattr(malla, "vertices"):
+            V, F = np.asarray(malla.vertices, float), np.asarray(malla.faces, np.int64)
+            arbol = malla._cache["_distancia_nativo"] if "_distancia_nativo" in malla._cache else None
+            if arbol is None:
+                arbol = _ArbolNativo(lib, V, F)
+                malla._cache["_distancia_nativo"] = arbol
+        else:
+            V, F = np.asarray(malla[0], float), np.asarray(malla[1], np.int64)
+            arbol = _ArbolNativo(lib, V, F)
+        if arbol.h and len(F):
+            q, d, t = arbol.cercanos(P)
+            lejos = d > hasta
+            if lejos.any():
+                q[lejos], d[lejos], t[lejos] = 0.0, np.inf, 0
+            return q, d, t
     if hasattr(malla, "vertices"):
         V, F = np.asarray(malla.vertices, float), np.asarray(malla.faces, np.int64)
         grupos = malla._cache["_distancia_arboles"] if "_distancia_arboles" in malla._cache else None

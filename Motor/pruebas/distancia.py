@@ -8,7 +8,9 @@
     largos; es la cota la que la hace exacta.
 4 · Tiempo: mucho más rápida que trimesh en el escaneo real.
 5 · Las columnas (cruces de la vertical por cada punto en planta): un cubo girado, y contra los rayos de trimesh en el
-    escaneo real."""
+    escaneo real.
+6 · Con el núcleo Rust compilado: a ~2 mm del escaneo (la banda de un separador), la misma distancia que el camino en
+    Python, el triángulo que la da, más rápido, y `hasta`."""
 import os
 import sys
 import time
@@ -169,6 +171,33 @@ ok(np.abs(dt_ - dref).max() < 1e-9 and dt_.max() < 1e-6,
 _, d2, _ = ds.mas_cercano((cubo.vertices, cubo.faces), P)
 ok(np.allclose(d2, d), "acepta (V, F) además de un Trimesh")
 ok(len(ds.mas_cercano(cubo, np.zeros((0, 3)))[1]) == 0, "sin puntos: devuelve vacío")
+
+# ══ 6 · El núcleo Rust (árbol de cajas, `Geometria/src/ffi.rs`) contra el camino en Python, lejos de la malla ══
+if ds._nativo() is None:
+    print("--    sin el núcleo Rust compilado (cd Geometria && cargo build --release --lib): sólo el camino en Python")
+else:
+    rng6 = np.random.default_rng(6)
+    i6 = rng6.choice(len(m.vertices), 60000)
+    P6 = m.vertices[i6] + m.vertex_normals[i6] * rng6.uniform(1.5, 2.5, len(i6))[:, None]   # la banda de un separador
+    tiempos, res6 = {}, {}
+    for modo in ("rust", "python"):
+        if modo == "python":
+            os.environ["DC_SIN_NATIVO"] = "1"
+        mm6 = trimesh.Trimesh(m.vertices, m.faces, process=False)
+        t0 = time.perf_counter()
+        res6[modo] = ds.mas_cercano(mm6, P6)
+        tiempos[modo] = time.perf_counter() - t0
+    os.environ.pop("DC_SIN_NATIVO", None)
+    dd = np.abs(res6["rust"][1] - res6["python"][1])
+    ok(float(dd.max()) < 1e-9, "a ~2 mm del escaneo: la misma distancia que el camino en Python (exacta)", f"máx {float(dd.max()):.1e} mm")
+    Tq = m.vertices[m.faces[res6["rust"][2]]]
+    dq = np.abs(np.linalg.norm(ds.punto_en_triangulo(P6, Tq[:, 0], Tq[:, 1], Tq[:, 2]) - P6, axis=1) - res6["rust"][1])
+    ok(float(dq.max()) < 1e-9, "y el triángulo devuelto es el que da esa distancia", f"máx {float(dq.max()):.1e}")
+    ok(tiempos["rust"] * 3 < tiempos["python"], "más de 3 veces más rápido que el camino en Python",
+       f"{tiempos['rust']:.2f} s contra {tiempos['python']:.2f} s")
+    q7, d7, _ = ds.mas_cercano(m, P6[:2000], hasta=1.8)
+    ok(bool(np.all(np.isinf(d7) | (d7 <= 1.8))) and np.isinf(d7).any() and np.isfinite(d7).any(),
+       "con hasta = 1,8: los de más lejos salen a distancia infinita", f"{int(np.isfinite(d7).sum())} adentro de 2000")
 
 print("TODO OK" if FALLAS == 0 else f"{FALLAS} FALLAS")
 sys.exit(1 if FALLAS else 0)
