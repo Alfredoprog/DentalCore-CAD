@@ -8,3 +8,5 @@ Desktop/motor-dist/
 Desktop/motor-build/
 Desktop/src-tauri/gen/
 Desktop/src-tauri/target/
+# perfiles de rendimiento: llevan rutas de la máquina
+*.prof
