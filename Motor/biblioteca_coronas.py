@@ -401,6 +401,156 @@ def instalar_formas(exportada: str, destino: str) -> list[dict]:
     return formas
 
 
+#: Medidas de la corona permanente (mm): ancho mesiodistal, alto cervico-oclusal (del cuello vestibular a la punta) y largo
+#: total del diente, por pieza (fdi % 10) y arcada. Nelson SJ, Ash MM. Wheeler's Dental Anatomy, Physiology, and
+#: Occlusion, 9.ª ed. Saunders 2010, tabla de medidas de los dientes permanentes (cap. 1).
+WHEELER = {"superior": {1: (8.5, 10.5, 23.5), 2: (6.5, 9.0, 22.0), 3: (7.5, 10.0, 27.0), 4: (7.0, 8.5, 22.5),
+                        5: (7.0, 8.5, 22.5), 6: (10.0, 7.5, 20.5), 7: (9.0, 7.0, 20.0)},
+           "inferior": {1: (5.0, 9.0, 21.5), 2: (5.5, 9.5, 23.5), 3: (7.0, 11.0, 27.0), 4: (7.0, 8.5, 22.5),
+                        5: (7.0, 8.0, 22.5), 6: (11.0, 7.5, 21.5), 7: (10.5, 7.0, 20.0)}}
+FUENTE_WHEELER = ("Nelson SJ, Ash MM. Wheeler's Dental Anatomy, Physiology, and Occlusion, 9.ª ed. Saunders 2010, "
+                  "tabla de medidas de los dientes permanentes")
+ORIGEN_DUNDEE = ("University of Dundee, School of Dentistry, colección «Permanent Teeth» (sketchfab.com/DundeeDental), "
+                 "CC BY 4.0 (creativecommons.org/licenses/by/4.0): 14 dientes del lado izquierdo con raíz, montados en "
+                 "su arcada. Modificado por DentalCore: eje y corte por diente, escala, espejo y simplificado")
+
+
+def _maestros_dundee(carpeta: str) -> dict:
+    """Los 14 maestros (`<fdi>_<nombre>.obj`, 21–27 y 31–37) como sólidos cerrados, en las coordenadas de su arcada
+    (+Y hacia arriba: la superior está más alta; +X el lado izquierdo; +Z adelante)."""
+    out = {}
+    for a in sorted(os.listdir(carpeta)):
+        if not a.endswith(".obj"):
+            continue
+        fdi = int(a.split("_")[0])
+        m = trimesh.load(os.path.join(carpeta, a), process=True, force="mesh")
+        m.merge_vertices(merge_tex=True, merge_norm=True)
+        if not m.is_watertight:
+            raise ValueError(f"el maestro {a} no es un sólido cerrado: no se puede cortar la corona.")
+        if m.volume < 0:
+            m.invert()
+        out[fdi] = m
+    if sorted(out) != [*range(21, 28), *range(31, 38)]:
+        raise ValueError(f"faltan maestros: hay {sorted(out)} (van 21–27 y 31–37).")
+    return out
+
+
+def corona_natural(m: trimesh.Trimesh, fdi: int, centros: dict, eje: str = "diente") -> tuple[trimesh.Trimesh, dict]:
+    """La corona de un maestro de Dundee en el marco de la biblioteca (+X mesial, +Z oclusal, vestibular ±Y según el
+    cuadrante), escalada a lo ancho mesiodistal de Wheeler y cortada perpendicular a SU eje (no al de la arcada) al alto
+    de corona de Wheeler desde la punta más oclusal. `centros`: el centro de cada maestro en la arcada (para mesial y
+    vestibular). Devuelve la corona (centrada) y lo medido."""
+    arcada = "superior" if fdi < 30 else "inferior"
+    md_w, alto_w, largo_w = WHEELER[arcada][fdi % 10]
+    V = np.asarray(m.vertices, float)
+    c = V.mean(0)
+    w, U = np.linalg.eigh((V - c).T @ (V - c))
+    vertical = np.array([0, -1.0 if arcada == "superior" else 1.0, 0])
+    largo = U[:, 2] * (1 if U[:, 2] @ vertical > 0 else -1)
+    z = vertical if eje == "arcada" else largo
+    q = fdi // 10
+    previo = centros[fdi - 1] if fdi % 10 > 1 else centros[fdi] * np.array([-1, 1, 1])     # el central: su espejo
+    siguiente = centros[fdi + 1] if fdi % 10 < 7 else centros[fdi]
+    mes = previo - siguiente
+    mes = mes - (mes @ z) * z
+    mes /= np.linalg.norm(mes)
+    misma = [centros[f] for f in centros if f // 10 == q]
+    centro_arco = np.array([0.0, np.mean([x[1] for x in misma]), np.mean([x[2] for x in misma])])
+    v = np.cross(z, mes)
+    if v @ (centros[fdi] - centro_arco) < 0:
+        v = -v
+    Y = -v if q == 2 else v                                   # +Y vestibular en 1 y 3, −Y en 2 y 4
+    R = np.array([mes, Y, z])
+    if np.linalg.det(R) < 0.99:
+        raise ValueError(f"el marco de la {fdi} sale espejado (det {np.linalg.det(R):.2f}): revisar mesial y vestibular.")
+    L = (V - c) @ R.T
+    s = md_w / np.ptp(L[:, 0])
+    for _ in range(3):                                        # el ancho de la corona, no el de las raíces
+        top = L[:, 2].max()
+        corona = L[:, 2] * s >= top * s - alto_w
+        s = md_w / np.ptp(L[corona, 0])
+    L = L * s
+    corte = L[:, 2].max() - alto_w
+    import manifold3d as mf
+    sol = mf.Manifold(mf.Mesh(vert_properties=np.asarray(L, np.float32), tri_verts=np.asarray(m.faces, np.uint32)))
+    me = sol.trim_by_plane([0.0, 0.0, 1.0], float(corte)).to_mesh()     # se queda con lo de arriba del plano
+    cr = trimesh.Trimesh(np.asarray(me.vert_properties)[:, :3].astype(float), np.asarray(me.tri_verts), process=True)
+    if not cr.is_watertight:
+        raise ValueError(f"la corona {fdi} no quedó cerrada después del corte.")
+    if cr.volume < 0:
+        cr.invert()
+    cr.apply_translation(-cr.vertices.mean(0))
+    med = {"maestro_largo_mm": round(float(np.ptp(L[:, 2])), 2), "wheeler_largo_mm": largo_w,
+           "md_mm": round(float(np.ptp(cr.vertices[:, 0])), 2), "alto_mm": round(float(np.ptp(cr.vertices[:, 2])), 2),
+           "vl_mm": round(float(np.ptp(cr.vertices[:, 1])), 2), "inclinacion_en_su_arcada_grados":
+           round(float(np.degrees(np.arccos(abs(largo[1])))), 1), "eje": eje, "escala": round(float(s), 4)}
+    return cr, med
+
+
+def construir_natural(maestros: str, destino: str, caras: int = 10000) -> dict:
+    """La forma «Natural» (32 → 28 piezas, sin terceros molares) desde los 14 maestros de Dundee: cada uno por
+    `corona_natural`, y su espejo para el otro lado (−Y, caras al revés). Simplificada a `caras`, en Draco cerrado, con
+    el error exacto contra la corona sin simplificar. Sin contactos declarados: la colocación toma el extremo mesial y
+    distal de cada corona (`colocar_corona.contactos_biblioteca`)."""
+    import DracoPy
+    os.makedirs(destino, exist_ok=True)
+    ms = _maestros_dundee(maestros)
+    centros = {f: m.vertices.mean(0) for f, m in ms.items()}
+    entradas = []
+    for f, m in sorted(ms.items()):
+        cr, med = corona_natural(m, f, centros)
+        espejo = trimesh.Trimesh(cr.vertices * [1, -1, 1], cr.faces[:, ::-1], process=False)
+        for fdi, pieza in ((f, cr), (f - 10 if f < 30 else f + 10, espejo)):
+            s_ = estanca_simplificada(trimesh.Trimesh(pieza.vertices, pieza.faces, process=True), caras)
+            v32, f32 = np.asarray(s_.vertices, np.float32), np.asarray(s_.faces, np.int32)
+            for minimo in (10, 12, 14, 16):
+                comp = codificar(v32, f32, tolerancia_mm=0.10, bits_candidatos=tuple(b for b in (10, 11, 12, 14, 16) if b >= minimo))
+                dd = DracoPy.decode(comp.datos)
+                if trimesh.Trimesh(np.asarray(dd.points, float), np.asarray(dd.faces), process=True).is_watertight:
+                    break
+            else:
+                raise ValueError(f"la corona {fdi} no queda estanca ni con 16 bits.")
+            err = error_exacto(pieza.vertices, pieza.faces, comp.datos)
+            with open(os.path.join(destino, f"corona_{fdi}.drc"), "wb") as fh:
+                fh.write(comp.datos)
+            entradas.append({"fdi": fdi, "archivo": f"corona_{fdi}.drc", "triangulos": int(len(f32)),
+                             "caja_mm": [round(float(x), 2) for x in v32.max(0) - v32.min(0)],
+                             "kb": round(len(comp.datos) / 1024, 1), "error_mm": round(err, 3),
+                             "agujas": agujas(dd.points, np.asarray(dd.faces).reshape(-1, 3)),
+                             "contactos": {"mesial": None, "distal": None}, "estanca_simplificada": bool(s_.is_watertight),
+                             "origen": f"dundee/{f}" + (" (espejo)" if fdi != f else ""), "medido": med})
+    man = {"origen": ORIGEN_DUNDEE, "fuente_medidas": FUENTE_WHEELER,
+           "convencion": "centrada en el origen; +Z = eje oclusal-cervical; mm", "marco": MARCO,
+           "coronas": sorted(entradas, key=lambda e: e["fdi"])}
+    with open(os.path.join(destino, "coronas.json"), "w") as fh:
+        json.dump(man, fh, ensure_ascii=False, indent=1)
+    return man
+
+
+def instalar_natural(maestros: str, destino: str) -> dict:
+    """La forma «Natural» en la biblioteca del CAD: arma las coronas en `destino/formas/natural` y la agrega (o la
+    reemplaza) en la lista de formas del manifiesto de `destino`, con su crédito (CC BY pide nombrar al autor)."""
+    sal = os.path.join(destino, "formas", "natural")
+    man_n = construir_natural(maestros, sal)
+    c11 = next(c for c in man_n["coronas"] if c["fdi"] == 11)["caja_mm"]
+    ruta = os.path.join(destino, "coronas.json")
+    man = json.load(open(ruta, encoding="utf-8"))
+    formas = [f for f in man.get("formas", []) if f["id"] != "natural"]
+    formas.append({"id": "natural", "nombre": "Natural", "carpeta": os.path.relpath(sal, destino),
+                   "incisivo_11_mm": {"mesiodistal": c11[0], "alto": c11[2]},
+                   "credito": "Anatomía: University of Dundee, School of Dentistry (CC BY 4.0), modificada por DentalCore"})
+    man["formas"] = formas
+    with open(ruta, "w") as fh:
+        json.dump(man, fh, ensure_ascii=False, indent=1)
+    return man_n
+
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "natural":
+    for e in instalar_natural(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "../Frontend/public/coronas")["coronas"]:
+        print(f"  FDI {e['fdi']:>2}  {e['caja_mm']}  error {e['error_mm']} mm · agujas {e['agujas']} · {e['medido']}")
+    sys.exit(0)
+
+
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "instalar":
     for f in instalar_formas(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "../Frontend/public/coronas"):
         print(f"  {f['nombre']} ({f['id']}) → {f['carpeta']}  11: {f['incisivo_11_mm']}")

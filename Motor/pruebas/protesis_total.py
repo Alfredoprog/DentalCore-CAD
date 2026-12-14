@@ -331,6 +331,17 @@ solf = max((pt._solido(bf["vertices"], bf["caras"], "base") ^ pt._solido(P[f]["V
 ok(solf < 0.05 and abs(bf["volumen_mm3"] - b["volumen_mm3"]) > 5,
    "festoneada: los dientes siguen en sus alvéolos y la base cambió (la encía sube entre los dientes)",
    f"solape {solf:.4f} · volumen {b['volumen_mm3']:.0f} → {bf['volumen_mm3']:.0f} mm³")
+# eminencias de 1 mm: cada raíz sobresale 1 de la cara del cuello a mitad de camino entre la línea de la encía y la cara de
+# afuera de la base sobre la vertiente vestibular; los alvéolos siguen limpios y el paladar no cambia
+cbe = pt.CotasBase(espesor_mm=2.0, espesor_minimo_mm=1.5, alivio_mm=0.0, encia_cervical_mm=1.5, fuente=FU, eminencia_mm=1.0)
+be_ = pt.disenar_base(Vs, Fs, eje, bp, cbe, P, n, paso_mm=0.3)
+emi = {f: m.get("eminencia_mm") for f, m in be_["medido"].items()}
+ok(be_["estanca"] and be_["aprueba"] and all(e is not None and abs(e - 1.0) < 0.2 for e in emi.values()),
+   "base con eminencias: estanca, aprueba, cada raíz sobresale 1 (a un paso de grilla)", f"{emi} · {be_['avisos']}")
+sole = max((pt._solido(be_["vertices"], be_["caras"], "base") ^ pt._solido(P[f]["V"], P[f]["F"], "")).volume() for f in P)
+ok(sole < 0.05 and be_["volumen_mm3"] > b["volumen_mm3"] + 5 and abs(be_["espesor"]["min_mm"] - b["espesor"]["min_mm"]) < 0.05,
+   "eminencias: los alvéolos siguen limpios, la base crece y el espesor sobre el reborde no cambia",
+   f"solape {sole:.4f} · {b['volumen_mm3']:.0f} → {be_['volumen_mm3']:.0f} mm³")
 # contraprueba: con el plano 2 mm más bajo que lo que miden los dientes, alguno toca el reborde y no aprueba
 rb = pt.montar(Vs, Fs, eje, "superior", pt.CotasMontaje(altura_anterior_mm=3.0, altura_posterior_mm=2.5,
                                                          adelante_anterior_mm=2.0, fuente=FU))

@@ -14,8 +14,8 @@
    (lo que la encía le cubre) y de esa misma franja bajada hasta el reborde. Después se le restan los dientes: la base
    queda con los alvéolos y los dientes aparte, como se fabrica (base impresa o fresada y dientes pegados).
 
-Lo que NO hace: el festoneado anatómico de la encía (papilas, eminencias de las raíces), la oclusión balanceada con el
-antagonista, la relación intermaxilar ni el post-dam. Ver docs/general-deuda.md.
+Lo que NO hace: las depresiones entre las raíces (las papilas y las eminencias sí: `papila_mm`, `eminencia_mm`), la oclusión balanceada con el
+antagonista ni la relación intermaxilar. Ver docs/general-deuda.md.
 """
 from __future__ import annotations
 
@@ -563,6 +563,7 @@ class CotasBase:
     encia_cervical_mm: float
     fuente: str
     papila_mm: float = 0.0      # 0 = el borde de la encía recto; > 0, festoneado (encia_puente.festoneado)
+    eminencia_mm: float = 0.0   # 0 = sin eminencias; > 0, cuánto sobresale cada raíz (encia_puente.eminencia)
 
     def verificar(self) -> None:
         f = (self.fuente or "").strip()
@@ -577,6 +578,8 @@ class CotasBase:
                 raise ValueError(f"{nombre} de {v} mm: fuera de rango ({lo} a {hi}).")
         if self.papila_mm and not (np.isfinite(self.papila_mm) and 0.5 <= self.papila_mm <= 5.0):
             raise ValueError(f"papila de {self.papila_mm} mm: fuera de rango (0,5 a 5).")
+        if self.eminencia_mm and not (np.isfinite(self.eminencia_mm) and 0.2 <= self.eminencia_mm <= 3.0):
+            raise ValueError(f"eminencia de {self.eminencia_mm} mm: fuera de rango (0,2 a 3).")
         if self.espesor_mm < self.espesor_minimo_mm:
             raise ValueError(f"el espesor de la base ({self.espesor_mm} mm) es menor que el mínimo del material "
                              f"({self.espesor_minimo_mm} mm).")
@@ -775,6 +778,30 @@ def disenar_base(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: Co
             if ep._lugar(a_)[0] == ep._lugar(b_)[0] and ep._lugar(b_)[1] - ep._lugar(a_)[1] == 1:
                 c = trimesh.convex.convex_hull(np.vstack([encias[claves[a_]][0], encias[claves[b_]][0]]))
                 exterior.append((np.asarray(c.vertices), np.asarray(c.faces)))
+    raices = {}
+    if cotas.eminencia_mm:
+        # las eminencias de las raíces: de la línea de la encía hasta la cara de afuera de la base sobre la vertiente
+        # vestibular del reborde (escaneo + alivio + espesor); van al exterior como las encías y se recortan igual
+        import encia_puente as ep
+        from ferula import marco
+        Re = marco(n)
+        Le_ = V @ Re.T
+        arbol_e = cKDTree(Le_[:, :2])
+        for fdi, pz in piezas.items():
+            Lp = np.asarray(pz["V"], float) @ Re.T
+            v = ep.vestibular(pz, Re)
+            vl = Re @ v
+            cuello = Lp[Lp[:, 2] <= Lp[:, 2].min() + 1.0]
+            pv = cuello[:, :2].mean(0) + vl[:2] * float(((cuello[:, :2] - cuello[:, :2].mean(0)) @ vl[:2]).max())
+            bajo = arbol_e.query_ball_point(pv, 1.5)
+            if not bajo:
+                raise ValueError(f"debajo de la cara vestibular de la {fdi} no hay reborde escaneado para la eminencia.")
+            za = float(Lp[:, 2].min()) + cotas.encia_cervical_mm
+            zb = float(Le_[bajo, 2].max()) + cotas.alivio_mm + cotas.espesor_mm
+            em = ep.eminencia(pz["V"], Re, v, za, zb, cotas.eminencia_mm)
+            if em is not None:
+                exterior.append(em)
+                raices[fdi] = (vl, za, zb)
     cf = CotasFerula(separador_mm=cotas.alivio_mm, retencion_mm=0.0, espesor_oclusal_mm=cotas.espesor_mm,
                      espesor_periferico_mm=cotas.espesor_mm, impronta_mm=0.0, espesor_minimo_mm=cotas.espesor_minimo_mm,
                      fuente=cotas.fuente)
@@ -837,6 +864,16 @@ def disenar_base(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: Co
             avisos.append(f"la {fdi} queda a {bajo:.2f} mm del reborde: debajo no entra el mínimo de base "
                           f"({cotas.espesor_minimo_mm} mm). Subir el plano oclusal o desgastar el diente por cervical, "
                           f"como se hace en el laboratorio.")
+    if raices:
+        import encia_puente as ep
+        LbE = Vb @ Re.T
+        for fdi, (vl, za, zb) in raices.items():
+            e = ep.medir_eminencia(LbE, np.asarray(piezas[fdi]["V"], float) @ Re.T, vl, za, zb)
+            medido[fdi]["eminencia_mm"] = None if e is None else round(e, 3)
+            if e is None or e < cotas.eminencia_mm - 0.15:
+                avisos.append(f"en la {fdi} la eminencia sobresale {0 if e is None else e:.2f} mm, menos que lo pedido: el "
+                              f"reborde está muy cerca de la línea de la encía o el festoneado se la come."
+                              .replace(".", ",", 1))
     papilas = []
     if fest is not None:
         import encia_puente as ep

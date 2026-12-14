@@ -113,6 +113,57 @@ try:
 except ValueError as e:
     ok(True, "se niega una papila de 8 mm", str(e))
 
+# ══ 1c. Las eminencias de las raíces: 1 mm ═════════════════════════════════════════════════════════════════════════
+# vestibular = −y. La eminencia va de la línea de la encía (z = 5) al reborde más la separación (z = 0,5); sobresale
+# 1·4t(1−t) de la cara del cuello (y = −3,5): a z = 2,75 (t = ½) llega a y = −4,5; a z = 3,875 (t = ¼) a −4,25. Por
+# lingual (+y) nada cambia
+
+
+def con_marco(u, mesial):
+    u["marco"] = np.column_stack([[0, -1.0, 0], [mesial, 0, 0], [0, 0, 1.0]])
+    return u
+
+
+ce = ep.CotasEncia(cubre_mm=2.0, separacion_mm=0.5, fuente=FU, eminencia_mm=1.0)
+re_ = ep.disenar(V, F, Z, {11: con_marco(unidad(-4), 1.0), 21: con_marco(unidad(4), -1.0)}, ce)
+me_ = trimesh.Trimesh(re_["vertices"], re_["caras"])
+pe = re_["medido"]["piezas"]
+ok(re_["aprueba"] and re_["estanca"] and re_["medido"]["pedazos"] == 1, "eminencias: aprueba, estanca, en una pieza", f"{re_['avisos']}")
+ok(all(abs(p["eminencia_mm"] - 1.0) < 0.05 for p in pe.values()), "eminencias: cada raíz sobresale 1,0 a mitad de camino (medido)",
+   str({k: p["eminencia_mm"] for k, p in pe.items()}))
+
+
+def frente(m, x, z, desde=-1):
+    loc, _, _ = m.ray.intersects_location([[x, 20.0 * desde, z]], [[0, -float(desde), 0]], multiple_hits=True)
+    y = np.asarray(loc).reshape(-1, 3)[:, 1]
+    return float(y.min() if desde < 0 else y.max()) if len(y) else float("nan")
+
+
+for z_, esp in ((2.75, -4.5), (3.875, -4.25)):
+    ok(abs(frente(me_, -4, z_) - esp) < 0.06, f"eminencias: frente al 11, a z = {z_} la encía está en y = {esp}", f"{frente(me_, -4, z_):.3f}")
+ok(abs(frente(me_, -4, 2.75, desde=1) - 3.5) < 0.06, "eminencias: por lingual no cambia nada (y = 3,5)", f"{frente(me_, -4, 2.75, desde=1):.3f}")
+ok(abs(frente(me_, 0, 2.75) - frente(trimesh.Trimesh(r["vertices"], r["caras"]), 0, 2.75)) < 0.3,
+   "eminencias: en la tronera la encía queda donde estaba (la depresión entre las raíces)",
+   f"{frente(me_, 0, 2.75):.3f} contra {frente(trimesh.Trimesh(r['vertices'], r['caras']), 0, 2.75):.3f}")
+ok(abs(frente(m, -4, 2.75) + 3.5) < 0.06 and "eminencia_mm" not in med["piezas"][11],
+   "contraprueba: sin eminencias, a z = 2,75 la encía está en la cara del cuello (y = −3,5)", f"{frente(m, -4, 2.75):.3f}")
+cef = ep.CotasEncia(cubre_mm=2.0, separacion_mm=0.5, fuente=FU, papila_mm=2.0, eminencia_mm=1.0)
+ref = ep.disenar(V, F, Z, {11: con_marco(unidad(-4), 1.0), 21: con_marco(unidad(4), -1.0)}, cef)
+ok(ref["aprueba"] and all(abs(p["eminencia_mm"] - 1.0) < 0.05 for p in ref["medido"]["piezas"].values())
+   and abs(ref["medido"]["papilas"][0]["sube_mm"] - 2.0) < 0.1,
+   "eminencias con el festoneado: las dos cosas a la vez", f"{ref['avisos']}")
+for mal, frase in (({}, "marco"), ):
+    try:
+        ep.disenar(V, F, Z, {11: unidad(-4), 21: unidad(4)}, ce)
+        ok(False, "eminencias sin el marco de las piezas: se niega")
+    except ValueError as e:
+        ok(frase in str(e), "eminencias sin el marco de las piezas: se niega", str(e)[:60])
+try:
+    ep.CotasEncia(2.0, 0.5, FU, eminencia_mm=5).verificar()
+    ok(False, "se niega una eminencia de 5 mm")
+except ValueError as e:
+    ok(True, "se niega una eminencia de 5 mm", str(e))
+
 # ══ 2. Contrapruebas ══════════════════════════════════════════════════════════════════════════════════════════════
 r0 = ep.disenar(V, F, Z, {11: unidad(-4), 21: unidad(4)}, ep.CotasEncia(2.0, 0.0, FU))
 ok(r0["medido"]["separacion"]["min_mm"] < 0.03 and r0["medido"]["apoya_mm2"] > 20,

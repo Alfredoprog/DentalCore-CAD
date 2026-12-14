@@ -24,7 +24,13 @@ su fuente: dependen de la línea de la sonrisa, del material y de cómo se va a 
    superficie (el mínimo de las parábolas de todas las unidades; entre dos vecinas se cruzan en la punta de la papila).
    La dirección de la arcada en cada unidad sale de sus vecinas; el ancho, de su franja cervical.
 
-Lo que NO hace: las eminencias de las raíces, la cara de abajo convexa para el hilo dental (copia el reborde a la
+6. Las **eminencias de las raíces** (con `eminencia_mm`): sobre la cara vestibular de cada unidad, un abultamiento a lo
+   largo de la raíz, del ancho del cuello del diente, que nace en la línea de la encía (en el medio del diente), sobresale
+   `eminencia_mm` de la cara a mitad de camino hasta el reborde y se desvanece hacia los dos extremos (perfil 4t(1−t)).
+   Va antes del festoneado y de la separación: los dos lo recortan como al resto. La dirección vestibular es la del marco
+   de cada pieza (el encerado y el montaje la traen).
+
+Lo que NO hace: las depresiones entre las raíces, la cara de abajo convexa para el hilo dental (copia el reborde a la
 separación) ni la línea de transición escondida bajo el labio. Ver docs/general-deuda.md.
 """
 from __future__ import annotations
@@ -51,6 +57,7 @@ class CotasEncia:
     separacion_mm: float
     fuente: str
     papila_mm: float = 0.0      # 0 = la línea recta de antes; > 0, el festoneado
+    eminencia_mm: float = 0.0   # 0 = sin eminencias; > 0, cuánto sobresale cada raíz por vestibular
 
     def verificar(self) -> None:
         f = (self.fuente or "").strip()
@@ -63,6 +70,8 @@ class CotasEncia:
                 raise ValueError(f"{nombre} de {v} mm: fuera de rango ({lo} a {hi}).")
         if self.papila_mm and not (np.isfinite(self.papila_mm) and 0.5 <= self.papila_mm <= 5.0):
             raise ValueError(f"papila de {self.papila_mm} mm: fuera de rango (0,5 a 5).")
+        if self.eminencia_mm and not (np.isfinite(self.eminencia_mm) and 0.2 <= self.eminencia_mm <= 3.0):
+            raise ValueError(f"eminencia de {self.eminencia_mm} mm: fuera de rango (0,2 a 3).")
 
 
 def _lugar(fdi: int) -> tuple[int, int]:
@@ -168,6 +177,61 @@ def debajo_festoneado(f: dict, cubre_mm: float, papila_mm: float, paso_mm: float
     return _debajo_de(X, Y, Zt.reshape(X.shape), R, piso)
 
 
+def vestibular(pieza: dict, R) -> np.ndarray:
+    """La dirección vestibular de la pieza en el plano de la arcada (columna 0 de su marco: vestibular, mesial, oclusal)."""
+    if pieza.get("marco") is None:
+        raise ValueError("la pieza no trae su marco (vestibular, mesial, oclusal): volver a colocarla.")
+    v = np.asarray(pieza["marco"], float)[:, 0]
+    v = v - float(v @ R[2]) * R[2]
+    return v / np.linalg.norm(v)
+
+
+def eminencia(Vp, R, v, z_arriba: float, z_abajo: float, sobresale_mm: float, anillos: int = 13, lados: int = 24):
+    """El sólido de la eminencia de una raíz (en el mundo): la sección es media elipse hacia vestibular (`v`) con el ancho
+    mesio-distal del cuello del diente `Vp`, cerrada por detrás adentro de la encía; su punta vestibular está en la cara
+    del cuello + `sobresale_mm`·4t(1−t), con t de 0 en `z_arriba` (la línea de la encía) a 1 en `z_abajo` (el reborde),
+    alturas en el marco R. Devuelve (vértices, caras) de la cápsula convexa, o None si no hay largo.
+    El perfil por el medio es exacto en la cápsula: 4t(1−t) es cóncava."""
+    import trimesh
+    if z_arriba - z_abajo < 0.5:
+        return None
+    L = np.asarray(Vp, float) @ R.T
+    h = L[:, 2]
+    cuello = L[h <= h.min() + 1.0]
+    vl = R @ v                                          # en el marco: (x, y, 0)
+    ml = np.array([-vl[1], vl[0], 0.0])
+    c = cuello[:, :2].mean(0)
+    rel = cuello[:, :2] - c
+    a = max(0.5, float(np.ptp(rel @ ml[:2])) / 2)        # medio ancho del cuello, mesio-distal
+    b0 = float((rel @ vl[:2]).max())                    # hasta la cara vestibular del cuello
+    th = np.linspace(-np.pi / 2, np.pi / 2, lados)
+    P = []
+    for t in np.linspace(0, 1, anillos):
+        z = z_arriba + (z_abajo - z_arriba) * t
+        b = b0 + sobresale_mm * 4 * t * (1 - t)
+        x, y = b * np.cos(th), a * np.sin(th)
+        x = np.r_[x, -0.5 * b0, -0.5 * b0]
+        y = np.r_[y, a, -a]
+        xy = c + np.outer(x, vl[:2]) + np.outer(y, ml[:2])
+        P.append(np.c_[xy, np.full(len(xy), z)])
+    hull = trimesh.convex.convex_hull(np.vstack(P) @ R)
+    return np.asarray(hull.vertices), np.asarray(hull.faces)
+
+
+def medir_eminencia(Le, Lp, vl, z_arriba: float, z_abajo: float) -> float | None:
+    """Cuánto sobresale la encía `Le` (en el marco R) por vestibular de la cara del cuello del diente `Lp`, a mitad de
+    camino entre la línea de la encía y el reborde, sobre la línea del medio del diente."""
+    h = Lp[:, 2]
+    cuello = Lp[h <= h.min() + 1.0]
+    c = cuello[:, :2].mean(0)
+    b0 = float(((cuello[:, :2] - c) @ vl[:2]).max())
+    zm = (z_arriba + z_abajo) / 2
+    rel = Le[:, :2] - c
+    ml = np.array([-vl[1], vl[0]])
+    sel = (np.abs(Le[:, 2] - zm) < 0.6) & (np.abs(rel @ ml) < 0.6) & (rel @ vl[:2] > 0)
+    return float((rel[sel] @ vl[:2]).max() - b0) if sel.any() else None
+
+
 def medir_papilas(f: dict, Le, cubre_mm: float, papila_mm: float):
     """La punta de cada papila en la encía terminada (`Le`: sus vértices en el marco local): lo más alto cerca del
     punto de contacto, sobre el cuello más bajo de las dos más lo que cubre. Si los dientes se tocan más abajo que la
@@ -232,6 +296,24 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
         c = trimesh.convex.convex_hull(P @ R)
         s = _solido(c.vertices, c.faces)
         encia = s if encia is None else encia + s
+
+    raices = {}
+    if cotas.eminencia_mm:
+        for fdi, pz in piezas.items():
+            Lp = np.asarray(pz["V"], float) @ R.T
+            v = vestibular(pz, R)
+            vl = R @ v
+            cuello = Lp[Lp[:, 2] <= Lp[:, 2].min() + 1.0]
+            pv = cuello[:, :2].mean(0) + vl[:2] * float(((cuello[:, :2] - cuello[:, :2].mean(0)) @ vl[:2]).max())
+            bajo = arbol.query_ball_point(pv, 1.5)
+            if not bajo:
+                raise ValueError(f"debajo de la cara vestibular de la {fdi} no hay reborde escaneado para la eminencia.")
+            z_arriba = float(Lp[:, 2].min()) + cotas.cubre_mm
+            z_abajo = float(L[bajo, 2].max()) + cotas.separacion_mm
+            em = eminencia(pz["V"], R, v, z_arriba, z_abajo, cotas.eminencia_mm)
+            if em is not None:
+                encia = encia + _solido(*em)
+                raices[int(fdi)] = (vl, z_arriba, z_abajo)
 
     fest = festoneado(piezas, R, cotas.cubre_mm + cotas.papila_mm)
     if cotas.papila_mm:
@@ -303,6 +385,15 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
         if al < cotas.separacion_mm:
             avisos.append(f"la {fdi} queda a {al:.2f} mm del reborde, menos que la separación pedida: el diente mismo "
                           f"está más cerca que la encía. Subirlo o desgastarlo por cervical.".replace(".", ",", 1))
+    if raices:
+        Le = np.asarray(me.vertices) @ R.T
+        for fdi, (vl, za, zb) in raices.items():
+            e = medir_eminencia(Le, np.asarray(piezas[fdi]["V"], float) @ R.T, vl, za, zb)
+            medido[fdi]["eminencia_mm"] = None if e is None else round(e, 3)
+            if e is None or e < cotas.eminencia_mm - 0.15:
+                avisos.append(f"en la {fdi} la eminencia sobresale {0 if e is None else e:.2f} mm, menos que lo pedido "
+                              f"({cotas.eminencia_mm:g} mm): el reborde está muy cerca de la línea de la encía o el "
+                              f"festoneado se la come.".replace(".", ",", 1).replace(f"{cotas.eminencia_mm:g}", f"{cotas.eminencia_mm:g}".replace(".", ",")))
     papilas = []
     if cotas.papila_mm:
         papilas, av = medir_papilas(fest, np.asarray(me.vertices) @ R.T, cotas.cubre_mm, cotas.papila_mm)

@@ -59,7 +59,7 @@ export function PantallaEncerado() {
     const [forma, setForma] = useState('');
     // el puente adhesivo: el póntico es una pieza del encerado; cada ala, sobre un clic en la cara lingual de un vecino
     // (una o dos alas); el conector por área (círculo) o por alto × ancho (elipse, como lo dan los fabricantes)
-    const [my, setMy] = useState({ pontico: 0, radio: '', espesor: '', cemento: '', fuenteAla: '', area: '', alto: '', ancho: '', fuenteCon: '' });
+    const [my, setMy] = useState({ pontico: 0, radio: '', espesor: '', cemento: '', fuenteAla: '', area: '', alto: '', ancho: '', fuenteCon: '', base: '', fuenteBase: '' });
     const [conectorPor, setConectorPor] = useState<'area' | 'alto_ancho'>('area');
     const [clicsAla, setClicsAla] = useState<[number, number, number][]>([]);
     /** Qué ala se está marcando (0 o 1), o null. */
@@ -129,6 +129,7 @@ export function PantallaEncerado() {
             ala: { radio_mm: n(my.radio), espesor_mm: n(my.espesor), cemento_mm: n(my.cemento), fuente: my.fuenteAla },
             conector: conectorPor === 'area' ? { area_mm2: n(my.area), fuente: my.fuenteCon }
                 : { alto_mm: n(my.alto), ancho_mm: n(my.ancho), fuente: my.fuenteCon },
+            base_encia: my.base.trim() ? { separacion_mm: n(my.base), fuente: my.fuenteBase } : null,
         });
         setOcupado(null);
         if (!r.ok) { setAviso([r.error]); return; }
@@ -205,6 +206,9 @@ export function PantallaEncerado() {
                                     </option>
                                 ))}
                             </select>
+                        )}
+                        {formas.find((f) => f.id === forma)?.credito && (
+                            <div id="encerado-forma-credito" className="text-muted text-[11px]">{formas.find((f) => f.id === forma)!.credito}</div>
                         )}
                         <label className="flex items-center gap-1.5">
                             <input id="encerado-simetria" type="checkbox" checked={simetria} onChange={(e) => setSimetria(e.target.checked)} />
@@ -420,7 +424,17 @@ export function PantallaEncerado() {
                         <input id="maryland-fuente-conector" value={my.fuenteCon} placeholder="Fuente del conector"
                                onChange={(e) => { setMy((m) => ({ ...m, fuenteCon: e.target.value })); setMaryland(null); }}
                                className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
-                        <button id="maryland-armar" disabled={!!ocupado || !clicsAla.length || !my.radio || !my.espesor || !my.cemento || (conectorPor === 'area' ? !my.area : !my.alto || !my.ancho) || !my.fuenteAla.trim() || !my.fuenteCon.trim()}
+                        <label className="flex items-center gap-2">
+                            <span className="flex-1">Base sobre el reborde (mm, opcional)<span className="block text-muted text-[11px]">negativa la comprime: el póntico ovoide; vacío, como quedó en el encerado</span></span>
+                            <input id="maryland-base" value={my.base} onChange={(e) => { setMy((m) => ({ ...m, base: e.target.value })); setMaryland(null); }}
+                                   className="w-16 h-7 rounded-md bg-app border border-line px-1.5 text-right" />
+                        </label>
+                        {my.base.trim() && (
+                            <input id="maryland-fuente-base" value={my.fuenteBase} placeholder="Fuente de la separación (literatura)"
+                                   onChange={(e) => { setMy((m) => ({ ...m, fuenteBase: e.target.value })); setMaryland(null); }}
+                                   className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
+                        )}
+                        <button id="maryland-armar" disabled={!!ocupado || !clicsAla.length || !my.radio || !my.espesor || !my.cemento || (conectorPor === 'area' ? !my.area : !my.alto || !my.ancho) || !my.fuenteAla.trim() || !my.fuenteCon.trim() || (!!my.base.trim() && !my.fuenteBase.trim())}
                                 onClick={() => void armarMaryland()}
                                 className="w-full h-8 rounded-md bg-acento text-white font-bold disabled:opacity-50">Armar el puente adhesivo</button>
                         {maryland && (
@@ -439,6 +453,9 @@ export function PantallaEncerado() {
                                 {maryland.medidas.alas.map((a, i) => (
                                     <div key={`b${i}`}>{maryland.medidas.alas.length > 1 ? `Ala ${i + 1}` : 'El ala'}: {a.se_ve_de_frente_mm2 > 0 ? `se ve de frente (${a.se_ve_de_frente_mm2.toFixed(1)} mm²)` : 'no se ve de frente'}</div>
                                 ))}
+                                {maryland.medidas.base_encia && maryland.medidas.base_encia.separacion_mediana_mm != null && (
+                                    <div id="maryland-base-medida">Base sobre el reborde: {mm(maryland.medidas.base_encia.separacion_mediana_mm)} (mediana; pedido {mm(maryland.medidas.base_encia.separacion_declarada_mm)}) · se mete hasta {mm(maryland.medidas.base_encia.penetracion_max_mm)}</div>
+                                )}
                                 <div>{maryland.medidas.cerrada ? 'Cerrada' : 'NO cerrada'} · {maryland.medidas.piezas === 1 ? 'una pieza' : `${maryland.medidas.piezas} piezas`} · {maryland.medidas.volumen_mm3.toFixed(0)} mm³</div>
                                 <a id="maryland-stl" href={archivoDelMotor(maryland.stl)} download className="text-acento font-bold">Descargar STL</a>
                                 <div className="text-muted text-[11px]">Medido por Motor/maryland.py.</div>

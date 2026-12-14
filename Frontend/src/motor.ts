@@ -565,7 +565,7 @@ export interface ProtesisMontaje {
 export interface ProtesisBase {
     aprueba: boolean; avisos: string[]; archivo: string; stl: { base: string; dientes: string; entera: string };
     estanca: boolean; volumen_mm3: number | null; espesor: { min_mm: number | null; mediana_mm: number | null; minimo_mm: number };
-    piezas: { fdi: number; encia_sobre_el_cuello_mm: number; sube_sobre_el_diente_mm: number; al_reborde_mm: number }[];
+    piezas: { fdi: number; encia_sobre_el_cuello_mm: number; sube_sobre_el_diente_mm: number; al_reborde_mm: number; eminencia_mm?: number | null }[];
     /** con el festoneado: cuánto sube cada papila sobre la línea de la encía y a qué altura se tocan los dientes */
     papilas: { entre: number[]; sube_mm: number; contacto_mm: number }[];
     post_dam: { largo_mm: number; profundidad_max_mm: number; entra_mm: { min: number; mediana: number; max: number } } | null;
@@ -597,7 +597,7 @@ export interface EnciaPuente {
     aprueba: boolean; avisos: string[]; archivo?: string; stl: { encia: string; dientes: string; entera: string };
     estanca: boolean; volumen_mm3: number | null;
     medido: {
-        piezas: { fdi: number; encia_sobre_el_cuello_mm: number; sube_sobre_el_diente_mm: number; al_reborde_mm: number }[];
+        piezas: { fdi: number; encia_sobre_el_cuello_mm: number; sube_sobre_el_diente_mm: number; al_reborde_mm: number; eminencia_mm?: number | null }[];
         separacion: { min_mm: number; mediana_mm: number; caras: number } | null;
         apoya_mm2: number; pedazos: number; troneras: number[][];
         /** con el festoneado: cuánto sube cada papila sobre la línea de la encía y a qué altura se tocan los dientes */
@@ -635,6 +635,9 @@ export interface Maryland {
                 conector_alto_mm: number | null; conector_ancho_mm: number | null; conector_largo_mm: number;
                 se_ve_de_frente_mm2: number }[];
         se_ve_de_frente_mm2?: number;
+        /** Si se pidió adaptar la base del póntico al reborde (ovoide si comprime): medida con `puente.base_sobre_encia`. */
+        base_encia?: { separacion_mediana_mm: number | null; separacion_p10_mm: number | null; penetracion_max_mm: number;
+                       adentro_pct: number; separacion_declarada_mm: number; vertices_base: number };
         volumen_mm3: number; cerrada: boolean; piezas: number;
     };
 }
@@ -711,7 +714,9 @@ export interface Biblioteca {
     convencion: string;
     coronas: { fdi: number; archivo: string; triangulos: number; error_mm: number }[];
     /** Las formas de la biblioteca (`biblioteca_coronas.instalar_formas`): la misma pieza con otro contorno. */
-    formas?: { id: string; nombre: string; carpeta: string; incisivo_11_mm: { mesiodistal: number; alto: number } }[];
+    formas?: { id: string; nombre: string; carpeta: string; incisivo_11_mm: { mesiodistal: number; alto: number };
+               /** A quién nombrar si la forma viene de una fuente con licencia que lo pide (CC BY). */
+               credito?: string }[];
 }
 
 /** Una pieza del plan de varias piezas (`plan_unidades`, `Motor/unidades.py`). */

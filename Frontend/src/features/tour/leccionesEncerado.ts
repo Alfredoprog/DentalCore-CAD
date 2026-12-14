@@ -176,6 +176,7 @@ export const LECCIONES_ENCERADO: PasoGuia<ProgresoEncerado>[] = [
             { texto: 'Tocá «Marcar dónde va el ala» y hacé UN clic sobre la cara de adentro (palatina arriba, lingual abajo) del diente vecino, a media altura. Girá la arcada para verla: desde adelante no se ve.' },
             { texto: 'Si el caso pide dos alas (un retenedor en cada vecino), tocá «Sumar un ala en el otro vecino» y hacé un clic en la cara de adentro del otro diente. Con un ala alcanza en la mayoría de los anteriores: duran más (ver «Un ala o dos»).' },
             { texto: 'Completá la extensión del ala (cuánto se aleja del clic), su espesor y el cemento, y el conector por área o por alto × ancho, como lo dé la fuente. Cada uno con su fuente: el fabricante del material o la literatura. Sin fuente no se arma.' },
+            { texto: 'Si querés la base del póntico sobre el reborde, escribí a qué distancia (negativa la comprime: el póntico ovoide, sobre un reborde que se preparó para recibirlo) y su fuente. Vacío, queda como en el encerado.' },
             { texto: 'Tocá «Armar el puente adhesivo» (medio minuto).', hecho: (p) => p.maryland },
             { texto: 'Leé lo medido: la superficie de adhesión, el espesor del ala, el cemento real, la sección más angosta del conector y si es una sola pieza cerrada.', hecho: (p) => p.marylandAprueba },
             { texto: 'Bajá el STL.' },
@@ -188,6 +189,7 @@ export const LECCIONES_ENCERADO: PasoGuia<ProgresoEncerado>[] = [
         ],
         conceptos: [
             { termino: 'Puente adhesivo (Maryland)', def: 'Prótesis fija que reemplaza un diente pegándose con alas al esmalte de los vecinos, sin coronas.' },
+            { termino: 'Póntico ovoide', def: 'La base redondeada que se mete un poco en el reborde y simula que el diente sale de la encía. El programa mueve sólo la base (lo de arriba y los contactos no) y mide a qué distancia quedó.' },
             { termino: 'Un ala o dos', def: 'Con un ala sola (el póntico colgado de un vecino) el puente dura más que con dos: a 10 años sobrevivió el 94,4 % contra el 73,9 %; con dos alas se fracturaban los conectores (Kern y Sasse, 2011; ver el manual).' },
             { termino: 'Póntico', def: 'El diente artificial que ocupa el lugar del que falta.' },
             { termino: 'Conector', def: 'La unión entre el ala y el póntico. Es la parte que más se carga: su sección mínima la da el material, como área (mm²) o como alto × ancho (por ejemplo 3 × 2 mm en zirconia). El alto va en sentido ocluso-gingival.' },

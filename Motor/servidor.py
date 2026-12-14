@@ -3412,7 +3412,9 @@ def _telescopica(estado, a):
 def _maryland(estado, a):
     """`malla` (la arcada del encerado), `pontico` (el FDI de una pieza del encerado: ésa es el póntico), `clic` (un punto
     sobre la cara lingual o palatina del vecino, o una lista de dos: una ala en cada vecino), `ala` {radio_mm, espesor_mm,
-    cemento_mm, fuente} y `conector` {area_mm2, fuente} o {alto_mm, ancho_mm, fuente} (sección elíptica). Escribe `maryland_<malla>_<fdi>.stl` y `.drc` y devuelve lo medido: área de adhesión, espesor
+    cemento_mm, fuente} y `conector` {area_mm2, fuente} o {alto_mm, ancho_mm, fuente} (sección elíptica); `base_encia`
+    {separacion_mm, fuente} opcional: antes de armar, la base del póntico se lleva a esa distancia del reborde (negativa =
+    lo comprime: el póntico ovoide), con `puente.adaptar_base`, y se mide con `puente.base_sobre_encia`. Escribe `maryland_<malla>_<fdi>.stl` y `.drc` y devuelve lo medido: área de adhesión, espesor
     del ala, cemento real, la sección más chica del conector, si es una pieza cerrada."""
     from exportar_draco import codificar
     from exportar_stl import escribir_stl
@@ -3426,7 +3428,25 @@ def _maryland(estado, a):
         q = piezas[fdi]
         al, co = a["ala"], a["conector"]
         V, F = (np.asarray(x) for x in estado["mallas"][nombre])
-        r = disenar(V, F, a["clic"], (np.asarray(q["V"], float), np.asarray(q["F"])),
+        Vq, Fq = np.asarray(q["V"], float), np.asarray(q["F"])
+        base_med, base_av = None, []
+        if a.get("base_encia"):
+            from puente import adaptar_base, base_sobre_encia
+            be = a["base_encia"]
+            fb = str(be.get("fuente") or "").strip()
+            if not fb or "supuest" in fb.lower():
+                return {"aprueba": False, "avisos": ["falta la fuente de la separación de la base sobre la encía (sin ella no se adapta)."]}
+            sep = float(be["separacion_mm"])
+            if not -1.5 <= sep <= 1.5:
+                return {"aprueba": False, "avisos": ["la separación de la base va de −1,5 (comprime: ovoide) a 1,5 mm."]}
+            if q.get("marco") is None:
+                return {"aprueba": False, "avisos": ["el póntico no tiene marco (vestibular, mesial, oclusal): volver a colocarlo."]}
+            Mq = np.asarray(q["marco"], float)
+            ejeq, cq = Mq[:, 2] / np.linalg.norm(Mq[:, 2]), Vq.mean(0)
+            hueco = float(np.ptp(Vq @ (Mq[:, 1] / np.linalg.norm(Mq[:, 1]))))
+            Vq = adaptar_base(Vq, Fq, V, F, ejeq, cq, hueco, sep)
+            base_med, base_av = base_sobre_encia(Vq, Fq, V, F, ejeq, cq, hueco, sep)
+        r = disenar(V, F, a["clic"], (Vq, Fq),
                     Ala(float(al["radio_mm"]), float(al["espesor_mm"]), float(al["cemento_mm"]), str(al.get("fuente", ""))),
                     Conector(None if co.get("area_mm2") is None else float(co["area_mm2"]), str(co.get("fuente", "")),
                              alto_mm=None if co.get("alto_mm") is None else float(co["alto_mm"]),
@@ -3442,8 +3462,11 @@ def _maryland(estado, a):
         fh.write(escribir_stl(r["V"], r["F"], base))
     with open(os.path.join(estado["salida"], base + ".drc"), "wb") as fh:
         fh.write(codificar(r["V"], r["F"], tolerancia_mm=0.01).datos)
-    return {"aprueba": r["aprueba"], "avisos": r["avisos"], "stl": base + ".stl", "archivo": base + ".drc",
-            "medidas": r["medidas"], "procedencia": {"modulo": "Motor/maryland.py disenar"}}
+    if base_med is not None:
+        r["medidas"]["base_encia"] = base_med
+    return {"aprueba": r["aprueba"] and not base_av, "avisos": r["avisos"] + base_av, "stl": base + ".stl",
+            "archivo": base + ".drc", "medidas": r["medidas"],
+            "procedencia": {"modulo": "Motor/maryland.py disenar" + (" + puente.adaptar_base" if base_med is not None else "")}}
 
 
 @operacion("encerado", "el encerado diagnóstico: dientes de biblioteca en un clic, movidos a mano, con simetría bilateral y en cadena; medido — encerado")
@@ -3773,7 +3796,7 @@ def _protesis_base(estado, a):
         c = a["cotas"]
         cotas = pt.CotasBase(float(c["espesor_mm"]), float(c["espesor_minimo_mm"]), float(c["alivio_mm"]),
                              float(c["encia_cervical_mm"]), str(c.get("fuente", "")),
-                             papila_mm=float(c.get("papila_mm") or 0.0))
+                             papila_mm=float(c.get("papila_mm") or 0.0), eminencia_mm=float(c.get("eminencia_mm") or 0.0))
         normal = (estado.get("protesis", {}).get(nombre) or {}).get("plano_normal")
         pd = a.get("post_dam")
         if pd:
@@ -4068,7 +4091,7 @@ def _encia_puente(estado, a):
         eje = np.asarray(a["eje"], float)
         c = a["cotas"]
         cotas = ep.CotasEncia(float(c["cubre_mm"]), float(c["separacion_mm"]), str(c.get("fuente", "")),
-                              papila_mm=float(c.get("papila_mm") or 0.0))
+                              papila_mm=float(c.get("papila_mm") or 0.0), eminencia_mm=float(c.get("eminencia_mm") or 0.0))
         r = ep.disenar(V, F, eje / np.linalg.norm(eje), piezas, cotas, paso_mm=float(a.get("paso_mm", 0.2)))
     except KeyError as e:
         return {"aprueba": False, "avisos": [f"faltan datos de la encía (eje y cotas): {e}"]}

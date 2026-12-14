@@ -249,6 +249,62 @@ def base_sobre_encia(V: np.ndarray, F: np.ndarray, encia_v: np.ndarray, encia_f:
     return med, avisos
 
 
+def adaptar_base(V: np.ndarray, F: np.ndarray, encia_v: np.ndarray, encia_f: np.ndarray, eje, centro, hueco_mm: float,
+                 separacion_mm: float, banda_mm: float = 2.0, margen_vecino_mm: float = 1.5, vueltas: int = 20) -> np.ndarray:
+    """La base del póntico llevada a `separacion_mm` de la encía (negativo = la comprime: el póntico ovoide, que se mete
+    en el reborde preparado). La base es la misma que mide `base_sobre_encia` (lejos de los vecinos, mirando a la encía);
+    cada vértice se mueve a lo largo del eje lo que le falta según su distancia con signo a la encía (el signo, por la
+    normal del triángulo más cercano: la encía mira hacia la boca), en varias vueltas (en un reborde inclinado la distancia no es vertical). Lo demás se mueve con la base y se desvanece: hacia
+    oclusal en `banda_mm` y hacia los vecinos en `margen_vecino_mm` (el contacto y la cara oclusal no se tocan).
+    Devuelve los vértices nuevos (las caras no cambian)."""
+    from scipy.spatial import cKDTree
+
+    V = np.asarray(V, float).copy()
+    F = np.asarray(F, np.int64)
+    eje = np.asarray(eje, float) / np.linalg.norm(eje)
+    m = trimesh.Trimesh(V, F, process=False)
+    P = V - np.asarray(centro, float)
+    lat = np.linalg.norm(P - np.outer(P @ eje, eje), axis=1)
+    base = (lat < hueco_mm / 2 - margen_vecino_mm) & (m.vertex_normals @ eje < -0.2)
+    if not base.any():
+        raise ValueError("no se encontró la base del póntico mirando a la encía: ¿el eje está al revés?")
+    h = V @ eje
+    plano = np.linalg.svd(np.eye(3) - np.outer(eje, eje))[0][:, :2]
+    ib = np.flatnonzero(base)
+    arbol = cKDTree(V[ib] @ plano)
+    banda = h <= h[ib].max() + banda_mm
+    k = min(8, len(ib))
+    dd, jj = arbol.query(V[banda] @ plano, k=k)
+    dd, jj = np.atleast_2d(dd), np.atleast_2d(jj)
+    peso = 1.0 / np.maximum(dd, 0.05) ** 2
+    peso /= peso.sum(1, keepdims=True)
+    # cuánto sigue a la base: 1 en la base, 0 a `banda_mm` por encima de su base más cercana y junto a los vecinos
+    sobre = h[banda] - (h[ib][jj] * peso).sum(1)
+    w = np.clip(1 - sobre / banda_mm, 0, 1)
+    wl = np.clip((hueco_mm / 2 - lat[banda]) / margen_vecino_mm, 0, 1)
+    w = w * w * (3 - 2 * w) * (wl * wl * (3 - 2 * wl))
+    w[np.isin(np.flatnonzero(banda), ib)] = 1.0
+    encia = trimesh.Trimesh(np.asarray(encia_v, float), np.asarray(encia_f), process=False)
+    V0 = V.copy()
+    en_banda = np.flatnonzero(banda)
+    propia = np.searchsorted(ib, en_banda)
+    es_base = np.isin(en_banda, ib)
+    delta = np.zeros(len(ib))
+    for _ in range(vueltas):
+        q, d, tri = mas_cercano(encia, V[ib])
+        nt = encia.face_normals[tri]
+        d = d * np.sign(np.einsum("ij,ij->i", V[ib] - q, nt) + 1e-12)   # < 0: adentro
+        falta = d - separacion_mm                     # > 0: está lejos, hay que bajarla
+        if np.abs(falta).max() < 0.01:
+            break
+        # moverse a lo largo del eje cambia la distancia en |n·eje| (en la vertiente, poco): el paso lo compensa, con tope
+        delta += np.clip(falta / np.maximum(np.abs(nt @ eje), 0.3), -1.0, 1.0)
+        mueve = (delta[jj] * peso).sum(1)
+        mueve[es_base] = delta[propia[es_base]]
+        V[banda] = V0[banda] - eje * (w * mueve)[:, None]
+    return V
+
+
 def espesor_del_puente(V: np.ndarray, pilares: list, espesor_minimo_mm: float, rampa_mm: float, oclusal=None,
                        incremento_oclusal_mm: float = 0.0, nombres=None) -> tuple[dict, list]:
     """El espesor del puente FUSIONADO: de cada vértice de su cara externa al intradós más cercano de cualquier pilar.

@@ -2016,6 +2016,9 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                     ))}
                                 </select>
                             )}
+                            {biblioteca?.formas?.find((f) => f.id === forma)?.credito && (
+                                <span id="corona-forma-credito" className="text-[10.5px] text-muted">{biblioteca.formas.find((f) => f.id === forma)!.credito}</span>
+                            )}
                             {biblioteca && !biblioteca.coronas.length && (
                                 <span className="text-[11px] text-aviso" title="Copiá las coronas (corona_<FDI>.drc + coronas.json) en la carpeta «coronas» de la instalación, o usá la versión de desarrollo con tu biblioteca.">
                                     Esta instalación no trae biblioteca de coronas

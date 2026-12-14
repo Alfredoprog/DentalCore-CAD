@@ -291,5 +291,24 @@ else:
     ok(signo[cerca].min() >= 0.05 - 0.04, "real, dos alas: nada dentro del 11 ni del 13 + cemento",
        f"lo más adentro: {signo[cerca].min():.3f} mm sobre {cerca.sum()} puntos")
 
+    # el póntico ovoide: la misma pieza con la base llevada 0,3 mm adentro del reborde antes de armar (y la contraprueba a
+    # +0,5, separada). Medida con la misma medida del puente; y lo de arriba del póntico (el borde incisal) no se mueve
+    z_borde = float((np.asarray(q["V"]) @ zo).max())
+    for sep in (-0.3, 0.5):
+        r4 = op("maryland", malla=malla, pontico=12, clic=[clic.tolist(), clic13b.tolist()],
+                ala={"radio_mm": 3.0, "espesor_mm": 0.7, "cemento_mm": 0.05, "fuente": BANCO},
+                conector={"alto_mm": 3.0, "ancho_mm": 2.0, "fuente": BANCO},
+                base_encia={"separacion_mm": sep, "fuente": BANCO})
+        be = r4.get("medidas", {}).get("base_encia", {})
+        R4 = trimesh.load(os.path.join(salida, r4["stl"]))
+        ok(be and abs(be["separacion_mediana_mm"] - sep) < 0.06 and r4["aprueba"] and r4["medidas"]["piezas"] == 1
+           and abs(float((R4.vertices @ zo).max()) - z_borde) < 0.05,
+           f"real, base a {sep:+} mm del reborde: mediana como lo pedido, una pieza, el borde incisal no se movió",
+           f"{ {k: round(v, 3) for k, v in be.items() if isinstance(v, float)} } · {r4['avisos']}")
+    rx = op("maryland", malla=malla, pontico=12, clic=clic.tolist(),
+            ala={"radio_mm": 3.0, "espesor_mm": 0.7, "cemento_mm": 0.05, "fuente": BANCO},
+            conector={"area_mm2": 6.0, "fuente": BANCO}, base_encia={"separacion_mm": -0.3, "fuente": "supuesto"})
+    ok(not rx["aprueba"] and "fuente" in rx["avisos"][0], "real: la base sin fuente publicada no se adapta", rx["avisos"][0][:60])
+
 print(f"\n{'TODO OK' if not fallos else f'{fallos} FALLA(S)'}")
 sys.exit(1 if fallos else 0)
