@@ -1818,3 +1818,71 @@ pub fn respetar_fijos(posiciones: &mut [Vec3], antes: &[Vec3], peso: &[f32]) -> 
     }
     cambio
 }
+
+/// PINTAR Y TIRAR (14/12), los pesos: 1 en lo pintado como «se mueve», 0 en lo pintado como «quieto» y en el
+/// intradós, y en el medio una BANDA ELÁSTICA de `banda_mm` alrededor de lo que se mueve (1 − smoothstep(0, banda, d), d
+/// la distancia al vértice móvil más cercano). Lo que está a menos de `margen_mm` de la curva del margen tampoco se mueve
+/// (sube suave de 0 en la curva a 1 a esa distancia), como en mover y zonas. Sólo geometría: banda y margen son de la
+/// herramienta, no cotas clínicas.
+pub fn pesos_tirar(mesh: &TriMeshData, movil: &[bool], quieto: &[bool], banda_mm: f32, curva: &[Vec3], margen_mm: f32) -> Vec<f32> {
+    let n = mesh.positions.len();
+    let has_ext = mesh.is_external.len() == n;
+    let mut w = vec![0.0f32; n];
+    let pts: Vec<Vec3> = (0..n).filter(|&i| movil.get(i).copied().unwrap_or(false)).map(|i| mesh.positions[i]).collect();
+    if pts.is_empty() {
+        return w;
+    }
+    let grilla = PointSpatialGrid::from_points(&pts, banda_mm.max(0.25));
+    let g_curva = if curva.is_empty() || margen_mm <= 0.0 { None } else { Some(PointSpatialGrid::from_points(curva, margen_mm.max(0.25))) };
+    for i in 0..n {
+        if (has_ext && !mesh.is_external[i]) || quieto.get(i).copied().unwrap_or(false) {
+            continue;
+        }
+        let p = mesh.positions[i];
+        let base = if movil.get(i).copied().unwrap_or(false) {
+            1.0
+        } else if banda_mm > 0.0 {
+            match grilla.nearest_within(p, banda_mm) {
+                Some((d, _)) => 1.0 - smoothstep(0.0, banda_mm, d),
+                None => 0.0,
+            }
+        } else {
+            0.0
+        };
+        if base <= 0.0 {
+            continue;
+        }
+        let m = match &g_curva {
+            Some(g) => g.nearest_within(p, margen_mm).map_or(1.0, |(d, _)| smoothstep(0.0, margen_mm, d)),
+            None => 1.0,
+        };
+        w[i] = base * m;
+    }
+    w
+}
+
+/// Lo que se acercó al intradós por debajo del espesor mínimo (o de lo que ya tenía, si era menos: la rampa junto al
+/// margen) vuelve a esa distancia, alejándose del intradós. `base`: la cáscara antes del cambio. Devuelve cuántos frenó.
+pub fn frenar_espesor(base: &TriMeshData, m: &mut TriMeshData, espesor_min: f32) -> u32 {
+    let intra = collect_intaglio_pts(base);
+    let mut frenados = 0u32;
+    if intra.is_empty() || m.is_external.len() != m.positions.len() {
+        return 0;
+    }
+    let grilla = PointSpatialGrid::from_points(&intra, 0.65);
+    for i in 0..m.positions.len() {
+        if !m.is_external[i] || m.positions[i] == base.positions[i] {
+            continue;
+        }
+        let piso = espesor_min.min(grilla.nearest(base.positions[i]).0);
+        let (d, q) = grilla.nearest(m.positions[i]);
+        if d < piso {
+            let dir = (m.positions[i] - q).normalize_or_zero();
+            if dir.length_squared() > 1e-6 {
+                m.positions[i] = q + dir * piso;
+                frenados += 1;
+            }
+        }
+    }
+    frenados
+}

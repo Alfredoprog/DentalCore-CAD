@@ -10,9 +10,15 @@
 //!    sube.
 //! 3. RELLENAR en la losa con un hoyuelo gaussiano de 0,6 mm (σ 0,5): sube el fondo hasta el plano del borde sano sin
 //!    pasarlo.
+//! 4. PINTAR Y TIRAR en la losa plana: pintado «se mueve» el disco r ≤ 1, banda elástica de 1 mm, tirón de +0,5 en z.
+//!    El disco sube 0,5 exacto; a 1,5 mm (mitad de la banda) sube 0,25 (1 − smoothstep(0, 1, 0,5) = 0,5); desde 2 mm
+//!    no se mueve. Un vértice pintado «quieto» dentro de la banda no se mueve. Con una curva de margen que pasa por el
+//!    centro (margen 1 mm), lo que está sobre ella no se mueve.
+//! 5. EL TOPE DEL ESPESOR (`frenar_espesor`), con una cáscara analítica: dos losas paralelas, la de abajo intradós (z = 0)
+//!    y la de arriba externa (z = 1); bajar la de arriba 0,8 la deja a 0,2, y con mínimo 0,5 vuelve a 0,5 exacto.
 //! `cargo run --release --example esculpir_herramientas_analitica`
 use dentalcore_cad_geometria::geometry::mesh::TriMeshData;
-use dentalcore_cad_geometria::geometry::sculpt::{pesos_fijos, puntos_para_fijar, respetar_fijos, CrownSculptor, SculptMode};
+use dentalcore_cad_geometria::geometry::sculpt::{frenar_espesor, pesos_fijos, pesos_tirar, puntos_para_fijar, respetar_fijos, CrownSculptor, SculptMode};
 use glam::Vec3;
 use std::f32::consts::PI;
 
@@ -188,6 +194,50 @@ fn main() {
     let tope = r.positions.iter().map(|p| p.z).fold(f32::MIN, f32::max);
     ok(fondo > -0.1, "rellenar: el fondo del hoyuelo de 0,6 mm sube al plano del borde sano", format!("fondo {fondo:.3}"));
     ok(tope < 0.02, "rellenar: nada pasa el plano del borde", format!("lo más alto {tope:.4}"));
+
+    // ══ 4. PINTAR Y TIRAR ══
+    let n = plano.positions.len();
+    let movil: Vec<bool> = plano.positions.iter().map(|p| p.x.hypot(p.y) <= 1.0 + 1e-4).collect();
+    let mut quieto = vec![false; n];
+    let iq = plano.positions.iter().enumerate().filter(|(_, p)| (p.x - 1.5).abs() < 0.026 && p.y.abs() < 0.026).map(|(i, _)| i).next().unwrap();
+    let w = pesos_tirar(&plano, &movil, &quieto, 1.0, &[], 0.0);
+    let tirado = |w: &[f32]| -> Vec<Vec3> { plano.positions.iter().zip(w).map(|(p, &x)| *p + Vec3::Z * 0.5 * x).collect() };
+    let t = tirado(&w);
+    let alto_en = |t: &[Vec3], d: f32| { let v: Vec<f32> = plano.positions.iter().zip(t).filter(|(p, _)| (p.x.hypot(p.y) - d).abs() < 0.026).map(|(_, q)| q.z).collect(); (v.iter().cloned().fold(f32::MAX, f32::min), v.iter().cloned().fold(f32::MIN, f32::max)) };
+    let (a0, a1) = alto_en(&t, 0.5);
+    let (b0, b1) = alto_en(&t, 1.5);
+    let lejos = plano.positions.iter().zip(&t).filter(|(p, _)| p.x.hypot(p.y) >= 2.0).map(|(_, q)| q.z.abs()).fold(0.0f32, f32::max);
+    ok((a0 - 0.5).abs() < 1e-6 && (a1 - 0.5).abs() < 1e-6, "tirar: lo pintado sube 0,5 exacto", format!("{a0:.4}–{a1:.4}"));
+    // el anillo medido va de 1,474 a 1,526 y el borde del disco pintado cae en la grilla (hasta 0,036 adentro): con la
+    // pendiente de smoothstep en el medio (1,5), ±0,5·1,5·(0,026 + 0,036) = ±0,047
+    ok((b0 - 0.25).abs() < 0.05 && (b1 - 0.25).abs() < 0.05, "tirar: a mitad de la banda (1,5 mm) sube 0,25 (±0,047 de la grilla)", format!("{b0:.4}–{b1:.4}"));
+    ok(lejos < 1e-6, "tirar: desde 2 mm no se mueve nada", format!("{lejos:.2e}"));
+    quieto[iq] = true;
+    let wq = pesos_tirar(&plano, &movil, &quieto, 1.0, &[], 0.0);
+    ok(wq[iq] == 0.0 && w[iq] > 0.4, "tirar: un vértice pintado «quieto» en la banda no se mueve", format!("peso {} (sin pintarlo {:.3})", wq[iq], w[iq]));
+    let curva: Vec<Vec3> = (0..161).map(|k| Vec3::new(-4.0 + 0.05 * k as f32, 0.0, 0.0)).collect();   // sobre los vértices
+    let wc = pesos_tirar(&plano, &movil, &vec![false; n], 1.0, &curva, 1.0);
+    let sobre = plano.positions.iter().zip(&wc).filter(|(p, _)| p.y.abs() < 1e-4).map(|(_, &x)| x).fold(0.0f32, f32::max);
+    let medio = plano.positions.iter().zip(&wc).filter(|(p, _)| (p.y.abs() - 0.5).abs() < 0.026 && p.x.abs() < 0.1).map(|(_, &x)| x).fold(0.0f32, f32::max);
+    ok(sobre == 0.0 && (medio - 0.5).abs() < 0.08, "tirar: sobre la curva del margen no se mueve, a 0,5 mm de ella la mitad",
+       format!("sobre {sobre} · a 0,5 mm {medio:.3}"));
+
+    // ══ 5. EL TOPE DEL ESPESOR ══
+    let mut cascara = losa(|_, _| 0.0);
+    let k = cascara.positions.len();
+    let arriba: Vec<Vec3> = cascara.positions.iter().map(|p| *p + Vec3::Z).collect();
+    cascara.positions.extend(arriba);
+    let tri: Vec<[u32; 3]> = cascara.indices.iter().map(|t| [t[0] + k as u32, t[2] + k as u32, t[1] + k as u32]).collect();
+    cascara.indices.extend(tri);
+    cascara.is_external = (0..2 * k).map(|i| i >= k).collect();
+    cascara.compute_normals();
+    let mut baja = cascara.clone();
+    for i in k..2 * k { if baja.positions[i].x.hypot(baja.positions[i].y) < 1.0 { baja.positions[i].z -= 0.8; } }
+    let fr = frenar_espesor(&cascara, &mut baja, 0.5);
+    let zc = baja.positions[k..].iter().filter(|p| p.x.hypot(p.y) < 0.5).map(|p| p.z).fold(f32::MAX, f32::min);
+    let intra_mov = (0..k).map(|i| baja.positions[i].distance(cascara.positions[i])).fold(0.0f32, f32::max);
+    ok((zc - 0.5).abs() < 1e-4 && fr > 0 && intra_mov == 0.0, "el tope: bajar 0,8 la cara de 1 mm vuelve a 0,5 (el mínimo), sin tocar el intradós",
+       format!("z {zc:.4} · frenó {fr} · intradós {intra_mov}"));
 
     println!("{}", if fallos == 0 { "TODO OK".to_string() } else { format!("{} FALLAS", fallos) });
     std::process::exit(if fallos == 0 { 0 } else { 1 });

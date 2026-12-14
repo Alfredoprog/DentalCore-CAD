@@ -8,7 +8,7 @@
 //! lo muestra, igual que las negativas del Motor en Python.
 use crate::geometry::connector::perforate_implant_screw_channel_watertight;
 use crate::geometry::smart_tools::SmartToolsEngine;
-use crate::geometry::sculpt::{collect_intaglio_pts, pesos_fijos, puntos_para_fijar, respetar_fijos, CrownSculptor, MorphSession, PointSpatialGrid, SculptMode, SculptStrokeCache};
+use crate::geometry::sculpt::{frenar_espesor, pesos_fijos, pesos_tirar, puntos_para_fijar, respetar_fijos, CrownSculptor, MorphSession, PointSpatialGrid, SculptMode, SculptStrokeCache};
 use wasm_bindgen::prelude::*;
 
 use crate::core::library_manager::{ToothLibraryManager, ALL_FDI_TEETH};
@@ -451,6 +451,13 @@ pub struct Esculpidor {
     base_zonas: Option<TriMeshData>,
     /// Lo deshecho, para rehacerlo; un trazo nuevo lo vacía.
     rehechos: Vec<Vec<Vec3>>,
+    /// PINTAR Y TIRAR: lo pintado como «se mueve» y como «quieto», el ancho de la banda elástica, los pesos que salen de
+    /// ahí y la cáscara al tomar (tirar es absoluto desde ahí).
+    movil: Vec<bool>,
+    quieto: Vec<bool>,
+    banda_mm: f32,
+    pesos_tirar: Vec<f32>,
+    base_tirar: Option<TriMeshData>,
     /// Cuánto queda fijo cada vértice (0 libre, 1 fijo): las puntas de las cúspides y el ecuador, si se pidieron.
     fijo: Vec<f32>,
     /// La cáscara al tomar con el morph (el morph arrastra desde ahí), para devolver lo fijo a su lugar.
@@ -471,7 +478,8 @@ impl Esculpidor {
         let s = s.con(s.malla.clone());
         let cache = CrownSculptor::prepare_sculpt_cache(&s.malla);
         Esculpidor { s, cache, morph: None, historia: Vec::new(), base_transformacion: None, base_zonas: None,
-                     rehechos: Vec::new(), fijo: Vec::new(), base_morph: None }
+                     rehechos: Vec::new(), fijo: Vec::new(), base_morph: None,
+                     movil: Vec::new(), quieto: Vec::new(), banda_mm: 1.5, pesos_tirar: Vec::new(), base_tirar: None }
     }
 
     #[wasm_bindgen(getter)] pub fn posiciones(&self) -> Vec<f32> { plano(&self.s.malla.positions) }
@@ -525,13 +533,83 @@ impl Esculpidor {
         plano(&pts)
     }
 
+    /// PINTAR para tirar: marca los vértices externos a menos de `radio_mm` de (x, y, z) como `tipo` 1 «se mueve», 0
+    /// «quieto» o 2 «borrar» (ni una cosa ni la otra), y recalcula los pesos con la banda elástica. Devuelve cuántos
+    /// vértices se mueven del todo.
+    pub fn pintar(&mut self, x: f32, y: f32, z: f32, radio_mm: f32, tipo: u8) -> Result<usize, JsError> {
+        if !(0.2..=6.0).contains(&radio_mm) || tipo > 2 { return Err(JsError::new("Pintar: radio 0,2–6 mm; tipo 0 quieto, 1 se mueve, 2 borrar.")); }
+        let n = self.s.malla.positions.len();
+        if self.movil.len() != n { self.movil = vec![false; n]; self.quieto = vec![false; n]; }
+        let c = Vec3::new(x, y, z);
+        let ext = self.s.malla.is_external.len() == n;
+        for i in 0..n {
+            if (ext && !self.s.malla.is_external[i]) || self.s.malla.positions[i].distance(c) > radio_mm { continue; }
+            self.movil[i] = tipo == 1;
+            self.quieto[i] = tipo == 0;
+        }
+        self.recalcular_tirar();
+        Ok(self.movil.iter().filter(|&&m| m).count())
+    }
+
+    /// El ancho de la banda elástica alrededor de lo que se mueve (0–5 mm).
+    pub fn banda(&mut self, mm: f32) -> Result<(), JsError> {
+        if !(0.0..=5.0).contains(&mm) { return Err(JsError::new("Banda elástica entre 0 y 5 mm.")); }
+        self.banda_mm = mm;
+        self.recalcular_tirar();
+        Ok(())
+    }
+
+    /// Borra todo lo pintado.
+    pub fn limpiar_pintura(&mut self) { self.movil.clear(); self.quieto.clear(); self.pesos_tirar.clear(); self.base_tirar = None; }
+
+    /// Cuánto se mueve cada vértice al tirar (0 a 1), para pintarlo; vacío si no hay nada pintado.
+    #[wasm_bindgen(getter)] pub fn pesos_tirar(&self) -> Vec<f32> { self.pesos_tirar.clone() }
+    /// Lo pintado como quieto (1) o no (0), para pintarlo.
+    #[wasm_bindgen(getter)] pub fn pintado_quieto(&self) -> Vec<u8> { self.quieto.iter().map(|&q| q as u8).collect() }
+
+    /// TIRAR de lo pintado: desplazamiento (dx, dy, dz) en mm desde donde se tomó (absoluto; ±3 mm), cada vértice por su
+    /// peso. `normal`: sólo a lo largo de la normal media de lo que se mueve. Nada baja del espesor mínimo (`frenar_espesor`)
+    /// y lo fijo (`fijar`) no se mueve. Devuelve cuántos puntos frenó el espesor.
+    pub fn tirar(&mut self, dx: f32, dy: f32, dz: f32, normal: bool) -> Result<u32, JsError> {
+        if [dx, dy, dz].iter().any(|v| v.abs() > 3.0) { return Err(JsError::new("Tirar hasta ±3 mm por vez.")); }
+        if self.pesos_tirar.iter().all(|&w| w <= 0.0) { return Err(JsError::new("Pintá primero lo que se mueve.")); }
+        self.base_transformacion = None; self.base_zonas = None;
+        if self.base_tirar.is_none() {
+            self.empezar_trazo();
+            self.base_tirar = Some(self.s.malla.clone());
+        }
+        let base = self.base_tirar.as_ref().unwrap();
+        let mut d = Vec3::new(dx, dy, dz);
+        if normal {
+            let mut nm = Vec3::ZERO;
+            for (i, &w) in self.pesos_tirar.iter().enumerate() { if w >= 1.0 { nm += base.normals[i]; } }
+            let nm = nm.normalize_or_zero();
+            d = nm * d.dot(nm);
+        }
+        let mut m = base.clone();
+        for (i, &w) in self.pesos_tirar.iter().enumerate() { if w > 0.0 { m.positions[i] += d * w; } }
+        let frenados = frenar_espesor(base, &mut m, self.s.espesor_min);
+        let antes = base.positions.clone();
+        self.s.malla = m;
+        if !self.fijo.is_empty() { respetar_fijos(&mut self.s.malla.positions, &antes, &self.fijo); }
+        self.s.malla.compute_normals();
+        Ok(frenados)
+    }
+
+    /// Suelta lo que se tiraba: el próximo tirón empieza desde acá.
+    pub fn soltar_tirar(&mut self) { self.base_tirar = None; }
+
+    fn recalcular_tirar(&mut self) {
+        self.pesos_tirar = pesos_tirar(&self.s.malla, &self.movil, &self.quieto, self.banda_mm, &self.s.curva, 1.0);
+    }
+
     /// Rehace lo último deshecho. Devuelve false si no había nada.
     pub fn rehacer(&mut self) -> bool {
         match self.rehechos.pop() {
             Some(p) => {
                 self.historia.push(std::mem::replace(&mut self.s.malla.positions, p));
                 self.s.malla.compute_normals();
-                self.morph = None; self.base_transformacion = None; self.base_zonas = None;
+                self.morph = None; self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None;
                 true
             }
             None => false,
@@ -566,7 +644,7 @@ impl Esculpidor {
         match self.historia.pop() {
             Some(p) => {
                 self.rehechos.push(std::mem::replace(&mut self.s.malla.positions, p));
-                self.s.malla.compute_normals(); self.morph = None; self.base_transformacion = None; self.base_zonas = None; true
+                self.s.malla.compute_normals(); self.morph = None; self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None; true
             }
             None => false,
         }
@@ -582,7 +660,7 @@ impl Esculpidor {
             || [sx, sy, sz].iter().any(|v| !(0.8..=1.2).contains(v)) {
             return Err(JsError::new("Mover ±2 mm, girar ±20°, escalar entre 0,8 y 1,2."));
         }
-        self.base_zonas = None;
+        self.base_zonas = None; self.base_tirar = None;
         if self.base_transformacion.is_none() {
             self.empezar_trazo();
             self.base_transformacion = Some(self.s.malla.clone());
@@ -607,28 +685,15 @@ impl Esculpidor {
         if cuspides_mm.abs() > 1.5 || fosa_mm.abs() > 1.2 || ecuador_mm.abs() > 1.2 {
             return Err(JsError::new("Cúspides ±1,5 mm; fosa y ecuador ±1,2 mm."));
         }
-        self.base_transformacion = None;
+        self.base_transformacion = None; self.base_tirar = None;
         if self.base_zonas.is_none() {
             self.empezar_trazo();
             self.base_zonas = Some(self.s.malla.clone());
         }
         let base = self.base_zonas.as_ref().unwrap();
         let mut m = CrownSculptor::apply_regional_morphing(base, &self.s.curva, self.s.eje_insercion, cuspides_mm, fosa_mm, ecuador_mm);
-        let intra = collect_intaglio_pts(base);
-        let mut frenados = 0u32;
-        if !intra.is_empty() && m.is_external.len() == m.positions.len() {
-            let grilla = PointSpatialGrid::from_points(&intra, 0.65);
-            for i in 0..m.positions.len() {
-                if !m.is_external[i] { continue; }
-                let piso = self.s.espesor_min.min(grilla.nearest(base.positions[i]).0);
-                let (d, q) = grilla.nearest(m.positions[i]);
-                if d < piso {
-                    let dir = (m.positions[i] - q).normalize_or_zero();
-                    if dir.length_squared() > 1e-6 { m.positions[i] = q + dir * piso; frenados += 1; }
-                }
-            }
-            m.compute_normals();
-        }
+        let frenados = frenar_espesor(base, &mut m, self.s.espesor_min);
+        if frenados > 0 { m.compute_normals(); }
         self.s.malla = m;
         Ok(frenados)
     }

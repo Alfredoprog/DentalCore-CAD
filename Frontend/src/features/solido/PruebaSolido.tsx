@@ -253,6 +253,37 @@ export const PruebaSolido: React.FC = () => {
             e.deshacer();
             anota({ titulo: '11d. Dejar fijas las puntas de las cúspides', ok: nP >= 3 && puntaFija < 1e-6 && anillo > 0.01 && puntaLibre > 0.02,
                 detalle: `${nP} puntas · con la punta más alta fija, «Agregar» la movió ${(1000 * puntaFija).toFixed(3)} µm y a 1,2–1,4 mm hasta ${(1000 * anillo).toFixed(0)} µm · sin fijar, la punta se movió ${(1000 * puntaLibre).toFixed(0)} µm` });
+            // 11e. PINTAR Y TIRAR. Se pinta «se mueve» una bola de 1,5 mm en la cúspide más alta y se tira 0,3 mm a lo largo del
+            // eje oclusal: esa cúspide sube 0,3 exacto, lo que está a más de 1,5 + 1 (banda) mm no se mueve, el intradós
+            // tampoco, y el Motor no mide nada bajo el mínimo. Un vértice de la banda pintado «quieto» no se mueve.
+            // Deshacer vuelve exacto.
+            const pb = e.posiciones;
+            const K = [pb[3 * k], pb[3 * k + 1], pb[3 * k + 2]];
+            const pintadosM = e.pintar(K[0], K[1], K[2], 1.5, 1);
+            e.banda(1.0);
+            let iq = -1;
+            for (let i = 0; i < ext.length && iq < 0; i++) if (ext[i]) { const d = Math.hypot(pb[3 * i] - K[0], pb[3 * i + 1] - K[1], pb[3 * i + 2] - K[2]); if (d > 1.9 && d < 2.1) iq = i; }
+            e.pintar(pb[3 * iq], pb[3 * iq + 1], pb[3 * iq + 2], 0.2, 0);
+            e.tirar(0.3 * dir[0], 0.3 * dir[1], 0.3 * dir[2], false);
+            const pt = e.posiciones;
+            const mv = (i: number) => Math.hypot(pt[3 * i] - pb[3 * i], pt[3 * i + 1] - pb[3 * i + 1], pt[3 * i + 2] - pb[3 * i + 2]);
+            let lejosT = 0, intraT = 0;
+            for (let i = 0; i < ext.length; i++) {
+                const d = Math.hypot(pb[3 * i] - K[0], pb[3 * i + 1] - K[1], pb[3 * i + 2] - K[2]);
+                if (!ext[i]) intraT = Math.max(intraT, mv(i)); else if (d > 2.6) lejosT = Math.max(lejosT, mv(i));
+            }
+            const st = e.terminar();
+            const rt = await medirS(st);
+            st.free();
+            const ht = rt.ok ? rt.resultado : null;
+            e.deshacer();
+            const pu = e.posiciones;
+            let difT = 0;
+            for (let i = 0; i < pb.length; i++) difT = Math.max(difT, Math.abs(pu[i] - pb[i]));
+            e.limpiar_pintura();
+            anota({ titulo: '11e. Pintar y tirar 0,3 mm la cúspide',
+                ok: pintadosM > 0 && Math.abs(mv(k) - 0.3) < 1e-4 && lejosT === 0 && intraT === 0 && mv(iq) === 0 && !!ht && (ht.espesor?.bajo_minimo ?? 1) === 0 && difT === 0,
+                detalle: ht ? `${pintadosM} vértices pintados · la cúspide subió ${(1000 * mv(k)).toFixed(1)} µm · a más de 2,6 mm ${(1000 * lejosT).toFixed(1)} µm · el pintado quieto ${(1000 * mv(iq)).toFixed(1)} µm · el intradós ${(1000 * intraT).toFixed(1)} µm · el Motor: espesor mín ${(1000 * (ht.espesor?.min_mm ?? 0)).toFixed(0)} µm (${ht.espesor?.bajo_minimo} bajo), estanca ${ht.estanca ? 'sí' : 'no'} · deshacer deja ${(1000 * difT).toFixed(3)} µm` : (rt as { ok: false; error: string }).error });
             e.free();
             // 12. EL MAPA DE ESPESOR (fase 7, #13) sobre la cáscara reforzada: el Motor midió 0 puntos bajo el mínimo lejos del
             // margen. El mapa de Apex (rayos por la normal; los de respaldo ×0,98) se equivoca hacia lo FINO: −1,2 % en la
