@@ -72,6 +72,84 @@ for f in ("", "valor supuesto"):
     except ValueError:
         ok(True, f"contraprueba: con fuente «{f}» no se arma")
 
+# 1b · EL CONECTOR POR ALTO × ANCHO (como lo dan los fabricantes: 3 × 2): la sección es la elipse de esos ejes (π·3·2/4 =
+# 4,71 mm²), con el alto ocluso-gingival (z en esta escena) y el ancho vestíbulo-lingual; contraprueba: 2 × 3 da el alto de
+# 2. Y las negativas: alto sin ancho, fuera de rango
+re = disenar(arco.vertices, arco.faces, CLIC, esfera([3.0, -13.0, 5.0]), Ala(3.0, 0.7, 0.05, BANCO),
+             Conector(None, BANCO, alto_mm=3.0, ancho_mm=2.0))
+me = re["medidas"]["alas"][0]
+ok(abs(re["medidas"]["conector_seccion_min_mm2"] - np.pi * 1.5) / (np.pi * 1.5) < 0.1 and re["aprueba"],
+   "conector 3 × 2: la sección más chica es la elipse (π·3·2/4 = 4,71 mm²)", f"{re['medidas']['conector_seccion_min_mm2']} · {re['avisos']}")
+ok(abs(me["conector_alto_mm"] - 3.0) <= 0.15 and abs(me["conector_ancho_mm"] - 2.0) <= 0.15,
+   "conector 3 × 2: mide 3 de alto y 2 de ancho", f"{me['conector_alto_mm']} × {me['conector_ancho_mm']}")
+Me = trimesh.Trimesh(re["V"], re["F"])
+tramo = Me.vertices[(Me.vertices[:, 1] < -6.5) & (Me.vertices[:, 1] > -8.5) & (np.linalg.norm(Me.vertices - [3, -13, 5], axis=1) > 3.6)]
+ok(len(tramo) and np.ptp(tramo[:, 2]) > np.ptp(tramo[:, 0]) * 1.2,
+   "conector 3 × 2: el alto va en z (ocluso-gingival), no de costado", f"z {np.ptp(tramo[:, 2]):.2f} · x {np.ptp(tramo[:, 0]):.2f}" if len(tramo) else "sin tramo")
+rv = disenar(arco.vertices, arco.faces, CLIC, esfera([3.0, -13.0, 5.0]), Ala(3.0, 0.7, 0.05, BANCO),
+             Conector(None, BANCO, alto_mm=2.0, ancho_mm=3.0))
+mv = rv["medidas"]["alas"][0]
+ok(abs(mv["conector_alto_mm"] - 2.0) <= 0.15 and abs(mv["conector_ancho_mm"] - 3.0) <= 0.15,
+   "contraprueba: 2 × 3 mide 2 de alto y 3 de ancho", f"{mv['conector_alto_mm']} × {mv['conector_ancho_mm']}")
+for co, que in ((Conector(None, BANCO, alto_mm=3.0), "alto sin ancho"), (Conector(None, BANCO, alto_mm=9.0, ancho_mm=2.0), "alto de 9 mm")):
+    try:
+        disenar(arco.vertices, arco.faces, CLIC, esfera([3.0, -13.0, 5.0]), Ala(3.0, 0.7, 0.05, BANCO), co)
+        ok(False, f"se niega con {que}")
+    except ValueError as e:
+        ok(True, f"se niega con {que}", str(e))
+
+# 1c · DOS ALAS: el póntico entre dos dientes en caja (x = ±9,5), un clic en la cara lingual de cada uno. Cada ala es el
+# disco de radio 3 (π·9), cada conector conserva su sección, una sola pieza cerrada, nada entra en ninguno de los dos
+# dientes. Contraprueba: los dos clics sobre el mismo diente se niegan
+d1 = trimesh.creation.box(extents=[8, 8, 10]); d1.apply_translation([-9.5, 0, 5.0])
+d2 = trimesh.creation.box(extents=[8, 8, 10]); d2.apply_translation([9.5, 0, 5.0])
+arco2 = con_losa(d1.union(d2))
+r2 = disenar(arco2.vertices, arco2.faces, [[-9.5, -4.0, 5.0], [9.5, -4.0, 5.0]], esfera([0.0, -3.0, 5.5], 3.2),
+             Ala(3.0, 0.7, 0.05, BANCO), Conector(A, BANCO))
+m2 = r2["medidas"]
+ok(len(m2["alas"]) == 2 and all(abs(x["area_adhesion_mm2"] - np.pi * 9) / (np.pi * 9) < 0.03 for x in m2["alas"]),
+   "dos alas: cada una es el disco de radio 3 (π·9)", f"{[x['area_adhesion_mm2'] for x in m2['alas']]}")
+ok(all(abs(x["conector_seccion_min_mm2"] - A) / A < 0.1 for x in m2["alas"]), "dos alas: cada conector conserva sus 6 mm²",
+   f"{[x['conector_seccion_min_mm2'] for x in m2['alas']]}")
+ok(r2["aprueba"] and m2["cerrada"] and m2["piezas"] == 1, "dos alas: aprueba, una pieza cerrada", f"{r2['avisos']} · {m2['piezas']} piezas")
+M2 = trimesh.Trimesh(r2["V"], r2["F"])
+for cx in (-9.5, 9.5):
+    j = (np.abs(M2.vertices[:, 0] - cx) < 3.9) & (M2.vertices[:, 2] > 0.2) & (M2.vertices[:, 2] < 9.8)
+    ok(M2.vertices[j, 1].max() <= -4.05 + 0.03, f"dos alas: nada entra al diente de x = {cx} + cemento", f"y máx {M2.vertices[j, 1].max():.3f}")
+try:
+    disenar(arco2.vertices, arco2.faces, [[-9.5, -4.0, 5.0], [-9.0, -4.0, 4.0]], esfera([0.0, -3.0, 5.5], 3.2),
+            Ala(3.0, 0.7, 0.05, BANCO), Conector(A, BANCO))
+    ok(False, "contraprueba: los dos clics en el mismo diente se niegan")
+except ValueError as e:
+    ok(True, "contraprueba: los dos clics en el mismo diente se niegan", str(e))
+
+# 1d · EL BORDE FINO: diente en cuña (sección (y, z): (−4, 0), (4, 0), (1,5, 10); la cara lingual sube inclinada y se junta
+# con la vestibular en un filo, como la punta de un canino). Con el clic a 6,3 mm del filo el ala no llega: no se ve de
+# frente. Con el clic a 1,7 mm el ala llega al filo sin girar 55° y el espesor sobresale: mirando en horizontal desde
+# vestibular se ve la banda que pasa el filo. Analítico: el ancho del ala en el filo, 2·√(3² − 1,7²) = 4,94, por lo que
+# sube sobre el filo, (0,05 + 0,7)·0,482 − 0,075·0,876 = 0,30 (los vóxeles junto al borde del ala no se llenan): 1,48 mm²
+cuna = trimesh.convex.convex_hull(np.array([[x, y, z] for x in (-4.0, 4.0) for y, z in ((-4.0, 0.0), (4.0, 0.0), (1.5, 10.0))]))
+arco_c = con_losa(cuna)
+nz, ny = 5.5 / np.hypot(10.0, 5.5), 10.0 / np.hypot(10.0, 5.5)
+esperado = 2 * np.sqrt(9 - 1.7 ** 2) * (0.75 * nz - 0.075 * ny)
+for t, llega in ((0.45, False), (0.85, True)):
+    rc = disenar(arco_c.vertices, arco_c.faces, [0.0, -4.0 + 5.5 * t, 10.0 * t], esfera([3.0, -13.0, 5.0]),
+                 Ala(3.0, 0.7, 0.05, BANCO), Conector(A, BANCO), oclusal=[0, 0, 1])
+    ve = rc["medidas"]["alas"][0]["se_ve_de_frente_mm2"]
+    if llega:
+        ok(abs(ve - esperado) / esperado < 0.25 and not rc["aprueba"] and any("se ve de frente" in x for x in rc["avisos"]),
+           f"cuña, clic a 1,7 mm del filo: se ve de frente la banda que pasa el filo ({esperado:.2f} mm²), avisa y no aprueba",
+           f"{ve} · {rc['avisos']}")
+    else:
+        ok(ve == 0 and rc["aprueba"], "cuña, clic a 6,3 mm del filo: no se ve de frente, aprueba", f"{ve} · {rc['avisos']}")
+rs = disenar(arco_c.vertices, arco_c.faces, [0.0, -4.0 + 5.5 * 0.85, 8.5], esfera([3.0, -13.0, 5.0]),
+             Ala(3.0, 0.7, 0.05, BANCO), Conector(A, BANCO))
+ok(rs["medidas"]["alas"][0]["se_ve_de_frente_mm2"] == 0,
+   "contraprueba: sin la oclusal se mira por la normal del ala (desde arriba del filo) y la cuña la tapa: la horizontal importa",
+   f"{rs['medidas']['se_ve_de_frente_mm2']}")
+ok(m["alas"][0]["se_ve_de_frente_mm2"] == 0 and all(x["se_ve_de_frente_mm2"] == 0 for x in m2["alas"]),
+   "caja (un ala y dos): no se ve de frente", f"{m['alas'][0]['se_ve_de_frente_mm2']} · {[x['se_ve_de_frente_mm2'] for x in m2['alas']]}")
+
 # 2 · EL DIENTE REDONDO: cilindro de radio 4 con el póntico en la arcada, a 1 mm. El área de adhesión es la del cilindro a
 # menos de 3 del clic (∬ 4 dφ dz); el ala no sube a la tapa; y el conector de 12 mm² rodea el ángulo del diente: la
 # recta del ala al póntico pasa por adentro del cilindro (contraprueba), el eje rodeado queda a radio + cemento
@@ -159,6 +237,7 @@ else:
     ok(rr["aprueba"] and mr["cerrada"] and mr["piezas"] == 1, "real: una pieza cerrada que aprueba", f"{rr['avisos']}")
     ok(abs(mr["conector_seccion_min_mm2"] - 6.0) / 6.0 < 0.1, "real: el conector conserva los 6 mm²", f"{mr['conector_seccion_min_mm2']}")
     ok(abs(mr["espesor_ala_mm"] - 0.7) <= 0.08, "real: el ala mide 0,7", f"{mr['espesor_ala_mm']}")
+    ok(mr["se_ve_de_frente_mm2"] == 0, "real: el ala del 11 no se ve de frente", f"{mr['se_ve_de_frente_mm2']}")
     ok(mr["sueltos_descartados_mm3"] < SUELTOS_AVISO_MM3, "real: lo que el recorte deja suelto es polvo", f"{mr['sueltos_descartados_mm3']} mm³")
     R = trimesh.load(os.path.join(salida, rr["stl"]))
     q = estado["encerados"][malla]["piezas"][12]
@@ -171,6 +250,46 @@ else:
     cerca_11 = lab_a[cKDTree(Va).query(vs[jj])[1]] == 11
     ok(signo[cerca_11].min() >= 0.05 - 0.04, "real: nada del ala ni del conector dentro del 11 + cemento",
        f"lo más adentro: {signo[cerca_11].min():.3f} mm sobre {cerca_11.sum()} puntos")
+
+    # dos alas por la operación (como la pantalla): la segunda en la cara palatina del 13, con el conector por alto ×
+    # ancho (3 × 2). Cada ala con su conector entero, una pieza, y nada dentro del 11 ni del 13 + cemento
+    i13 = np.nonzero(lab_a == 13)[0]
+    c13 = Va[i13].mean(0)
+    h13 = Va[lab_a > 0].mean(0) - c13
+    h13[2] = 0
+    h13 /= np.linalg.norm(h13)
+    clic13 = Va[i13[np.argmax(sold.vertex_normals[i13] @ h13 - 0.5 * np.abs(Va[i13, 2] - c13[2]))]]
+    r2 = op("maryland", malla=malla, pontico=12, clic=[clic.tolist(), clic13.tolist()],
+            ala={"radio_mm": 3.0, "espesor_mm": 0.7, "cemento_mm": 0.05, "fuente": BANCO},
+            conector={"alto_mm": 3.0, "ancho_mm": 2.0, "fuente": BANCO})
+    m2 = r2.get("medidas", {})
+    ok(m2["cerrada"] and m2["piezas"] == 1 and len(m2["alas"]) == 2,
+       "real, dos alas (11 y 13) por la operación: una pieza cerrada", f"{r2['avisos']}")
+    zo = np.asarray(q["marco"], float)[:, 2]
+    ok(m2["alas"][1]["se_ve_de_frente_mm2"] > 1.0 and m2["alas"][0]["se_ve_de_frente_mm2"] == 0
+       and any("la segunda ala se ve de frente" in x for x in r2["avisos"]) and not r2["aprueba"],
+       "real, dos alas: con el clic a 2 mm de la cúspide el ala del 13 se ve de frente (la del 11 no) y no aprueba",
+       f"{[x['se_ve_de_frente_mm2'] for x in m2['alas']]}")
+    # el mismo caso con el clic del 13 más hacia la encía (la punta a 4,5 mm o más) y hacia el póntico (en la línea ángulo
+    # distal asomaban 0,2 mm²): no se ve ninguna y aprueba
+    lejos = i13[(Va[i13] @ zo) <= (Va[i13] @ zo).max() - 4.5]
+    clic13b = Va[lejos[np.argmax(sold.vertex_normals[lejos] @ h13 - 0.5 * np.abs(Va[lejos] @ zo - (Va[lejos] @ zo).max() + 5.0)
+                             - 0.3 * np.linalg.norm(Va[lejos] - hueco, axis=1))]]
+    r3 = op("maryland", malla=malla, pontico=12, clic=[clic.tolist(), clic13b.tolist()],
+            ala={"radio_mm": 3.0, "espesor_mm": 0.7, "cemento_mm": 0.05, "fuente": BANCO},
+            conector={"alto_mm": 3.0, "ancho_mm": 2.0, "fuente": BANCO})
+    ok(r3["aprueba"] and r3["medidas"]["se_ve_de_frente_mm2"] == 0 and r3["medidas"]["piezas"] == 1,
+       "real, dos alas con el clic del 13 hacia la encía y el póntico: no se ve ninguna, una pieza, aprueba",
+       f"{[x['se_ve_de_frente_mm2'] for x in r3['medidas']['alas']]} · {r3['avisos']}")
+    ok(all(abs(x["conector_seccion_min_mm2"] - np.pi * 1.5) / (np.pi * 1.5) < 0.1 for x in m2["alas"]),
+       "real, dos alas: cada conector 3 × 2 conserva su sección (4,71 mm²)", f"{[x['conector_seccion_min_mm2'] for x in m2['alas']]}")
+    R2 = trimesh.load(os.path.join(salida, r2["stl"]))
+    P2 = R2.vertices[::7][np.abs(trimesh.proximity.signed_distance(pon, R2.vertices[::7])) > 0.15]
+    dd, jj = cKDTree(vs).query(P2)
+    signo = np.einsum("ij,ij->i", P2 - vs[jj], sold.face_normals[fs][jj])
+    cerca = np.isin(lab_a[cKDTree(Va).query(vs[jj])[1]], (11, 13))
+    ok(signo[cerca].min() >= 0.05 - 0.04, "real, dos alas: nada dentro del 11 ni del 13 + cemento",
+       f"lo más adentro: {signo[cerca].min():.3f} mm sobre {cerca.sum()} puntos")
 
 print(f"\n{'TODO OK' if not fallos else f'{fallos} FALLA(S)'}")
 sys.exit(1 if fallos else 0)

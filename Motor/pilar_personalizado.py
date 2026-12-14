@@ -148,7 +148,7 @@ def altura_encia(V, plataforma, R, scanbody=None, radio_busca_mm=6.0, cerca_mm=0
 def disenar(V, plataforma, eje, tibase: TiBase, pilar: Pilar, md=None, scanbody=None, paso=0.05):
     from scipy import ndimage
 
-    from solido_corona import Solido, a_malla
+    from solido_corona import Solido, a_malla, avisos_de_cierre, sin_restos
 
     tibase.verificar()
     pilar.verificar()
@@ -222,7 +222,7 @@ def disenar(V, plataforma, eje, tibase: TiBase, pilar: Pilar, md=None, scanbody=
     Vw_p = Vl @ R + P
     margen_l = np.c_[rm * np.cos(th_s), rm * np.sin(th_s), hm]
     import trimesh
-    m = trimesh.Trimesh(Vw_p, F, process=True)
+    m = sin_restos(trimesh.Trimesh(Vw_p, F, process=True), paso)
     medidas = {
         "angulo_emergencia_max_grados": round(float(ang.max()), 1),
         "angulo_emergencia_mediana_grados": round(float(np.median(ang)), 1),
@@ -236,5 +236,6 @@ def disenar(V, plataforma, eje, tibase: TiBase, pilar: Pilar, md=None, scanbody=
         "umbral_angulo": {"grados": ANGULO_EMERGENCIA_MAX_GRADOS, "fuente": FUENTE_ANGULO},
         "fuentes": {"ti_base": tibase.fuente, "pilar": pilar.fuente},
     }
+    avisos += avisos_de_cierre(m)
     return {"aprueba": not avisos and m.is_watertight, "avisos": avisos, "V": np.asarray(m.vertices), "F": np.asarray(m.faces),
             "margen": margen_l @ R + P, "marco": R, "medidas": medidas}

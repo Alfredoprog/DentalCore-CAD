@@ -292,6 +292,30 @@ def recortar_por_margen(s: Solido, margen: np.ndarray) -> Solido:
     return Solido(grilla=g, origen=s.origen, paso=s.paso, procedencia=proc)
 
 
+def sin_restos(m, paso: float):
+    """Saca de la malla de `a_malla` las partes de volumen menor a un vóxel: marching cubes deja a veces pares de
+    triángulos encimados sueltos (volumen cero) en una configuración ambigua, y la pieza salía «en 3 partes» y «no
+    cerrada» sin que nada lo explicara (puente adhesivo real, 14/12). Devuelve la malla limpia."""
+    import trimesh
+    partes = m.split(only_watertight=False)
+    if len(partes) <= 1:
+        return m
+    grandes = [x for x in partes if abs(x.volume) >= paso ** 3]
+    return trimesh.util.concatenate(grandes) if grandes else m
+
+
+def avisos_de_cierre(m) -> list[str]:
+    """Lo que impide fabricar la malla, dicho: si no está cerrada o quedó en más de una parte. Sin esto `aprueba`
+    salía falso sin ningún aviso."""
+    out = []
+    if not m.is_watertight:
+        out.append("la pieza no quedó cerrada: así no se puede fabricar. Revisar los datos de entrada.")
+    n = len(m.split(only_watertight=False))
+    if n != 1:
+        out.append(f"la pieza quedó en {n} partes separadas: tiene que salir de una sola.")
+    return out
+
+
 def a_malla(s: Solido) -> tuple[np.ndarray, np.ndarray]:
     """De vuelta a malla, con las normales HACIA AFUERA.
 

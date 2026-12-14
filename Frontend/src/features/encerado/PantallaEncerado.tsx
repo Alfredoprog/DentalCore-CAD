@@ -57,10 +57,13 @@ export function PantallaEncerado() {
     // las formas de la biblioteca (el mismo manifiesto que lee el Motor); la forma es del encerado entero
     const [formas, setFormas] = useState<NonNullable<Biblioteca['formas']>>([]);
     const [forma, setForma] = useState('');
-    // el puente adhesivo: el póntico es una pieza del encerado; el ala, sobre el clic en la cara lingual del vecino
-    const [my, setMy] = useState({ pontico: 0, radio: '', espesor: '', cemento: '', fuenteAla: '', area: '', fuenteCon: '' });
-    const [clicAla, setClicAla] = useState<[number, number, number] | null>(null);
-    const [marcandoAla, setMarcandoAla] = useState(false);
+    // el puente adhesivo: el póntico es una pieza del encerado; cada ala, sobre un clic en la cara lingual de un vecino
+    // (una o dos alas); el conector por área (círculo) o por alto × ancho (elipse, como lo dan los fabricantes)
+    const [my, setMy] = useState({ pontico: 0, radio: '', espesor: '', cemento: '', fuenteAla: '', area: '', alto: '', ancho: '', fuenteCon: '' });
+    const [conectorPor, setConectorPor] = useState<'area' | 'alto_ancho'>('area');
+    const [clicsAla, setClicsAla] = useState<[number, number, number][]>([]);
+    /** Qué ala se está marcando (0 o 1), o null. */
+    const [marcandoAla, setMarcandoAla] = useState<number | null>(null);
     const [maryland, setMaryland] = useState<Maryland | null>(null);
     useEffect(() => {
         fetch('/coronas/coronas.json').then((r) => (r.ok ? r.json() : Promise.reject()))
@@ -118,13 +121,14 @@ export function PantallaEncerado() {
     };
 
     const armarMaryland = async () => {
-        if (!arcada || !clicAla) return;
+        if (!arcada || !clicsAla.length) return;
         const n = (t: string) => Number(t.replace(',', '.'));
         setOcupado('Armando el puente adhesivo: ala, conector y póntico (medio minuto)…'); setMaryland(null);
         const r = await pedir<Maryland>('maryland', {
-            malla: arcada.malla.malla, pontico: my.pontico || puestas[0]?.fdi, clic: clicAla,
+            malla: arcada.malla.malla, pontico: my.pontico || puestas[0]?.fdi, clic: clicsAla.length === 1 ? clicsAla[0] : clicsAla,
             ala: { radio_mm: n(my.radio), espesor_mm: n(my.espesor), cemento_mm: n(my.cemento), fuente: my.fuenteAla },
-            conector: { area_mm2: n(my.area), fuente: my.fuenteCon },
+            conector: conectorPor === 'area' ? { area_mm2: n(my.area), fuente: my.fuenteCon }
+                : { alto_mm: n(my.alto), ancho_mm: n(my.ancho), fuente: my.fuenteCon },
         });
         setOcupado(null);
         if (!r.ok) { setAviso([r.error]); return; }
@@ -369,10 +373,22 @@ export function PantallaEncerado() {
                                 {puestas.map((p) => <option key={p.fdi} value={p.fdi}>{p.fdi}</option>)}
                             </select>
                         </div>
-                        <button id="maryland-marcar" disabled={!!ocupado} onClick={() => { setMarcandoAla(!marcandoAla); setColocando(false); setPincel(null); setMarcandoLM(false); }}
-                                className={`w-full h-7 rounded-md border ${marcandoAla ? 'border-acento text-acento font-bold' : 'border-line'}`}>
-                            {marcandoAla ? 'Clic en la cara lingual del vecino…' : clicAla ? 'Ala marcada · volver a marcar' : 'Marcar dónde va el ala'}
+                        <button id="maryland-marcar" disabled={!!ocupado} onClick={() => { setMarcandoAla(marcandoAla === 0 ? null : 0); setColocando(false); setPincel(null); setMarcandoLM(false); }}
+                                className={`w-full h-7 rounded-md border ${marcandoAla === 0 ? 'border-acento text-acento font-bold' : 'border-line'}`}>
+                            {marcandoAla === 0 ? 'Clic en la cara lingual del vecino…' : clicsAla[0] ? 'Ala marcada · volver a marcar' : 'Marcar dónde va el ala'}
                         </button>
+                        <div className="flex gap-1.5">
+                            <button id="maryland-marcar-segunda" disabled={!!ocupado || !clicsAla[0]}
+                                    onClick={() => { setMarcandoAla(marcandoAla === 1 ? null : 1); setColocando(false); setPincel(null); setMarcandoLM(false); }}
+                                    title="Dos retenedores: un ala en cada vecino del póntico"
+                                    className={`flex-1 h-7 rounded-md border disabled:opacity-50 ${marcandoAla === 1 ? 'border-acento text-acento font-bold' : 'border-line'}`}>
+                                {marcandoAla === 1 ? 'Clic en el otro vecino…' : clicsAla[1] ? 'Segunda ala marcada · volver a marcar' : 'Sumar un ala en el otro vecino'}
+                            </button>
+                            {clicsAla[1] && (
+                                <button id="maryland-quitar-segunda" onClick={() => { setClicsAla((c) => c.slice(0, 1)); setMaryland(null); }}
+                                        className="px-2 h-7 rounded-md border border-line">Quitar</button>
+                            )}
+                        </div>
                         {([['radio', 'Extensión del ala', 'mm desde el clic'], ['espesor', 'Espesor del ala', 'mm'], ['cemento', 'Cemento', 'mm']] as const).map(([k, et, u]) => (
                             <div key={k} className="flex gap-1.5 items-center">
                                 <span className="text-muted flex-1">{et}</span>
@@ -385,15 +401,26 @@ export function PantallaEncerado() {
                                onChange={(e) => { setMy((m) => ({ ...m, fuenteAla: e.target.value })); setMaryland(null); }}
                                className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
                         <div className="flex gap-1.5 items-center">
-                            <span className="text-muted flex-1">Sección del conector</span>
-                            <input id="maryland-area" value={my.area} onChange={(e) => { setMy((m) => ({ ...m, area: e.target.value })); setMaryland(null); }}
-                                   className="w-16 h-7 rounded-md bg-app border border-line px-1.5 text-right tabular-nums" />
-                            <span className="text-muted w-20">mm²</span>
+                            <span className="text-muted flex-1">Conector por</span>
+                            <select id="maryland-conector-por" value={conectorPor} onChange={(e) => { setConectorPor(e.target.value as 'area' | 'alto_ancho'); setMaryland(null); }}
+                                    className="h-7 rounded-md bg-app border border-line px-1.5">
+                                <option value="area">área (sección redonda)</option>
+                                <option value="alto_ancho">alto × ancho</option>
+                            </select>
                         </div>
+                        {(conectorPor === 'area' ? [['area', 'Sección del conector', 'mm²']] as const
+                            : [['alto', 'Alto (ocluso-gingival)', 'mm'], ['ancho', 'Ancho (vestíbulo-lingual)', 'mm']] as const).map(([k, et, u]) => (
+                            <div key={k} className="flex gap-1.5 items-center">
+                                <span className="text-muted flex-1">{et}</span>
+                                <input id={`maryland-${k}`} value={my[k]} onChange={(e) => { setMy((m) => ({ ...m, [k]: e.target.value })); setMaryland(null); }}
+                                       className="w-16 h-7 rounded-md bg-app border border-line px-1.5 text-right tabular-nums" />
+                                <span className="text-muted w-20">{u}</span>
+                            </div>
+                        ))}
                         <input id="maryland-fuente-conector" value={my.fuenteCon} placeholder="Fuente del conector"
                                onChange={(e) => { setMy((m) => ({ ...m, fuenteCon: e.target.value })); setMaryland(null); }}
                                className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
-                        <button id="maryland-armar" disabled={!!ocupado || !clicAla || !my.radio || !my.espesor || !my.cemento || !my.area || !my.fuenteAla.trim() || !my.fuenteCon.trim()}
+                        <button id="maryland-armar" disabled={!!ocupado || !clicsAla.length || !my.radio || !my.espesor || !my.cemento || (conectorPor === 'area' ? !my.area : !my.alto || !my.ancho) || !my.fuenteAla.trim() || !my.fuenteCon.trim()}
                                 onClick={() => void armarMaryland()}
                                 className="w-full h-8 rounded-md bg-acento text-white font-bold disabled:opacity-50">Armar el puente adhesivo</button>
                         {maryland && (
@@ -402,9 +429,16 @@ export function PantallaEncerado() {
                                 {maryland.avisos.map((t) => <div key={t} className="text-aviso">· {t}</div>)}
                                 <div>Superficie de adhesión: {maryland.medidas.area_adhesion_mm2.toFixed(1)} mm²</div>
                                 <div>Ala: {mm(maryland.medidas.espesor_ala_mm)} · cemento real {mm(maryland.medidas.cemento_minimo_mm)}</div>
-                                {maryland.medidas.conector_seccion_min_mm2 != null && (
-                                    <div>Conector: {maryland.medidas.conector_seccion_min_mm2.toFixed(1)} mm² en su parte más angosta (pedido {maryland.medidas.conector_pedido_mm2} mm²)</div>
-                                )}
+                                {maryland.medidas.alas.map((a, i) => a.conector_seccion_min_mm2 != null && (
+                                    <div key={i}>Conector{maryland.medidas.alas.length > 1 ? ` del ala ${i + 1}` : ''}: {a.conector_seccion_min_mm2.toFixed(1)} mm² en su parte más angosta
+                                        {a.conector_alto_mm != null && ` · ${a.conector_alto_mm.toFixed(1)} × ${a.conector_ancho_mm?.toFixed(1)} mm`} (pedido {maryland.medidas.conector_pedido_mm2} mm²)</div>
+                                ))}
+                                {maryland.medidas.alas.length > 1 && maryland.medidas.alas.map((a, i) => (
+                                    <div key={`a${i}`}>Ala {i + 1}: {a.area_adhesion_mm2.toFixed(1)} mm² de adhesión · {mm(a.espesor_ala_mm)}</div>
+                                ))}
+                                {maryland.medidas.alas.map((a, i) => (
+                                    <div key={`b${i}`}>{maryland.medidas.alas.length > 1 ? `Ala ${i + 1}` : 'El ala'}: {a.se_ve_de_frente_mm2 > 0 ? `se ve de frente (${a.se_ve_de_frente_mm2.toFixed(1)} mm²)` : 'no se ve de frente'}</div>
+                                ))}
                                 <div>{maryland.medidas.cerrada ? 'Cerrada' : 'NO cerrada'} · {maryland.medidas.piezas === 1 ? 'una pieza' : `${maryland.medidas.piezas} piezas`} · {maryland.medidas.volumen_mm3.toFixed(0)} mm³</div>
                                 <a id="maryland-stl" href={archivoDelMotor(maryland.stl)} download className="text-acento font-bold">Descargar STL</a>
                                 <div className="text-muted text-[11px]">Medido por Motor/maryland.py.</div>
@@ -421,7 +455,7 @@ export function PantallaEncerado() {
                 {arcada ? (
                     <LienzoCAD url={archivoDelMotor(arcada.malla.archivo)} antagonista={antagonista ? archivoDelMotor(antagonista.archivo) : null}
                                pieza={maryland ? archivoDelMotor(maryland.archivo) : encerado?.archivo ? archivoDelMotor(encerado.archivo) : null}
-                               onClic={marcandoAla ? (p) => { setMarcandoAla(false); setClicAla(p); setMaryland(null); } : pincel ? tocar : colocando ? colocar : marcandoLM ? (p) => { setMarcandoLM(false); void encerar({ accion: 'linea_media', punto: p }, 'Corriendo el espejo a la línea media…'); } : null} clicSoloEscaneo={!pincel} />
+                               onClic={marcandoAla !== null ? (p) => { const i = marcandoAla; setMarcandoAla(null); setClicsAla((c) => { const n = [...c]; n[i] = p; return n; }); setMaryland(null); } : pincel ? tocar : colocando ? colocar : marcandoLM ? (p) => { setMarcandoLM(false); void encerar({ accion: 'linea_media', punto: p }, 'Corriendo el espejo a la línea media…'); } : null} clicSoloEscaneo={!pincel} />
                 ) : (
                     <CasoCAD angosta={false} carpeta={carpeta} onCarpeta={setCarpeta} catalogo={catalogo} error={errorCaso}
                              cargando={leyendo} subiendo={subiendo} abierta={null}

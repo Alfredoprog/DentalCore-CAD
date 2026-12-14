@@ -529,24 +529,39 @@ if (trabajo === 'encerado' && process.env.MARYLAND) {
         const [a] = await pantalla([M.ala]);
         await clic(a);
         await espera(1500);
+        if (M.ala2) {
+            await sub(`Si el caso pide <b>dos alas</b>, la segunda va en el otro vecino: el <b>${M.vecino2}</b><small>en los anteriores dura más un ala sola: ver el manual</small>`);
+            // la vista palatina va centrada en el 21: el 23 queda al borde y el clic no cae en la cara. Centrada en el 23
+            await vista(M.palatino, 34, M.arribaPal, M.offPal.map((x, i) => x + M.ala2[i] - M.ala[i])); await espera(700);
+            await clicEn(page.locator('#maryland-marcar-segunda'));
+            const [a2] = await pantalla([M.ala2]);
+            await clic(a2);
+            await espera(1500);
+            await vista(M.palatino, 34, M.arribaPal, M.offPal);
+        }
         await sub(`El ala: cuánto se extiende desde el clic, su espesor y el cemento, con la fuente del material${DEMO}`);
         for (const [k, v] of [['radio', '3'], ['espesor', '0,7'], ['cemento', '0,05']]) await escribir(page.locator(`#maryland-${k}`), v);
         await escribir(page.locator('#maryland-fuente-ala'), 'valores de banco de prueba, NO clínicos');
-        await sub(`La <b>sección del conector</b>, en mm², con su fuente: la zirconia y el disilicato piden distinto${DEMO}`);
-        await escribir(page.locator('#maryland-area'), '6');
+        await sub(`El <b>conector</b> como lo da la fuente: por área o por <b>alto × ancho</b> (3 × 2 en zirconia), con su fuente${DEMO}`);
+        await clicEn(page.locator('#maryland-conector-por'));
+        await page.locator('#maryland-conector-por').selectOption('alto_ancho');
+        await escribir(page.locator('#maryland-alto'), '3');
+        await escribir(page.locator('#maryland-ancho'), '2');
         await escribir(page.locator('#maryland-fuente-conector'), 'valores de banco de prueba, NO clínicos');
         await sub('<b>Armar el puente adhesivo</b><small>medio minuto: el ala sigue la cara del diente y el conector rodea su ángulo</small>');
         await clicEn(page.locator('#maryland-armar'));
         await aguardar(page.locator('#maryland-medidas').waitFor({ timeout: 600000 }));
         await espera(1500);
-        await sub('Lo <b>medido</b>: superficie de adhesión, espesor del ala, el cemento real y la sección más angosta del conector<small>después de recortar todo lo que quedaría dentro del diente</small>');
+        await sub('Lo <b>medido</b>, por ala: superficie de adhesión, espesor, el cemento real y la sección más angosta del conector con su alto y ancho, y si el ala se ve de frente<small>después de recortar todo lo que quedaría dentro del diente</small>');
         await señalar(page.locator('#maryland-medidas'), 4200);
-        await sub(`Por palatino: el <b>ala</b> sobre el ${M.vecino} y el <b>conector</b> que da la vuelta hasta el póntico`);
+        await sub(M.ala2 ? `Por palatino: un <b>ala</b> sobre el ${M.vecino} y otra sobre el ${M.vecino2}, cada una con su <b>conector</b> hasta el póntico`
+            : `Por palatino: el <b>ala</b> sobre el ${M.vecino} y el <b>conector</b> que da la vuelta hasta el póntico`);
         await espera(3000);
         await girarVista();
         await espera(1500);
         await vista(M.frente, 58, M.arribaFrente, M.offFrente);
-        await sub(`De frente sólo se ve el <b>${M.fdi}</b>: el ala queda escondida detrás del ${M.vecino}`);
+        await sub(M.ala2 ? `De frente sólo se ve el <b>${M.fdi}</b>: las alas quedan escondidas detrás del ${M.vecino} y del ${M.vecino2}`
+            : `De frente sólo se ve el <b>${M.fdi}</b>: el ala queda escondida detrás del ${M.vecino}`);
         await espera(3000);
         await sub('<b>Descargar STL</b> del puente');
         await señalar(page.locator('#maryland-stl'), 2000);

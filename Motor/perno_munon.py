@@ -241,7 +241,7 @@ def columna(V, F, margen, eje, cemento_mm, perfil, z_techo, paso=0.05, z_fondo=N
 def disenar(V, F, margen, perno: Perno, munon: Munon, criterios: Criterios, raiz_mm=None, eje=None, paso=0.05):
     """`margen`: la línea de terminación de la corona (n×3, cerrada). `raiz_mm`: del margen al ápice, en la radiografía.
     Devuelve la pieza (V, F), `aprueba`, `avisos` y lo medido."""
-    from solido_corona import Solido, a_malla
+    from solido_corona import Solido, a_malla, avisos_de_cierre, sin_restos
 
     perno.verificar(); munon.verificar(); criterios.verificar()
     tg = np.tan(np.radians(munon.convergencia_grados / 2))
@@ -258,7 +258,7 @@ def disenar(V, F, margen, perno: Perno, munon: Munon, criterios: Criterios, raiz
     sueltos_mm3, suelto_z, suelto_r = C["sueltos_mm3"], C["suelto_z"], C["suelto_r"]
 
     Vm, Fm = a_malla(Solido(grilla=g, origen=origen, paso=paso))
-    pieza_l = trimesh.Trimesh(Vm, Fm, process=True)
+    pieza_l = sin_restos(trimesh.Trimesh(Vm, Fm, process=True), paso)
     trimesh.smoothing.filter_taubin(pieza_l, iterations=6)
 
     # ── lo medido ───────────────────────────────────────────────────────────────────────────────────
@@ -335,5 +335,6 @@ def disenar(V, F, margen, perno: Perno, munon: Munon, criterios: Criterios, raiz
         "eje": [round(float(x), 4) for x in z],
         "fuentes": {"perno": perno.fuente, "munon": munon.fuente, "criterios": criterios.fuente},
     }
+    avisos += avisos_de_cierre(pieza)
     return {"aprueba": not avisos and pieza.is_watertight, "avisos": avisos, "V": np.asarray(pieza.vertices),
             "F": np.asarray(pieza.faces), "medidas": medidas}

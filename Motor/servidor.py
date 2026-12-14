@@ -3411,8 +3411,8 @@ def _telescopica(estado, a):
 @operacion("maryland", "el puente adhesivo: el póntico del encerado con un ala pegada a la cara lingual del vecino y su conector; medido — maryland.disenar")
 def _maryland(estado, a):
     """`malla` (la arcada del encerado), `pontico` (el FDI de una pieza del encerado: ésa es el póntico), `clic` (un punto
-    sobre la cara lingual o palatina del vecino), `ala` {radio_mm, espesor_mm, cemento_mm, fuente} y `conector`
-    {area_mm2, fuente}. Escribe `maryland_<malla>_<fdi>.stl` y `.drc` y devuelve lo medido: área de adhesión, espesor
+    sobre la cara lingual o palatina del vecino, o una lista de dos: una ala en cada vecino), `ala` {radio_mm, espesor_mm,
+    cemento_mm, fuente} y `conector` {area_mm2, fuente} o {alto_mm, ancho_mm, fuente} (sección elíptica). Escribe `maryland_<malla>_<fdi>.stl` y `.drc` y devuelve lo medido: área de adhesión, espesor
     del ala, cemento real, la sección más chica del conector, si es una pieza cerrada."""
     from exportar_draco import codificar
     from exportar_stl import escribir_stl
@@ -3428,7 +3428,10 @@ def _maryland(estado, a):
         V, F = (np.asarray(x) for x in estado["mallas"][nombre])
         r = disenar(V, F, a["clic"], (np.asarray(q["V"], float), np.asarray(q["F"])),
                     Ala(float(al["radio_mm"]), float(al["espesor_mm"]), float(al["cemento_mm"]), str(al.get("fuente", ""))),
-                    Conector(float(co["area_mm2"]), str(co.get("fuente", ""))))
+                    Conector(None if co.get("area_mm2") is None else float(co["area_mm2"]), str(co.get("fuente", "")),
+                             alto_mm=None if co.get("alto_mm") is None else float(co["alto_mm"]),
+                             ancho_mm=None if co.get("ancho_mm") is None else float(co["ancho_mm"])),
+                    oclusal=None if q.get("marco") is None else np.asarray(q["marco"], float)[:, 2])
     except KeyError as e:
         return {"aprueba": False, "avisos": [f"falta {e}: el póntico es una pieza del encerado (colocala primero) y el ala "
                                              f"y el conector van con sus medidas."]}

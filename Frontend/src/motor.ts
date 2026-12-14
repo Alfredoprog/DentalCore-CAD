@@ -618,6 +618,12 @@ export interface Maryland {
     medidas: {
         area_adhesion_mm2: number; espesor_ala_mm: number; cemento_minimo_mm: number;
         conector_seccion_min_mm2: number | null; conector_pedido_mm2: number; conector_largo_mm: number;
+        conector_pedido_alto_ancho_mm: [number, number] | null;
+        /** Una por ala (una o dos), en el orden de los clics. */
+        alas: { area_adhesion_mm2: number; espesor_ala_mm: number; cemento_minimo_mm: number; conector_seccion_min_mm2: number | null;
+                conector_alto_mm: number | null; conector_ancho_mm: number | null; conector_largo_mm: number;
+                se_ve_de_frente_mm2: number }[];
+        se_ve_de_frente_mm2?: number;
         volumen_mm3: number; cerrada: boolean; piezas: number;
     };
 }
