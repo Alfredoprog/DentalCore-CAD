@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from distancia import mas_cercano
 import trimesh
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -44,7 +45,7 @@ def medir(casos: Path, sal: Path, caso: str, r: dict) -> dict:
     fila = {}
     col = cargar(sal / caso / 'colocada.stl')
     if col is not None:
-        d = trimesh.proximity.closest_point(col, pts_ideal[:: max(1, len(pts_ideal) // 4000)])[1]
+        d = mas_cercano(col, pts_ideal[:: max(1, len(pts_ideal) // 4000)])[1]
         ai, bi = huella(pts_ideal)
         ac, bc = huella(col.vertices[col.vertices[:, 2] > margen[:, 2].mean() + 0.5])
         tol = ACEPTACION['colocacion']['ancho_mm']
@@ -71,7 +72,7 @@ def medir(casos: Path, sal: Path, caso: str, r: dict) -> dict:
             f['adaptacion'] = {'corre': False, 'motivo': str(e)[:200]}
         if len(muñon):
             q = muñon[:: max(1, len(muñon) // 3000)]
-            dist = trimesh.proximity.closest_point(c, q)[1]
+            dist = mas_cercano(c, q)[1]
             # El muñón queda en el HUECO de la corona, afuera del material: su distancia al intradós es el cemento. Un
             # punto del muñón ADENTRO del material es penetración (la corona no asienta): va negativo.
             adentro = c.contains(q) if c.is_watertight else np.zeros(len(q), bool)
@@ -82,7 +83,7 @@ def medir(casos: Path, sal: Path, caso: str, r: dict) -> dict:
                              'penetracion_pct': round(100 * float(adentro.mean()), 2), 'estanca': bool(c.is_watertight),
                              'aprueba': abs(err) <= ACEPTACION['intrados']['error_um']}
         if k != 'biblioteca':
-            d = trimesh.proximity.closest_point(c, pts_ideal[:: max(1, len(pts_ideal) // 4000)])[1]
+            d = mas_cercano(c, pts_ideal[:: max(1, len(pts_ideal) // 4000)])[1]
             f['forma_p95_mm'] = round(float(np.percentile(d, 95)), 3)
         fila[k] = f
     return fila

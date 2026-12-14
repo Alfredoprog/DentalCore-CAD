@@ -31,6 +31,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+from distancia import mas_cercano
 import trimesh
 from scipy.spatial import cKDTree
 
@@ -196,7 +197,7 @@ def medir_caso(carpeta: Path, paso: float, intrados: bool) -> dict:
         col = colocar_por_eje(fdi, margen, np.array([0, 0, 1.0]), con['ejes']['vestibular'], CONTACTO_JUSTO,
                               contactos=con, antagonista=ant.vertices)
         cm = trimesh.Trimesh(col.vertices, col.caras, process=False)
-        d = trimesh.proximity.closest_point(cm, corona_ideal[:: max(1, len(corona_ideal) // 4000)])[1]
+        d = mas_cercano(cm, corona_ideal[:: max(1, len(corona_ideal) // 4000)])[1]
         ai, bi = huella(corona_ideal)
         ac, bc = huella(col.vertices[col.vertices[:, 2] > margen[:, 2].mean() + 0.5])
         alto_c = float(col.vertices[:, 2].max() - margen[:, 2].mean())
@@ -312,7 +313,7 @@ def vecinos_banco(arcada: trimesh.Trimesh, prep: trimesh.Trimesh, ideal: trimesh
         & (altura_sobre_margen(G, margen) > 0.5)
     cand = np.nonzero(lejos & (cKDTree(ideal.vertices).query(G, distance_upper_bound=0.5)[0] < 0.5))[0]
     if len(cand):
-        _, dc, tc = trimesh.proximity.closest_point(ideal, G[cand])
+        _, dc, tc = mas_cercano(ideal, G[cand])
         lejos[cand[(dc < 0.1) & ((arcada.face_normals[cand] * ideal.face_normals[tc]).sum(1) > 0)]] = False
     lado = (G - margen.mean(0)) @ mesial
     out = {}

@@ -1,4 +1,4 @@
-"""Pruebas de ml/exportar_stl.py — python3 pruebas/exportar_stl.py
+"""Pruebas de Motor/exportar_stl.py — python3 pruebas/exportar_stl.py
 
 Lo que se comprueba acá no es cosmético. Un STL con los ejes mal sale ESPEJADO, y una
 arcada espejada se ve como una arcada perfectamente normal: nadie lo nota mirando. Se nota

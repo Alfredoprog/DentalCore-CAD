@@ -38,6 +38,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
+from distancia import mas_cercano
 import trimesh
 from scipy import ndimage
 from scipy.spatial import cKDTree
@@ -452,14 +453,16 @@ def eje_propio(arco: trimesh.Trimesh, etiquetas: np.ndarray, fdi: int) -> np.nda
 
 def preparar(arco: trimesh.Trimesh, etiquetas: np.ndarray, fdi: int, par: Parametros = Parametros(),
              eje: np.ndarray | None = None, sin_restos: bool = False,
-             vecino_puntos: np.ndarray | None = None, vecino_minimo_mm: float = 0.0) -> dict:
+             vecino_puntos: np.ndarray | None = None, vecino_minimo_mm: float = 0.0, tallado=None) -> dict:
     """Talla la pieza `fdi` de la arcada. `etiquetas`: FDI por cara (0 = encía). Devuelve las mallas y la verdad.
 
     `eje`: la vía de inserción impuesta (los pilares de un puente se tallan paralelos, por un eje común); sin él, la de
     menor retención de la pieza (`eje_propio`). `sin_restos`: también sale la superficie del escaneo que queda
     ADENTRO del contorno cervical por encima del margen aunque la segmentación no la marque de esta pieza (ver abajo).
     `vecino_puntos` (mundo) y `vecino_minimo_mm`: el margen de un pilar contiguo ya tallado, o la superficie del diente
-    contiguo todavía sin tallar (su margen va a caer sobre ella); donde el de esta pieza queda más cerca que eso, se baja."""
+    contiguo todavía sin tallar (su margen va a caer sobre ella); donde el de esta pieza queda más cerca que eso, se baja.
+    `tallado`: otra forma de tallar sobre la misma rejilla, `tallado(ocupado, h, paso, lo, M) -> máscara` (la usa
+    `incrustacion_virtual.py`: saca sólo la cavidad); sin él, la corona completa de `tallar`."""
     parche, gin, M = _pieza(arco, etiquetas, fdi)
     sel = etiquetas == fdi
     borde = _bordes_ordenados(parche.faces)[0]
@@ -572,7 +575,7 @@ def preparar(arco: trimesh.Trimesh, etiquetas: np.ndarray, fdi: int, par: Parame
     plano = np.stack([gx.ravel() * paso + lo[0], gy.ravel() * paso + lo[1]], 1)
     h = gz * paso + lo[2] - zm_xy(plano).reshape(dims[:2])[:, :, None]
 
-    prep = tallar(ocupado, h, paso, par)
+    prep = tallar(ocupado, h, paso, par) if tallado is None else tallado(ocupado, h, paso, lo, M)
     from skimage.measure import marching_cubes
     vv, ff, _, _ = marching_cubes(np.pad(prep, 1).astype(np.float32), 0.5, spacing=(paso,) * 3)
     vv = vv - paso + lo
@@ -619,7 +622,7 @@ def preparar(arco: trimesh.Trimesh, etiquetas: np.ndarray, fdi: int, par: Parame
     preparada = trimesh.Trimesh(preparada.vertices, tapar_agujeros_chicos(
         preparada.faces, elegir=lambda l: arbol_margen.query(preparada.vertices[l])[0].min() < 1.0), process=False)
     # la verificación del margen: tiene que estar SOBRE la arcada preparada (es lo que el CAD va a ver)
-    despegue = trimesh.proximity.closest_point(preparada, margen)[1]
+    despegue = mas_cercano(preparada, margen)[1]
     # y la arcada tiene que quedar CERRADA en la costura: ninguna arista de borde cerca del margen
     # (ni aristas recorridas dos veces en el mismo sentido: caras con la orientación cruzada)
     dirigidas = preparada.faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
@@ -633,7 +636,7 @@ def preparar(arco: trimesh.Trimesh, etiquetas: np.ndarray, fdi: int, par: Parame
     # medida de lo tallado: distancia de la corona ideal a la preparación, sobre el tercio medio (h > r)
     alto = vl[:, 2] - zm_xy(vl[:, :2])
     medio = vl[(alto > 2 * par.reduccion_axial_mm)]
-    dist = trimesh.proximity.closest_point(pm, medio[:: max(1, len(medio) // 3000)])[1] if len(medio) else np.array([np.nan])
+    dist = mas_cercano(pm, medio[:: max(1, len(medio) // 3000)])[1] if len(medio) else np.array([np.nan])
     return {
         'preparada': preparada,
         'corona_ideal': parche,                                     # en el mundo

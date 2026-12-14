@@ -7,7 +7,7 @@ import type { PasoGuia } from './leccionesCad';
  * encía son del fabricante de la barra, del material o del protocolo, y se explican así, sin valores de ejemplo. Los avisos
  * son del Motor (`barra.py`, `scanbody.py`).
  *
- * Los `videos` quedan vacíos hasta que se graben; el comentario de cada paso dice qué clips hacen falta.
+ * Los `videos` son clips grabados con la app (scripts/grabar_trabajos.mjs); créditos en public/tour/CREDITOS.md.
  */
 
 export interface ProgresoBarra {
@@ -17,9 +17,13 @@ export interface ProgresoBarra {
     cotasListas: boolean;
     disenada: boolean;
     aprueba: boolean;
+    /** el modelo con análogos armado (paso 4) */
+    modeloAnalogos: boolean;
+    /** el pilar personalizado armado (paso 5) */
+    pilar: boolean;
 }
 
-export const pasoBarra = (p: ProgresoBarra) => (!p.escaneo ? 0 : p.implantes < 2 ? 1 : 2);
+export const pasoBarra = (p: ProgresoBarra) => (!p.escaneo ? 0 : p.disenada ? 3 : p.implantes < 2 ? 1 : 2);
 
 export const LECCIONES_BARRA: PasoGuia<ProgresoBarra>[] = [
     {
@@ -54,7 +58,7 @@ export const LECCIONES_BARRA: PasoGuia<ProgresoBarra>[] = [
         titulo: 'Implantes',
         icono: 'ads_click',
         objetivo: 'Marcar cada implante, en orden de la arcada, para que el programa sepa dónde va cada pilar.',
-        videos: [{ src: 'tour/barra-implantes.mp4', titulo: 'Marcar los implantes en orden' }],
+        videos: [{ src: 'tour/barra-implantes.mp4', titulo: 'Marcar los implantes en orden' }, { src: 'tour/barra-scanbody.mp4', titulo: 'Con el STL del scanbody' }],
         queHacer: [
             { texto: 'Al abrir el escaneo ya se está marcando (el botón dice «Listo»).' },
             { texto: 'Sin scanbody: hacé clic en el centro de la plataforma de cada implante, en orden de la arcada, de un extremo al otro, sin saltear ninguno.',
@@ -118,6 +122,69 @@ export const LECCIONES_BARRA: PasoGuia<ProgresoBarra>[] = [
             'Con «Del catálogo», un alto y un ancho que no coinciden con lo que ocupan los puntos pegados.',
             'Bajar el STL sin leer los avisos.',
             'Cambiar una medida y bajar el STL viejo: al cambiar un campo el diseño anterior se borra.',
+        ],
+    },
+    {
+        titulo: 'Modelo con análogos',
+        icono: 'view_in_ar',
+        objetivo: 'Armar el modelo que se imprime con el alojamiento del análogo en cada implante, y si hace falta la máscara de encía.',
+        videos: [{ src: 'tour/barra-analogos.mp4', titulo: 'Análogos y máscara de encía' }],
+        queHacer: [
+            { texto: 'Marcá los implantes CON el scanbody (paso 2): el modelo toma de ahí la plataforma, el eje y el scanbody que tiene que sacar. Marcados con un clic sin scanbody, no alcanza.' },
+            { texto: 'En «4 · Modelo con análogos» completá el análogo con los datos de su fabricante: diámetro, profundidad del alojamiento, holgura por lado y, si se fija con tornillo por abajo, el diámetro del canal. Escribí la fuente.' },
+            { texto: 'Completá la base del modelo: altura total, base mínima y la fuente (tu impresora y tu resina).' },
+            { texto: 'Opcional: tildá «Máscara de encía» y completá el radio alrededor del implante, cuánto baja por debajo de la plataforma, la holgura y la fuente del material blando.' },
+            { texto: 'Tocá «Armar el modelo». El lienzo pasa a mostrar el modelo con los agujeros (y la máscara encima, si la pediste).', hecho: (p) => p.modeloAnalogos },
+            { texto: 'Leé lo medido: el diámetro y la profundidad de cada agujero, la pared más fina alrededor y si el canal llega a la base. Si el agujero queda afuera del modelo o la máscara sale en más pedazos que implantes, los avisos lo dicen.' },
+            { texto: 'Bajá el modelo y, si la pediste, la máscara: son dos archivos.' },
+        ],
+        paraQue: [
+            'En el laboratorio la prótesis sobre implantes se prueba sobre un modelo. En la boca hay un implante; en el modelo va un análogo: una pieza de metal con la misma conexión, que se calza en un agujero del modelo impreso.',
+            'El agujero se arma donde estaba el implante, por su eje, con las medidas que publica el fabricante del análogo. El scanbody se saca del modelo: en el escaneo sobresalía de la encía, y en el modelo su lugar lo ocupa el análogo.',
+            'La máscara de encía es la encía alrededor de cada implante impresa aparte, en material blando: se saca para ver cómo asienta el pilar sobre el análogo y se vuelve a poner para ver el perfil de la encía.',
+            'La traba antirrotacional del análogo (la forma que impide que gire) todavía no se dibuja: hace falta la forma exacta de cada fabricante.',
+        ],
+        conceptos: [
+            { termino: 'Análogo', def: 'Réplica del implante (su plataforma y su conexión) que va en el modelo en lugar del implante.' },
+            { termino: 'Alojamiento', def: 'El agujero del modelo donde entra el análogo.' },
+            { termino: 'Canal del tornillo', def: 'El túnel desde el fondo del alojamiento hasta la base, por donde entra el tornillo que fija el análogo.' },
+            { termino: 'Máscara de encía', def: 'La encía alrededor del implante como pieza aparte y removible, en material blando.' },
+        ],
+        errores: [
+            'Usar el diámetro del implante en vez del del análogo: son piezas distintas.',
+            'Armar el modelo con implantes marcados sin scanbody: no hay eje medido ni scanbody que sacar.',
+            'Un radio de máscara tan grande que toma un diente vecino: sale en más de una pieza y el aviso lo dice.',
+        ],
+    },
+    {
+        titulo: 'Pilar personalizado',
+        icono: 'hardware',
+        objetivo: 'Armar el pilar a medida que va sobre la base de titanio del implante, y dejar la arcada lista para diseñar la corona encima.',
+        videos: [{ src: 'tour/barra-pilar.mp4', titulo: 'El pilar personalizado' }],
+        queHacer: [
+            { texto: 'Marcá el implante CON el scanbody (paso 2): el pilar toma de ahí la plataforma, el eje y el scanbody, que hace falta para ver dónde está la encía alrededor.' },
+            { texto: 'En «5 · Pilar personalizado» completá la ti-base con los datos de su fabricante: diámetro, alto, el espacio para el cemento y el diámetro del canal del tornillo, con la fuente.' },
+            { texto: 'Completá la forma del pilar: el ancho en el margen (mesiodistal y vestibulolingual), cuánto va el margen por debajo de la encía, el hombro (el lugar de la corona en el margen), el alto del muñón, la convergencia y la pared mínima del material, con su fuente.' },
+            { texto: 'Tocá «Armar el pilar». El pilar aparece en el lienzo, encima del escaneo.', hecho: (p) => p.pilar },
+            { texto: 'Leé lo medido: la altura de la encía alrededor, el ángulo de emergencia (avisa por encima de 30°) y la pared más fina alrededor de la ti-base. Si algo no da, el aviso dice qué cambiar.' },
+            { texto: 'Bajá el pilar y la arcada con el pilar. La corona se diseña en «Corona» abriendo esa arcada: el margen se marca sobre el pilar, como en un diente tallado.' },
+        ],
+        paraQue: [
+            'Sobre un implante la corona no va pegada directo: va sobre un pilar. El de fábrica es redondo y de una altura; el personalizado copia lo que haría un diente: sale de la encía con su forma (más ancho de mesial a distal que de vestibular a lingual en un molar) y deja el margen de la corona apenas por debajo de la encía, donde se puede limpiar el cemento.',
+            'La base de titanio es la pieza del fabricante que calza en el implante; el pilar de zirconio u otro material se pega encima. Por eso su agujero se arma con las medidas de esa ti-base y un espacio para el cemento.',
+            'El programa mide la encía alrededor del scanbody en 72 direcciones, pone el margen a la profundidad que pediste y sube la emergencia recta desde el cuello de la ti-base. El ángulo de esa emergencia importa: por encima de 30° se asoció con más periimplantitis.',
+            'La traba antirrotacional de la ti-base todavía no se dibuja; el pilar se orienta al pegarlo.',
+        ],
+        conceptos: [
+            { termino: 'Pilar personalizado', def: 'Pieza a medida entre el implante y la corona, con la forma de salida de la encía de ese paciente.' },
+            { termino: 'Ti-base', def: 'Base de titanio del fabricante que calza en la conexión del implante; el pilar se pega encima.' },
+            { termino: 'Perfil de emergencia', def: 'La forma con que la restauración sale del implante hasta la encía.' },
+            { termino: 'Ángulo de emergencia', def: 'Cuánto se abre esa salida respecto del eje del implante.' },
+        ],
+        errores: [
+            'Pedir un pilar muy ancho con la encía baja: el ángulo de emergencia se dispara y el aviso lo dice. Más angosto o el margen más profundo.',
+            'Un muñón corto sobre una ti-base alta: la ti-base sale por arriba, o la pared queda fina. El programa no lo arma o avisa.',
+            'Usar las medidas del implante en vez de las de la ti-base: el agujero del pilar es para la ti-base.',
         ],
     },
 ];

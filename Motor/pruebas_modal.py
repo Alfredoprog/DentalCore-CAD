@@ -8,7 +8,7 @@ SIN GPU, A PROPÓSITO. El CAD de coronas no tiene un solo modelo entrenado: es n
 trimesh. En el pipeline de CBCT la placa era el 52% del costo por segundo; acá ese 52% no
 existe. Por eso esto sale centavos y no dólares.
 
-    modal run ml/pruebas_modal.py
+    modal run Motor/pruebas_modal.py        (desde la raíz del repo)
 """
 import modal
 
@@ -21,13 +21,9 @@ GIB = 16
 
 imagen = (
     modal.Image.debian_slim(python_version="3.12")
-    .pip_install(
-        "numpy", "scipy", "scikit-image", "trimesh", "DracoPy",
-        "fast-simplification", "potpourri3d", "shapely", "networkx", "rtree",
-    )
-    .add_local_dir("ml", "/repo/ml")
-    .add_local_dir("pruebas", "/repo/pruebas")
-    .add_local_dir("playground/public/coronas", "/repo/playground/public/coronas")
+    .pip_install_from_requirements("requisitos.txt")             # lo mismo que el Motor local, con sus versiones
+    .add_local_dir("Motor", "/repo/Motor")
+    .add_local_dir("Frontend/public/coronas", "/repo/Frontend/public/coronas")
 )
 
 app = modal.App("dentalcore-pruebas")
@@ -42,7 +38,7 @@ def correr(solo: str = ""):
     import subprocess
     import time
 
-    os.chdir("/repo")
+    os.chdir("/repo/Motor")
     res = []
     t_ini = time.time()
     for f in sorted(glob.glob("pruebas/*.py")):

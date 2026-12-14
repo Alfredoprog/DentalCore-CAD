@@ -1,3 +1,4 @@
+import { irA } from '../navegacion/pantallas';
 import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PASOS } from '../diseno/pasosCad';
@@ -91,6 +92,18 @@ export const BienvenidaCAD: React.FC<{ onModo: (m: ModoTour) => void }> = ({ onM
                             3D, qué es cada trabajo y un glosario.
                         </span>
                         <span className="material-symbols-outlined text-[20px] text-acento">arrow_forward</span>
+                    </button>
+
+                    <button id="bienvenida-manual" onClick={() => { onModo(null); irA('manual'); }}
+                            className="levita flex items-center gap-3 p-3 rounded-2xl bg-white ring-1 ring-amber-200 hover:bg-amber-50 text-left text-[12.5px] text-body leading-snug">
+                        <span className="grid place-items-center w-9 h-9 shrink-0 rounded-xl bg-amber-50 text-aviso">
+                            <span className="material-symbols-outlined text-[20px]">menu_book</span>
+                        </span>
+                        <span className="flex-1">
+                            <b>Introducción a la odontología digital.</b> El manual: escaneo, archivos, diseño, materiales, fresado e
+                            impresión, con piezas para tocar, preguntas y las fuentes de cada dato.
+                        </span>
+                        <span className="material-symbols-outlined text-[20px] text-aviso">arrow_forward</span>
                     </button>
 
                     <section className="flex gap-2.5 p-3 rounded-2xl bg-sky-50 ring-1 ring-sky-100 text-[12.5px] text-body leading-relaxed">

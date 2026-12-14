@@ -1,4 +1,4 @@
-"""Pruebas de ml/simplificar_malla.py — correr con: python3 pruebas/simplificar_malla.py"""
+"""Pruebas de Motor/simplificar_malla.py — correr con: python3 pruebas/simplificar_malla.py"""
 import sys, pathlib, numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from skimage import measure

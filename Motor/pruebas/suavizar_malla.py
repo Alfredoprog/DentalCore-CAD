@@ -1,4 +1,4 @@
-"""Pruebas de ml/suavizar_malla.py — python3 pruebas/suavizar_malla.py"""
+"""Pruebas de Motor/suavizar_malla.py — python3 pruebas/suavizar_malla.py"""
 import sys, pathlib, numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from skimage import measure

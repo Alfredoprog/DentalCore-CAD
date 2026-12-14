@@ -7,7 +7,7 @@ import type { PasoGuia } from './leccionesCad';
  * explica como «lo declara el fabricante» o «lo decide el profesional», nunca con un valor de ejemplo. Los avisos son del
  * Motor (`ferula.py`, `mordida.py`): acá se explica qué quieren decir, no se repiten sus umbrales.
  *
- * Los `videos` quedan vacíos hasta que se graben; el comentario de cada paso dice qué clips hacen falta.
+ * Los `videos` son clips grabados con la app (scripts/grabar_trabajos.mjs); créditos en public/tour/CREDITOS.md.
  */
 
 /** Lo que la pantalla de la férula ya sabe de su avance. */
@@ -118,6 +118,8 @@ export const LECCIONES_FERULA: PasoGuia<ProgresoFerula>[] = [
             'Alisados: el de la base hace que la férula no entre en surcos finos (cambia cómo asienta, no el grosor); el de arriba rellena surcos de la cara de arriba.',
         ],
         conceptos: [
+            { termino: 'Aplanar el posterior', def: 'En los dientes de atrás, la cara de arriba de la férula sube hasta un plano: las cúspides de enfrente apoyan parejo en una superficie lisa, sin quedar trabadas.' },
+            { termino: 'Apertura incisal', def: 'Cuánto quedan separados los incisivos con la férula puesta. Vacío = cierra hasta el contacto.' },
             { termino: 'Intradós', def: 'La cara interna de la férula, la que apoya sobre los dientes.' },
             { termino: 'Separador', def: 'Espacio entre el diente y el intradós.' },
             { termino: 'IFU', def: 'Instrucciones de uso del fabricante del material. Es la fuente de sus medidas.' },
@@ -136,7 +138,10 @@ export const LECCIONES_FERULA: PasoGuia<ProgresoFerula>[] = [
         titulo: 'Diseñar',
         icono: 'verified',
         objetivo: 'Generar la férula, leer lo que midió el programa y bajar el STL.',
-        videos: [{ src: 'tour/ferula-disenar.mp4', titulo: 'Diseñar, leer los avisos y bajar el STL' }],
+        videos: [{ src: 'tour/ferula-disenar.mp4', titulo: 'Diseñar, leer los avisos y bajar el STL' },
+                 { src: 'tour/ferula-articulador.mp4', titulo: 'Comprobar con el articulador' },
+                 { src: 'tour/ferula-rampa.mp4', titulo: 'Rampa canina propuesta con el articulador' },
+                 { src: 'tour/sonrisa-removible.mp4', titulo: 'Sonrisa removible: el encerado por fuera' }],
         queHacer: [
             { texto: 'Tocá «4 · Diseñar». Si está gris, falta algo: el eje («Proponer»), un borde de al menos 3 puntos, alguna de las seis medidas o la fuente. Tarda unos segundos.',
               hecho: (p) => p.disenada },
@@ -147,6 +152,7 @@ export const LECCIONES_FERULA: PasoGuia<ProgresoFerula>[] = [
             { texto: 'Opcional, rampa canina: en «Rampa canina» tocá «Marcar» y hacé dos clics SOBRE LA FÉRULA: primero donde apoya el canino de enfrente, después hacia dónde se va al mover la mandíbula de costado. Completá el ángulo (°), el ancho (mm) y la fuente de la inclinación, y volvé a diseñar.' },
             { texto: 'Opcional, con antagonista: tildá «Comprobar con el articulador», completá Guía condílea, Ángulo de Bennett y Recorrido lateral con la fuente de los cóndilos (además del montaje), y diseñá. Debajo aparece, para cada lado, si lo que no es rampa se separa.' },
             { texto: 'Con el articulador cargado y un solo clic de rampa aparece «Proponer con el articulador»: elegí el lado, el recorrido y cuánto más larga querés la rampa («sobra») con su fuente; con el ángulo escrito, el programa sigue al canino y propone los dos puntos.' },
+            { texto: 'Sonrisa removible (una cáscara estética que entra a presión sobre los dientes): primero armá el encerado en «Encerado» sobre ESTA misma arcada. Acá, en «2 · Eje y borde», tildá «Sonrisa removible» ANTES de «Proponer»: lejos del encerado el borde queda a los mm que escribiste bajo las cúspides, y cerca baja hasta el borde cervical del encerado, para que la cáscara lo copie entero. Después diseñá: la cara de afuera pasa a ser el encerado.' },
             { texto: 'Cuando aprueba, tocá «Descargar STL».' },
         ],
         paraQue: [
@@ -154,12 +160,14 @@ export const LECCIONES_FERULA: PasoGuia<ProgresoFerula>[] = [
             '«Estanca» quiere decir que la malla es cerrada, sin agujeros: es lo que una impresora o una fresadora pueden leer.',
             'La rampa canina es una subida en la zona del canino: cuando la mandíbula se mueve de costado, el canino de enfrente sube por ella y separa los dientes de atrás. La inclinación la decide el profesional.',
             'La comprobación con el articulador mueve la mandíbula con la férula puesta y mide si, fuera de la rampa, algo sigue tocando.',
+            'La sonrisa removible es la misma construcción con otra cara de afuera: por dentro asienta igual (bloqueo, retención permitida y separador) y por fuera copia el encerado. Donde el encerado deja menos que el separador más el espesor (sobre todo en las retenciones del cuello, que se bloquean), manda el espesor y la cáscara queda más gruesa que el encerado: el programa dice cuánto. Donde el encerado termina en filo (su borde cervical), la cáscara también termina fina, y el aviso de espesor lo marca.',
         ],
         conceptos: [
             { termino: 'Lateralidad', def: 'El movimiento de la mandíbula hacia un costado.' },
             { termino: 'Separarse (desoclusión)', def: 'Que los dientes de atrás dejen de tocar durante el movimiento, porque otro diente (acá, la rampa) los guía.' },
             { termino: 'Guía condílea / Bennett', def: 'Ángulos que describen cómo se mueven las articulaciones de la mandíbula. Salen de un registro del paciente o de valores medios publicados, con su fuente.' },
             { termino: 'Estanca', def: 'Malla cerrada, sin agujeros ni bordes sueltos: la que se puede fabricar.' },
+            { termino: 'Sonrisa removible', def: 'Cáscara estética removible que copia el encerado y se retiene a presión en las retenciones de los dientes, sin tallarlos.' },
         ],
         errores: [
             'Bajar el STL sin leer los avisos.',

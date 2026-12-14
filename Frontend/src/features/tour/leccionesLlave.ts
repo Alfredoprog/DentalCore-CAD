@@ -1,0 +1,108 @@
+import type { PasoGuia } from './leccionesCad';
+
+/**
+ * LA GUÍA DE LA LLAVE DE REDUCCIÓN (`PantallaLlave.tsx`): un paso por cada bloque numerado de la pantalla.
+ *
+ * Mismas reglas que `leccionesCad.ts`: ningún número sin fuente. La holgura, la pared y el ancho de la ranura dependen de
+ * la resina y de la impresora; la reducción mínima, del material de la restauración. Los avisos son del Motor
+ * (`llave_reduccion.py`): acá se explica qué quieren decir.
+ */
+
+export interface ProgresoLlave {
+    archivos: boolean;
+    objetivo: boolean;
+    tallada: boolean;
+    eje: boolean;
+    puntosBorde: number;
+    medidas: boolean;
+    ranuras: number;
+    llave: boolean;
+    aprueba: boolean;
+}
+
+export const pasoLlave = (p: ProgresoLlave) => (!p.objetivo ? 0 : !p.eje || p.puntosBorde < 3 ? 1 : !p.medidas ? 2 : !p.llave ? 3 : 4);
+
+export const LECCIONES_LLAVE: PasoGuia<ProgresoLlave>[] = [
+    {
+        titulo: 'El objetivo y lo tallado',
+        icono: 'folder_open',
+        objetivo: 'Cargar la forma final (el encerado sobre la arcada) y, si ya está, el escaneo de los dientes tallados.',
+        videos: [{ src: 'tour/llave.mp4', titulo: 'Llave de reducción, de punta a punta' }],
+        queHacer: [
+            { texto: 'Arrastrá los escaneos al recuadro punteado, o tocá «Elegir archivos».', hecho: (p) => p.archivos },
+            { texto: 'Tocá la ficha del objetivo: el modelo del encerado (de «Encerado diagnóstico» → modelo) o el escaneo sano si la restauración repite la forma del diente.', hecho: (p) => p.objetivo },
+            { texto: 'Opcional: si ya tallaste, elegí abajo el escaneo con los dientes tallados. Con él, la llave mide la reducción en cada ranura.', hecho: (p) => p.tallada },
+        ],
+        paraQue: [
+            'Una llave de reducción (o guía de tallado) es una pieza que se apoya en los dientes y muestra dónde va a quedar la cara de afuera de la restauración. Con ella puesta sobre el diente tallado, el espacio que queda es el lugar del material: si es poco, la restauración queda fina o sobrecontorneada.',
+            'Antes se hacía con silicona sobre el encerado de yeso, cortada en el medio. Acá se diseña sobre el encerado digital y se imprime.',
+        ],
+        conceptos: [
+            { termino: 'Objetivo', def: 'La forma final que se busca: el encerado, o el diente sano si se restaura igual.' },
+            { termino: 'Reducción', def: 'Cuánto se talla el diente: el espacio que va a ocupar el material de la restauración.' },
+        ],
+        errores: ['Usar como objetivo el escaneo con los dientes ya tallados: la llave copia lo tallado y no muestra nada.'],
+    },
+    {
+        titulo: 'Vía de entrada y borde',
+        icono: 'border_outer',
+        objetivo: 'Que el programa proponga desde dónde entra la llave y hasta dónde llega.',
+        queHacer: [
+            { texto: 'Escribí cuántos mm adentro del borde del escaneo termina la llave y tocá «Proponer».', hecho: (p) => p.eje },
+            { texto: 'Mirá el contorno: tiene que abarcar los dientes que se tallan y uno o dos vecinos de cada lado (ahí apoya). Si no, «Marcar a mano».', hecho: (p) => p.puntosBorde >= 3 },
+            { texto: 'La vía de entrada es desde dónde se pone la llave (desde oclusal o incisal). Si quedó dada vuelta, «Invertir».' },
+        ],
+        paraQue: [
+            'La llave apoya en los dientes que NO se tallan: por eso tiene que llegar a los vecinos. Sobre los que se tallan, su cara de adentro es el contorno final, y ahí no apoya.',
+            'Los socavados se rellenan a lo largo de la vía de entrada, para que la llave entre y salga sin trabarse.',
+        ],
+        conceptos: [{ termino: 'Vía de entrada', def: 'La dirección en la que la llave se pone y se saca.' }],
+        errores: ['Un borde que sólo cubre el diente a tallar: sin vecinos no hay dónde apoyar, y la llave se mueve.'],
+    },
+    {
+        titulo: 'Medidas',
+        icono: 'straighten',
+        objetivo: 'Declarar la holgura, la pared y el ancho de la ranura, con su fuente.',
+        queHacer: [
+            { texto: 'Holgura de asiento: el espacio entre la llave y el objetivo para que entre sin forzar (depende de la resina y de la impresora). La pared y el mínimo, del fabricante de la resina.', hecho: (p) => p.medidas },
+            { texto: 'Ancho de la ranura: por donde vas a mirar o meter la sonda.' },
+            { texto: 'Opcional: la reducción mínima del material de la restauración (con su fuente). Si se carga y hay escaneo tallado, el programa avisa donde la reducción queda por debajo.' },
+        ],
+        paraQue: [
+            'Con la sonda en la ranura se lee la reducción MÁS la holgura: por eso la holgura se declara y se mide.',
+            'En un estudio de laboratorio, las guías impresas de pared de 2 mm con ventanas en la cara vestibular dieron reducciones más exactas que tallar a mano.',
+        ],
+        conceptos: [{ termino: 'Holgura de asiento', def: 'Lo que se deja entre la pieza impresa y el diente para que entre: la impresión nunca es exacta.' }],
+        errores: ['Holgura cero: la llave impresa no entra, o entra forzada y se levanta, y entonces toda la medida está corrida.'],
+    },
+    {
+        titulo: 'Las ranuras',
+        icono: 'vertical_split',
+        objetivo: 'Marcar dónde se corta la llave para ver la reducción.',
+        queHacer: [
+            { texto: 'Elegí el lado (vestibular para carillas y la cara de adelante; lingual para mirar por atrás) y tocá «Marcar ranuras».' },
+            { texto: 'Hacé clic en el borde incisal (o el surco central) de cada diente que se talla.', hecho: (p) => p.ranuras > 0 },
+            { texto: 'Tocá «Armar la llave».' },
+        ],
+        paraQue: [
+            'Cada ranura corta la llave en el plano del medio del diente, de adelante hacia atrás, desde un poco más allá del borde incisal hasta afuera. En el corte se ve el perfil del contorno final; con la llave puesta, el hueco hasta el diente es lo que falta tallar (o lo que ya se talló).',
+            'La otra mitad queda sin cortar y sostiene la llave en una pieza.',
+        ],
+        conceptos: [{ termino: 'Ranura', def: 'Un corte angosto en la llave por donde se ve el perfil o entra la sonda.' }],
+        errores: ['Marcar la ranura sobre un diente que no se talla: ahí no hay nada que medir, y si hay escaneo tallado el Motor lo avisa.'],
+    },
+    {
+        titulo: 'Armar y leer lo medido',
+        icono: 'fact_check',
+        objetivo: 'Que el programa arme la llave y medir lo que salió.',
+        queHacer: [
+            { texto: 'Leé lo medido: la holgura real y, si cargaste lo tallado, la reducción en cada ranura (caras oclusales o incisales y axiales).', hecho: (p) => p.llave },
+            { texto: 'Si aprueba, bajá el STL para imprimir.', hecho: (p) => p.aprueba },
+        ],
+        paraQue: [
+            'La reducción se informa con su mediana, su rango y lo que pasa el 90 % de los puntos: hacia el margen siempre baja a cero (ahí termina la preparación), así que el mínimo solo no dice nada.',
+        ],
+        conceptos: [{ termino: 'Mediana', def: 'El valor del medio: la mitad de los puntos tiene más, la otra mitad menos.' }],
+        errores: ['Leer la reducción mínima como un error: es el borde de la preparación. Mirá la mediana y el 90 %.'],
+    },
+];

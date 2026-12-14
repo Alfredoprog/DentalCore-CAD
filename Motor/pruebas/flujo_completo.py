@@ -137,10 +137,13 @@ if not munon.any():
     raise SystemExit("el fresón se comió el muñón entero")
 # EL ANTAGONISTA, BAJADO A PROPÓSITO PARA QUE INTERFIERA. Tal como está construido ―una
 # esfera lejos― la penetración es 0 y el corte no tendría nada que hacer: la prueba pasaría
-# sin ejercitar nada. Se lo baja 2 mm con la MATRIZ, que además es cómo llega de verdad
-# ―cada grupo de oclusión trae la suya― y de paso comprueba que la 4×4 se aplica en la cadena.
+# sin ejercitar nada. Se lo baja con la MATRIZ, que además es cómo llega de verdad ―cada grupo
+# de oclusión trae la suya― y de paso comprueba que la 4×4 se aplica en la cadena. Se baja hasta
+# meterse 0,6 mm en la punta de la corona, medida: con un descenso fijo (eran 2 mm) la prueba
+# dependía del alto de la pieza de biblioteca, y con la biblioteca modelada (12/12, el 16 más
+# bajo) dejó de tocarla.
 BAJA = np.eye(4)
-BAJA[2, 3] = -2.0
+BAJA[2, 3] = (float(ad.vertices[:, 2].max()) - 0.6) - float(ANT_V[:, 2].min())
 GRUPOS = [Antagonista(ANT_V, ANT_F, tipo="arcadas_registradas", grupo="céntrica",
                       transformacion=BAJA)]
 HOLG = Holgura(distancia_antagonista_mm=max(0.2, PASO * 2), espesor_minimo_mm=0.60,

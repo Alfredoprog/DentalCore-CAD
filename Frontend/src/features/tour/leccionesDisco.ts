@@ -6,7 +6,7 @@ import type { PasoGuia } from './leccionesCad';
  * Mismas reglas que `leccionesCad.ts`: el disco, la separación y los conectores son del fabricante del disco, de la fresa y
  * del laboratorio, con su fuente; no hay valores de ejemplo. Lo medido y los avisos son del Motor (`anidado.py`).
  *
- * Los `videos` quedan vacíos hasta que se graben; el comentario de cada paso dice qué clips hacen falta.
+ * Los `videos` son clips grabados con la app (scripts/grabar_trabajos.mjs); créditos en public/tour/CREDITOS.md.
  */
 
 export interface ProgresoDisco {

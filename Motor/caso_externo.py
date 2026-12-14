@@ -37,6 +37,7 @@ import re
 import xml.etree.ElementTree as ET
 
 import numpy as np
+from distancia import mas_cercano
 
 #: tipo de trabajo del proyecto → el nuestro. Lo que no está acá se informa con su nombre original, sin adivinar.
 TIPOS = {
@@ -257,7 +258,7 @@ def leer(carpeta: str, medir_margenes: bool = True) -> dict | None:
         import trimesh
         if local not in cache:
             cache[local] = trimesh.load(local, process=False, force="mesh")
-        d = trimesh.proximity.closest_point(cache[local], np.asarray(p["margen"]))[1]
+        d = mas_cercano(cache[local], np.asarray(p["margen"]))[1]
         p["margen_sobre_escaneo_mm"] = round(float(np.percentile(d, 95)), 4)
         if p["margen_sobre_escaneo_mm"] > MARGEN_SOBRE_ESCANEO_MM:
             # el proyecto puede nombrar mal el escaneo (casos armados a mano: en una demo el margen está sobre
@@ -274,7 +275,7 @@ def leer(carpeta: str, medir_margenes: bool = True) -> dict | None:
                         cache[m] = None
                 if cache[m] is None or not len(getattr(cache[m], "faces", [])):
                     continue
-                d2 = float(np.percentile(trimesh.proximity.closest_point(cache[m], np.asarray(p["margen"]))[1], 95))
+                d2 = float(np.percentile(mas_cercano(cache[m], np.asarray(p["margen"]))[1], 95))
                 if d2 <= MARGEN_SOBRE_ESCANEO_MM:
                     sobre.append((m, d2))
             if len(sobre) == 1:
@@ -372,7 +373,7 @@ def _leer_parcial(ruta: str, carpeta: str, mallas: list, medir: bool, avisos: li
                 import trimesh
                 if malla_r is None:
                     malla_r = trimesh.load(ruta_r, process=False, force="mesh")
-                d = trimesh.proximity.closest_point(malla_r, np.asarray(pts))[1]
+                d = mas_cercano(malla_r, np.asarray(pts))[1]
                 q["margen_sobre_reconstruccion_mm"] = round(float(np.percentile(d, 95)), 4)
                 if q["margen_sobre_reconstruccion_mm"] > MARGEN_SOBRE_ESCANEO_MM:
                     avisos.append(f"{nombre_p}, pieza {q['pieza']}: el margen no está sobre «{nombre}» (p95 a "

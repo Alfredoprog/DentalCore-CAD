@@ -1,4 +1,4 @@
-"""Pruebas de ml/cortar_antagonista.py — python3 pruebas/cortar_antagonista.py
+"""Pruebas de Motor/cortar_antagonista.py — python3 pruebas/cortar_antagonista.py
 
 Esta función MODIFICA la pieza, que es distinto de medirla. Una medición equivocada se
 discute; un corte equivocado se fabrica.

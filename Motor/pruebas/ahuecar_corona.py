@@ -1,4 +1,4 @@
-"""Pruebas de ml/ahuecar_corona.py — python3 pruebas/ahuecar_corona.py
+"""Pruebas de Motor/ahuecar_corona.py — python3 pruebas/ahuecar_corona.py
 
 Ahuecar es donde una corona deja de ser un dibujo y pasa a ser una pieza que se cementa. Dos
 números deciden si sirve, y los dos son invisibles en pantalla:

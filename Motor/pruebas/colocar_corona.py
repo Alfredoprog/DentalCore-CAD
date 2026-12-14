@@ -1,4 +1,4 @@
-"""Pruebas de ml/colocar_corona.py — python3 pruebas/colocar_corona.py
+"""Pruebas de Motor/colocar_corona.py — python3 pruebas/colocar_corona.py
 
 LA PRUEBA QUE MANDA ACÁ es que la corona NO quede invertida. El plano de una curva cerrada
 tiene dos normales, y con la equivocada la corona queda con el oclusal hacia la raíz. Se ve
@@ -34,8 +34,8 @@ def margen_para(V0, escala=1.0, centro=(0, 0, 0), n=180):
 
 
 hay = piezas_disponibles()
-ok(len(hay) == 30 and 11 in hay and 27 in hay and 31 in hay and 48 in hay and 18 not in hay,
-   "la biblioteca declara sus 30 piezas (superior sin terceros molares, inferior completa)", f"{hay[0]}–{hay[-1]}")
+ok(hay == [*range(11, 19), *range(21, 29), *range(31, 39), *range(41, 49)],
+   "la biblioteca declara sus 32 piezas (las dos arcadas completas, con los terceros molares)", f"{hay[0]}–{hay[-1]}")
 
 V0, F0 = cargar(16)
 M = margen_para(V0)
@@ -121,7 +121,7 @@ ok(r_v.procedencia["giro_declarado"] is True and not r_v.procedencia["aviso"],
 
 # ══ 6. SE NIEGA EN VEZ DE INVENTAR ════════════════════════════════════════════════════════
 try:
-    cargar(18)
+    cargar(19)
     ok(False, "una pieza que no está tendría que rechazarse")
 except FileNotFoundError as e:
     ok("NO se sustituye" in str(e),
@@ -149,7 +149,7 @@ except ValueError as e:
     ok("no fija el giro" in str(e),
        "y un vestibular paralelo al eje también: no fija nada")
 
-# ══ 7. LAS 14 SE COLOCAN ══════════════════════════════════════════════════════════════════
+# ══ 7. LAS 32 SE COLOCAN ══════════════════════════════════════════════════════════════════
 malas = []
 for fdi in hay:
     Vx, _ = cargar(fdi)
@@ -160,7 +160,7 @@ for fdi in hay:
             malas.append(fdi)
     except Exception:
         malas.append(fdi)
-ok(not malas, "las 14 piezas se colocan sin invertirse",
+ok(not malas, f"las {len(hay)} piezas se colocan sin invertirse",
    "todas con el oclusal arriba" if not malas else f"fallan {malas}")
 
 # ══ 8. EL MARCO DE LA BIBLIOTECA ══════════════════════════════════════════════════════════
@@ -180,21 +180,51 @@ giros = [abs(c["giro_contra_arcada_grados"]) for c in man["coronas"]]
 ok(man.get("marco", {}).get("mesial") == [1.0, 0.0, 0.0] and max(giros) <= 10,
    "la biblioteca declara su marco (+X mesial) y la arcada de origen lo confirma", f"giro máximo {max(giros):.1f}°")
 ok(all(c["contactos"]["mesial"] for c in man["coronas"])
-   and all(c["contactos"]["distal"] is None for c in man["coronas"] if c["fdi"] in (17, 27, 38, 48)),
-   "y trae los contactos de cada corona (sin distal la 17, 27, 38 y 48, que no tienen vecino)")
-# LA INFERIOR (LXT): cada corona estanca, el cuello tapado del lado −Z (+Z es oclusal), el contacto mesial en +X y
-# cada 3x con las medidas de su 4x (son espejo)
+   and all(c["contactos"]["distal"] is None for c in man["coronas"] if c["fdi"] in (18, 28, 38, 48))
+   and all(c["contactos"]["distal"] for c in man["coronas"] if c["fdi"] in (17, 27, 37, 47)),
+   "y trae los contactos de cada corona (sin distal la 18, 28, 38 y 48, que no tienen vecino; la 17 sí)")
+# LAS 32 (modeladas): cada corona estanca, el contacto mesial en +X, el cuadrante 2 con las medidas del 1 y el 3 con
+# las del 4 (son espejo) y el error de la simplificación medido exacto contra su pieza subdividida
 import trimesh  # noqa: E402
-inf = {c["fdi"]: c for c in man["coronas"] if c["fdi"] > 30}
-estancas = [f for f in inf if trimesh.Trimesh(*cargar(f), process=True).is_watertight]
-tapas_abajo = all(inf[f]["cuello_z_mm"] < -2 for f in inf if inf[f].get("cuello_tapado"))
-mesial_x = all(inf[f]["contactos"]["mesial"][0] > 2 for f in inf)
-espejo = all(np.allclose(inf[f]["caja_mm"], inf[f + 10]["caja_mm"], atol=0.05) for f in inf if f // 10 == 3)
-ok(len(inf) == 16 and len(estancas) == 16 and tapas_abajo and mesial_x and espejo
-   and max(c["error_mm"] for c in inf.values()) <= 0.1,
-   "inferior LXT: 16 coronas estancas, el cuello tapado del lado −Z, el contacto mesial en +X, 3x = 4x espejados, "
-   "error ≤ 0,1 mm", f"error máx {max(c['error_mm'] for c in inf.values())} mm · tapadas "
-   f"{sorted(f for f in inf if inf[f].get('cuello_tapado'))}")
+todas = {c["fdi"]: c for c in man["coronas"]}
+estancas = [f for f in todas if trimesh.Trimesh(*cargar(f), process=True).is_watertight]
+mesial_x = all(todas[f]["contactos"]["mesial"][0] > 2 for f in todas)
+espejo = all(np.allclose(todas[f]["caja_mm"], todas[{2: f - 10, 3: f + 10}[f // 10]]["caja_mm"], atol=0.05)
+             for f in todas if f // 10 in (2, 3))
+ok(len(todas) == 32 and len(estancas) == 32 and mesial_x and espejo and max(c["error_mm"] for c in todas.values()) <= 0.05,
+   "las 32 coronas estancas, el contacto mesial en +X, 2x = 1x y 3x = 4x espejados, error ≤ 0,05 mm",
+   f"error máx {max(c['error_mm'] for c in todas.values())} mm")
+# SIN AGUJAS: triángulos de calidad < 0,1 (4√3·área / Σ lados²; 1 = equilátero). El ajuste de contactos no mueve un
+# vértice si eso da vuelta una cara, y con agujas casi todo movimiento da vuelta alguna: con 3.609 en la 16 la corona
+# quedaba 0,37 mm metida en la restauración de enfrente (12/12). Se cuenta sobre el .drc, no se cree al manifiesto; la
+# contraprueba es que la cuenta SÍ ve una aguja (un triángulo de 10 × 0,05 mm)
+
+
+def _agujas(V, F):
+    a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    q = 4 * np.sqrt(3) * 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1) / (
+        np.square(b - a).sum(1) + np.square(c - b).sum(1) + np.square(a - c).sum(1))
+    return int((q < 0.1).sum())
+
+
+_por_forma = {f["id"]: sum(_agujas(*cargar(p, cc.carpeta_forma(f["id"]))) for p in todas)
+              for f in man.get("formas", [])} or {"única": sum(_agujas(*cargar(p)) for p in todas)}
+ok(max(_por_forma.values()) <= 32 and _agujas(np.array([[0, 0, 0], [10, 0, 0], [5, 0.05, 0]], float), np.array([[0, 1, 2]])) == 1,
+   "las coronas no tienen agujas (triángulos de calidad < 0,1), y la cuenta sí ve una", str(_por_forma))
+# LAS FORMAS: la misma pieza con otro contorno, cada una completa; una forma que no está se rechaza
+formas = man.get("formas", [])
+carpetas = [cc.carpeta_forma(f["id"]) for f in formas[1:]]
+completas = all(piezas_disponibles(c) == hay for c in carpetas)
+distintas = len({tuple(json.load(open(os.path.join(c, "coronas.json")))["coronas"][0]["caja_mm"])
+                 for c in [cc.BIBLIOTECA, *carpetas]}) == len(formas)
+ok(len(formas) >= 2 and cc.carpeta_forma(None) == cc.BIBLIOTECA and completas and distintas,
+   "las formas: cada una con las 32 piezas, y el 11 de cada una distinto (no son copias de la de siempre)",
+   f"{len(formas)} formas")
+try:
+    cc.carpeta_forma("no-existe")
+    ok(False, "una forma que no está tendría que rechazarse")
+except ValueError as e:
+    ok("no tiene la forma" in str(e), "contraprueba: una forma que no está se rechaza en vez de usar la de siempre")
 # y se coloca como una superior: en un margen de su propio cuello, con la oclusal y el vestibular declarados
 V36, F36 = cargar(36)
 r36 = colocar(36, margen_para(V36), direccion_oclusal=[0, 0, 1], vestibular=[0, -1, 0])

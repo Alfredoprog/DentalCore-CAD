@@ -251,7 +251,7 @@ export interface Oclusion {
     aprueba: boolean;
     avisos: string[];
     dinamico?: { poses: number; montaje: string; condilos: string; recorridos: Record<string, number>;
-        interferencia_antes_mm: Record<string, number>; interferencia_despues_mm: Record<string, number> | null } | null;
+        interferencia_antes_mm: Record<string, number>; interferencia_despues_mm: Record<string, number> | null; registrado?: boolean } | null;
     hallazgos?: { codigo: string; nivel: string; que_es: string; mensaje: string; bloquea: boolean }[];
     medidas?: {
         desplazamiento_max_mm: number;
@@ -302,7 +302,47 @@ export interface Articulador {
     restauracion?: { holgura_dinamica_min: (number | null)[]; holgura_estatica: (number | null)[]; interferencia_max_mm: number };
 }
 
+/** La estructura para estratificar (`reducir_corona`): la corona achicada o la cofia, para armar la cáscara encima. */
+/** `perno_munon`: el perno muñón medido (largo y diámetro del perno, muñón, cemento real, férula por sector). */
+export interface PernoMunon {
+    aprueba: boolean; avisos: string[]; stl: string; archivo: string;
+    medidas: { largo_perno_mm: number; diametro_entrada_mm: number | null; diametro_fondo_mm: number | null; alto_munon_mm: number;
+        convergencia_grados: number | null; cemento_minimo_mm: number; ferula_min_mm: number; ferula_mediana_mm: number;
+        ferula_por_sector_mm: number[]; sellado_apical_mm: number | null; volumen_mm3: number; cerrada: boolean; piezas: number };
+}
+
+/** `telescopica`: la corona primaria (collar + pared fresada) y la secundaria encima, medidas por el Motor. */
+export interface Telescopica {
+    aprueba: boolean; avisos: string[];
+    primaria: { stl: string; archivo: string }; secundaria: { stl: string; archivo: string };
+    medidas: { conicidad_grados: number | null; alto_retentivo_mm: number; espesor_primaria_pared_mm: number | null;
+        espesor_primaria_oclusal_mm: number | null; cemento_minimo_mm: number; espesor_secundaria_mm: number | null;
+        espesor_secundaria_oclusal_mm: number | null; espacio_radial_mm: number | null; espacio_oclusal_mm: number | null;
+        escalon_mm: number | null; secundaria_toca_escaneo: number; volumen_primaria_mm3: number; volumen_secundaria_mm3: number;
+        cerradas: boolean; piezas: number[] };
+}
+
+/** `tallado_virtual`: el diente sano tallado en la computadora (el muñón del provisorio cáscara). */
+export interface Tallada {
+    aprueba: boolean; avisos: string[]; malla: string; stl: string; diente_stl: string; margen: [number, number, number][];
+    medidas: { reduccion_mediana_mm: number; reduccion_p10_mm: number; reduccion_p90_mm: number; margen_a_malla_max_mm: number };
+}
+
+export interface EstructuraReducida {
+    stl: string;
+    medidas: { tipo: 'reducida' | 'cofia'; reduccion_pedida_mm: number | null; fuente: string; volumen_anatomica_mm3: number;
+        volumen_estructura_mm3: number; separacion_de_la_anatomica_mm?: { mediana: number; p5: number; p95: number } };
+}
+
 /** El sólido de la corona (cáscara de Apex) medido por el Motor (`medir_solido`). */
+/** `anclaje`: la corona con el anclaje extracoronal de bola, lo MEDIDO sobre la malla unida. */
+export interface AnclajeDisenado {
+    aprueba: boolean; avisos: string[]; archivo: string; stl: string;
+    medido: { centro_bola: number[]; diametro_bola_mm: number | null; diametro_cuello_mm: number | null; retencion_mm: number | null;
+        estanca: boolean; volumen_mm3: number | null; separacion_reborde_mm?: number; al_antagonista_mm?: number };
+    cotas: { diametro_bola_mm: number; diametro_cuello_mm: number; largo_cuello_mm: number; separacion_reborde_mm: number; fuente: string };
+}
+
 export interface SolidoMedido {
     /** Corona sobre implante: el canal del tornillo medido (`canal_tornillo`). */
     canal?: { aprueba: boolean; avisos: string[]; atraviesa: boolean; radio_min_mm?: number; pared_min_mm?: number;
@@ -323,6 +363,9 @@ export interface SolidoMedido {
         oclusal?: { minimo_mm: number; min_mm: number; bajo_minimo: number; puntos: number };
         axial?: { minimo_mm: number; min_mm: number; bajo_minimo: number; puntos: number };
         franja_margen?: { minimo_mm: number; transicion_mm: number; fuente: string; min_mm: number | null; bajo_minimo: number; puntos: number } };
+    /** Con estructura (reducida o cofia): de la anatómica a la cara de afuera del sólido, el lugar de la cerámica de recubrimiento. */
+    capa_ceramica?: { estructura: 'reducida' | 'cofia'; mediana_mm: number; p5_mm: number; p95_mm: number; max_mm: number; puntos: number;
+        capa_maxima?: { mm: number; fuente: string; puntos_que_la_pasan: number } };
     /** Del muñón (donde rige el mínimo) al antagonista, contra cemento + espesor: la falta de reducción de la preparación. */
     lugar_corona?: { min_mm: number; pide_mm: number; falta_max_mm: number; puntos_cortos: number; puntos: number };
     /** Aristas plegadas de la cáscara (caras casi opuestas): no frenan, se muestran. */
@@ -478,11 +521,111 @@ export interface FerulaPropuesta {
     largo_mm?: number; profundidad_mm?: number;
 }
 
+/** `protesis_propuesta`: eje del reborde, borde de la base y cresta (cada 1 mm), para confirmar. */
+export interface EsqueleticoParalelizado {
+    eje: [number, number, number];
+    ecuador: number[][];
+    socavado: number[][];
+}
+export interface EsqueleticoArmazon {
+    aprueba: boolean;
+    avisos: string[];
+    archivo: string | null;
+    stl: string | null;
+    estanca: boolean;
+    volumen_mm3: number;
+    cuerpos: number;
+    sueltas: string[];
+    medido: {
+        conector: { espesor_min_mm: number | null; espesor_mediana_mm: number | null };
+        pilares: {
+            retentivo: { socavado_punta_mm: number; largo_mm: number };
+            reciproco: { socavado_max_mm: number; largo_mm: number } | null;
+            apoyo: { espesor_centro_mm: number; largo_mm: number; ancho_mm: number };
+        }[];
+        sillas: { agujeros: number; espesor_min_mm: number | null }[];
+    };
+}
+export interface ProtesisPropuesta {
+    aprueba: boolean; avisos: string[]; eje?: [number, number, number]; borde?: number[][]; cresta?: number[][]; largo_mm?: number;
+}
+/** `protesis_montaje`: los dientes sobre la cresta (quedan como el encerado de la arcada). */
+export interface ProtesisMontaje {
+    aprueba: boolean; avisos: string[]; archivo: string;
+    piezas: { fdi: number; sobre_la_curva_mm: number; punta_al_plano_mm: number; corrida_vestibular_mm: number; punta_a_la_esfera_mm: number | null }[];
+    vecinas: { piezas: [number, number]; separacion_mm: number; solape_mm3: number }[];
+    esfera: { centro: [number, number, number]; radio_mm: number } | null;
+}
+/** `protesis_base`: la base con la encía y los alvéolos, lo medido y los STL. */
+export interface ProtesisBase {
+    aprueba: boolean; avisos: string[]; archivo: string; stl: { base: string; dientes: string; entera: string };
+    estanca: boolean; volumen_mm3: number | null; espesor: { min_mm: number | null; mediana_mm: number | null; minimo_mm: number };
+    piezas: { fdi: number; encia_sobre_el_cuello_mm: number; al_reborde_mm: number }[];
+    post_dam: { largo_mm: number; profundidad_max_mm: number; entra_mm: { min: number; mediana: number; max: number } } | null;
+    alivios: { area_mm2: number; separacion_mm: { min: number; mediana: number; pedido: number } | null }[];
+}
+
+/** `cubeta_borde`: la vía de salida y el borde propuestos. */
+export interface CubetaBorde { aprueba: boolean; avisos: string[]; eje?: [number, number, number]; borde?: number[][] }
+/** `cubeta`: la cubeta individual, lo medido por Motor/cubeta.py y los archivos. */
+export interface Cubeta {
+    aprueba: boolean; avisos: string[]; archivo?: string; stl?: string; estanca: boolean; volumen_mm3: number; cuerpos: number;
+    medido: {
+        espaciador: { min_mm: number | null; mediana_mm: number | null; declarado_mm: number; adentro_del_diente: number } | null;
+        pared: { min_mm: number | null; mediana_mm: number | null; minimo_mm: number; medidos: number; borde_min_mm: number | null };
+        retencion_entra_mm: number | null;
+        descartado_mm2: number[];
+        topes: { apoya_mm: number; toca_la_cubeta: boolean; alto_mm: number }[];
+        mango: { largo_mm: number; ancho_mm: number; espesor_mm: number; al_tejido_min_mm: number } | null;
+        perforaciones: { candidatos: number; hechas: number; atraviesan: number };
+        ventanas: { libre: boolean; rodeada: number }[];
+    };
+}
+
+/** La reducción en una ranura de la llave: la distancia del objetivo a lo tallado, sólo donde se talló. */
+export interface ReduccionCara { min_mm: number; p10_mm: number; mediana_mm: number; max_mm: number; puntos: number }
+/** `llave_reduccion`: la llave de reducción, con lo MEDIDO por Motor/llave_reduccion.py. */
+/** La encía artificial de un puente (`encia_puente`). */
+export interface EnciaPuente {
+    aprueba: boolean; avisos: string[]; archivo?: string; stl: { encia: string; dientes: string; entera: string };
+    estanca: boolean; volumen_mm3: number | null;
+    medido: {
+        piezas: { fdi: number; encia_sobre_el_cuello_mm: number; al_reborde_mm: number }[];
+        separacion: { min_mm: number; mediana_mm: number; caras: number } | null;
+        apoya_mm2: number; pedazos: number; troneras: number[][];
+    };
+}
+
+export interface Llave {
+    aprueba: boolean; avisos: string[]; archivo?: string; stl?: string; estanca: boolean; volumen_mm3: number; cuerpos: number;
+    medido: {
+        holgura: { min_mm: number | null; mediana_mm: number | null; declarado_mm: number; adentro_del_diente: number } | null;
+        descartado_mm2: number[]; descartado_mm3: number[]; al_objetivo_min_mm: number;
+        /** el borde con lo que envuelve el borde del escaneo (donde el dibujado llega a él) */
+        envuelve_el_borde_mm2: number; borde_usado: number[][];
+        ranuras: {
+            lado: string; volumen_quitado_mm3: number; corta: boolean;
+            reduccion?: { oclusal: ReduccionCara | null; axial: ReduccionCara | null; puntos_en_la_ranura: number; puntos_tallados: number };
+        }[];
+    };
+}
+
 /** `ferula`: la férula diseñada, con lo MEDIDO sobre su malla (no las cotas) y de dónde salió cada número. */
 /** El encerado diagnóstico (`encerado`): las piezas viven en el Motor; la vista es un solo Draco con todas. */
+/** El puente adhesivo (op `maryland`): lo medido por Motor/maryland.py. */
+export interface Maryland {
+    aprueba: boolean; avisos: string[]; stl: string; archivo: string;
+    medidas: {
+        area_adhesion_mm2: number; espesor_ala_mm: number; cemento_minimo_mm: number;
+        conector_seccion_min_mm2: number | null; conector_pedido_mm2: number; conector_largo_mm: number;
+        volumen_mm3: number; cerrada: boolean; piezas: number;
+    };
+}
 export interface EnceradoPieza { fdi: number; origen: string; centro: number[]; /** filas: vestibular, mesial, oclusal */ marco: number[][] }
 export interface Encerado {
     aprueba: boolean; avisos: string[]; archivo: string | null; piezas: EnceradoPieza[];
+    /** La forma de la biblioteca del encerado (la fija la primera pieza; `null` = la de siempre). */
+    forma?: string | null;
     medidas?: Record<string, { estanca: boolean; agrega_max_mm: number; origen: string; penetra_antagonista_mm?: number }>;
     /** Entre cada par de piezas vecinas: cuánto se pisan, o qué tronera queda (null si se pisan). */
     contactos?: { piezas: [number, number]; se_pisan_mm: number; tronera_mm: number | null }[];
@@ -502,6 +645,9 @@ export interface FerulaDisenada {
     desoclusion?: Record<'lateral_izquierda' | 'lateral_derecha', { resto_separado_desde_mm: number | null; separacion_al_final_mm: number | null;
         contactos_fuera_de_rampa_al_final: number }> & { fuentes: { montaje: string; condilos: string } };
     fresa?: { diametro_mm: number; puntos_que_no_alcanzaba: number; alivio_mm3: number; alivio_max_mm: number } | null;
+    /** La sonrisa removible: cuánto copia el encerado la cara de afuera y cuánto lo pasa la cáscara mínima. */
+    encerado?: { piezas: number; copia_p95_mm: number | null; copia_max_mm: number | null; sobresale_max_mm: number;
+        sobresale_mediana_mm: number } | null;
     validacion?: { aristas_borde: number; aristas_no_manifold: number; componentes: number; volumen_mm3: number; triangulos: number };
     fuente?: string;
 }
@@ -547,6 +693,8 @@ export interface Biblioteca {
     origen: string;
     convencion: string;
     coronas: { fdi: number; archivo: string; triangulos: number; error_mm: number }[];
+    /** Las formas de la biblioteca (`biblioteca_coronas.instalar_formas`): la misma pieza con otro contorno. */
+    formas?: { id: string; nombre: string; carpeta: string; incisivo_11_mm: { mesiodistal: number; alto: number } }[];
 }
 
 /** Una pieza del plan de varias piezas (`plan_unidades`, `Motor/unidades.py`). */

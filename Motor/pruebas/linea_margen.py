@@ -1,4 +1,4 @@
-"""Pruebas de ml/linea_margen.py — python3 pruebas/linea_margen.py
+"""Pruebas de Motor/linea_margen.py — python3 pruebas/linea_margen.py
 
 LO QUE HAY QUE PROBAR ACÁ, y por qué cada cosa:
 

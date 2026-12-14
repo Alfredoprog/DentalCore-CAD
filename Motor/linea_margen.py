@@ -45,6 +45,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+from distancia import mas_cercano
 
 #: Tolerancia clínica del margen. Sale de la literatura de extracción automática, donde se
 #: usa como el error que un técnico humano considera aceptable. Todo lo que este módulo
@@ -254,7 +255,7 @@ def suavizar_margen(linea: "LineaMargen", vertices: np.ndarray, caras: np.ndarra
     m = trimesh.Trimesh(np.asarray(vertices, float), np.asarray(caras), process=False)
 
     def pegar(Q):
-        cerca, _, _ = trimesh.proximity.closest_point(m, Q)
+        cerca, _, _ = mas_cercano(m, Q)
         return np.asarray(cerca, float)
 
     for _ in range(int(iteraciones)):

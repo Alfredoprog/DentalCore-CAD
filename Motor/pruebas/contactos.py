@@ -1,4 +1,4 @@
-"""Pruebas de ml/contactos.py — python3 pruebas/contactos.py
+"""Pruebas de Motor/contactos.py — python3 pruebas/contactos.py
 
 Un contacto oclusal mal medido no se ve: la corona se ve perfecta en pantalla y el paciente
 muerde primero ahí. Así que se mide contra ESFERAS a distancias conocidas, donde el

@@ -1,4 +1,4 @@
-"""Pruebas de ml/exportar_corona.py — python3 pruebas/exportar_corona.py
+"""Pruebas de Motor/exportar_corona.py — python3 pruebas/exportar_corona.py
 
 Es la última etapa, así que acá se contesta la única pregunta que importa de toda la cadena:
 
@@ -65,7 +65,7 @@ M = np.column_stack([rad * np.cos(t), rad * np.sin(t), zm + 0.5 * np.sin(2 * t)]
 #: Grueso por defecto porque la cadena a 0,05 mm pide ~1,3 GB y en una máquina cargada el
 #: sistema mata el proceso (código 137, indistinguible de una prueba que falla). Se sube con
 #: la variable de entorno para correr en Modal, donde hay memoria:
-#:     PASO_PRUEBA=0.05 modal run ml/pruebas_modal.py
+#:     PASO_PRUEBA=0.05 modal run Motor/pruebas_modal.py
 PASO_PRUEBA = float(os.environ.get("PASO_PRUEBA", "0.16"))
 
 # El espaciador se declara ACORDE AL PASO de esta corrida: por debajo de 1,5 vóxeles no cabe
@@ -128,8 +128,28 @@ ok(len(r.caras) < tope,
 from solido_corona import voxelizar  # noqa: E402
 
 s = voxelizar(V0, F0, paso=PASO_PRUEBA)
-cen = V0.mean(0)
 
+
+# EL MUÑÓN ES LA CORONA ENCOGIDA (como en `flujo_completo`): deja la pared que se pide en todos lados por
+# construcción, y sale por la base donde el cuello baja. Era una esfera centrada en la MEDIA DE LOS VÉRTICES con radio
+# proporcional a su distancia media: dos números que dependen de cómo se reparten los vértices y no de la forma. Con la
+# biblioteca modelada (12/12) la esfera salía por la fosa central (a 1,9 mm del centro, radio 3,1) y la cáscara quedaba
+# en dos piezas. Distancia euclídea, no erosión iterada: con un elemento en cruz la pared sale en diamante.
+from scipy import ndimage  # noqa: E402
+
+# El muñón sale por la base: la corona YA CORTADA en el margen se prolonga hacia abajo, pero sólo en las columnas cuyo
+# vóxel más bajo está sobre el corte. Prolongar todo hacia abajo llenaba también el aire debajo de la convexidad del
+# molar (el cuello es más angosto) y el muñón se ensanchaba hacia afuera junto al corte: 0,48 mm de pared ahí. Sin
+# prolongar, la tapa de la base del 16 modelado ―que en el centro sube casi hasta el corte― quedaba como piso.
+from solido_corona import recortar_por_margen  # noqa: E402
+
+PARED_MUNON_MM = BANCO.espesor_minimo_mm + BANCO.espaciador_mm + 0.3
+g = recortar_por_margen(s, M).grilla
+nz = g.shape[2]
+bajo = np.where(g.any(2), np.argmax(g, axis=2), nz)
+en_el_corte = s.origen[2] + bajo * s.paso <= M[:, 2].max() + 2 * s.paso
+prolongada = g | (en_el_corte[:, :, None] & (np.arange(nz)[None, None, :] < bajo[:, :, None]))
+munon = ndimage.distance_transform_edt(prolongada, sampling=(s.paso,) * 3) > PARED_MUNON_MM
 
 def esfera_en_grilla(sol, centro, radio):
     """La máscara de una esfera, por difusión de ejes: no materializa la grilla de puntos.
@@ -145,7 +165,7 @@ def esfera_en_grilla(sol, centro, radio):
     return (dx + dy + dz) <= radio ** 2
 
 
-munon = esfera_en_grilla(s, cen, np.linalg.norm(V0 - cen, axis=1).mean() * 0.62)
+cen = V0.mean(0)
 r2 = procesar(V0, F0, M, munon, BANCO, paso_mm=PASO_PRUEBA)
 
 ok(r2.espesor.get("aprueba"),

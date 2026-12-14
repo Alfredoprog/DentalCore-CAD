@@ -34,7 +34,17 @@ FILTRO="${1:-}"
 NUCLEOS=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
 SALIDA=$(mktemp -d)
 
-PESADAS="exportar_corona"
+# `telescopica`: 7,3 GB de pico (la prueba analítica compara contra el cono exacto en una grilla fina); en paralelo
+# con el resto no entra en 17 GB.
+# `sonrisa_removible`: 3,4 GB (tres férulas a paso 0,1 sobre el diente analítico)
+# `protesis_total`: 5,5 GB y 213 s (tres bases de prótesis completas a paso 0,3: la grilla de la férula sobre la arcada
+# entera, con los dientes a 14 mm de la cresta)
+# `esqueletico`: 3,0 GB (las cáscaras del conector, la silla y los menores, dos veces, a paso 0,2)
+# `cubeta`: 6,3 GB y 157 s (cuatro cubetas a paso 0,3, una sobre la arcada inferior entera del caso 012)
+# `llave_reduccion`: 5,9 GB y 235 s (ocho llaves a paso 0,2, una sobre el sector anterior del caso 001)
+# `protesis_mendeley`: 3,5 GB y 94 s (40 modelos reales y la encía del puente sobre uno)
+# `encia_puente`: 2,4 GB y 64 s (la encía de 14 dientes sobre la herradura a paso 0,2)
+PESADAS="exportar_corona telescopica sonrisa_removible protesis_total esqueletico cubeta llave_reduccion protesis_mendeley encia_puente"
 
 # `grabar_id` NO CORRE EN LA SUITE, y no es pereza: medido con `/usr/bin/time -l`, pide
 # **45,0 GB de pico** en una máquina de 17 GB. No es una regresión —la versión anterior media

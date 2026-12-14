@@ -12,35 +12,29 @@ el profesional la refina. Es el enfoque prostético (la corona define el eje del
 estándar de la planificación protésica (los planificadores lo hacen igual); la diferencia es que acá se
 AUTO-COLOCA en vez de pedir que se ubique a mano.
 
-DE DÓNDE SALEN
+DE DÓNDE SALEN (12/12/2026): LA BIBLIOTECA MODELADA
 
-De diseños de laboratorio reales (`datasets/dientes/*/Design/*.obj`), arcada superior. Vienen
-centradas en el origen, en milímetros, y en el MARCO DE LA PIEZA: **+X mesial, +Z oclusal**
-en todas. El vestibular no es un eje fijo: es +Y en el cuadrante 1 y −Y en el 2, que es lo que
-da la regla del cuadrante (`colocar_corona.mesial_en_y`). Son sólidos cerrados.
+Las 32 piezas (las dos arcadas, con los terceros molares) son propias, hechas como las hace un diseñador: una jaula de
+cuadriláteros (96 alrededor × 56 de cuello a borde, más la base cerrada) subdividida dos veces (Catmull-Clark), que da
+superficie lisa y bordes limpios. La forma, los contornos y las medidas son las de la biblioteca LXT (cedida por un
+colega de Alfredo, uso libre —dicho, sin documento—): la jaula se apoya sobre cada diente LXT tirando rayos desde un
+punto interior (`datasets/biblioteca_propia/modelada/retopo.py`), así que copia su anatomía; el borde cervical, que en
+LXT viene irregular o cortado, se alisa a lo largo del anillo. Recortar dientes de escaneos intraorales quedó
+descartado: salían con agujeros y bordes rotos.
 
-El marco no se supuso: al lado de cada `.obj` está el `.stl` del mismo diseño EN LA ARCADA (los
-mismos vértices, en el mismo orden), así que la rotación de uno a otro sale exacta, y la arcada
-dice dónde está mesial (hacia el vecino de la línea media) y vestibular (hacia afuera). Medido
-(26/10, `medir_en_arcada`): +X queda a ≤ 7,5° de la dirección mesial de la arcada en las 14.
-Antes se leía «+X vestibular» y la colocación giraba todas las coronas 90°: no se notaba
-porque el ancho del banco se mide con ejes principales, que no ven el giro.
+LXT trae nueve juegos (V1…V9) que son la misma pieza con otro contorno: son las **formas** de la biblioteca. La 1 es
+la de siempre (`Frontend/public/coronas/`) y las demás van en `formas/V2 … V9`, listadas en el manifiesto
+(`instalar_formas`); `colocar_corona.carpeta_forma` las resuelve. Los cuadrantes 2 y 3 son espejo exacto de 1 y 4
+(en LXT también: 0,0 mm medido), y la inferior se repite entre juegos (V1 = V2…V5, V6 = V7…V9).
 
-LA ARCADA INFERIOR (31-48), DE LXT
+Cada corona se simplifica a 10.000 caras (error ≤ 0,021 mm contra su pieza subdividida, medido exacto en las 288) y
+sale con su giro y sus contactos medidos en la pose de la pieza en su arcada (`arcada.json` del juego LXT).
 
-De la biblioteca LXT (`datasets/dientes/lxt/Lxt_VietNam_V6`; cedida por un colega de Alfredo, de uso libre —dicho,
-sin documento—, 10/12/2026). Viene en el mismo marco (+X mesial, +Z oclusal, vestibular por el cuadrante) y con la
-pose de cada pieza en su arcada (`arcada.json`), de donde salen el giro y los contactos igual que en la superior. Los
-nueve juegos traen las mismas formas; el V6 es el que trae cerrados incisivos, caninos y premolares. +Z oclusal se
-comprobó con el borde abierto del cuello, que cae del lado −Z en las 16 (la medición vieja del marco por puntaje no
-alcanzaba a decidirlo). Los molares vienen abiertos en el cuello: se tapan por orejas siguiendo el borde en el sentido
-de las caras (en el 36 y el 46 el borde se toca a sí mismo en un vértice: un «ocho», dos lazos). Si al simplificar
-quedan aristas de cuatro caras se prueba con más caras y, si no alcanza, va la malla entera (siete de las
-16, hasta 98 KB: `triangulos` en el manifiesto). El error se mide exacto, punto contra superficie (`error_exacto`).
+El marco es el de siempre: **+X mesial, +Z oclusal**; el vestibular es +Y en el cuadrante 1 y −Y en el 2
+(`colocar_corona.mesial_en_y`). Son sólidos cerrados.
 
-LO QUE FALTA, Y SE DICE
-
-Los terceros molares superiores (18, 28): la superior es de otro origen y no se mezcla.
+Las funciones de más abajo (`construir`, `medir_en_arcada`, `construir_lxt`) son las que armaron las bibliotecas
+anteriores (diseños de laboratorio arriba, LXT V6 abajo) y siguen sirviendo para medir contra una arcada.
 """
 from __future__ import annotations
 
@@ -49,6 +43,7 @@ import os
 import sys
 
 import numpy as np
+from distancia import mas_cercano
 import trimesh
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -74,12 +69,31 @@ def cargar_normalizada(ruta: str) -> trimesh.Trimesh:
 
 
 def simplificar(m: trimesh.Trimesh, caras: int = CARAS_OBJETIVO) -> trimesh.Trimesh:
+    """Colapso cuadrático CUIDANDO LA FORMA DE LOS TRIÁNGULOS (pymeshlab, umbral de calidad 0,8).
+
+    El colapso sin ese cuidado deja agujas: en la 16 modelada a 10.000 caras, 3.609 triángulos con calidad < 0,1 (1 es
+    el equilátero). El ajuste de contactos no mueve un vértice si eso da vuelta una cara, y con agujas casi cualquier
+    movimiento da vuelta alguna: la corona quedaba metida 0,37 mm en una restauración de enfrente que debía sacar
+    (prueba del servidor, 12/12). Con el umbral: 0 agujas, el mismo error contra la pieza (0,01 mm) y 0,000 mm.
+    pymeshlab está en el entorno que arma la biblioteca, no en el Motor: la biblioteca se arma una vez, afuera."""
     if len(m.faces) <= caras:
         return m
-    try:
-        return m.simplify_quadric_decimation(face_count=caras)
-    except Exception:                                   # noqa: BLE001
-        return m
+    import pymeshlab
+    ms = pymeshlab.MeshSet()
+    ms.add_mesh(pymeshlab.Mesh(np.asarray(m.vertices, float), np.asarray(m.faces)))
+    ms.meshing_decimation_quadric_edge_collapse(targetfacenum=int(caras), qualitythr=0.8, preservenormal=True,
+                                                optimalplacement=True, planarquadric=True)
+    r = ms.current_mesh()
+    return trimesh.Trimesh(r.vertex_matrix(), r.face_matrix(), process=True)
+
+
+def agujas(V, F, umbral: float = 0.1) -> int:
+    """Triángulos con calidad < `umbral` (4√3·área / Σ lados²; 1 = equilátero)."""
+    V, F = np.asarray(V, float), np.asarray(F)
+    a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    lados = (np.square(b - a).sum(1) + np.square(c - b).sum(1) + np.square(a - c).sum(1))
+    q = 4 * np.sqrt(3) * 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1) / np.maximum(lados, 1e-30)
+    return int((q < umbral).sum())
 
 
 #: El marco de las coronas, tal como lo lee `colocar_corona.ejes_biblioteca`. Sin esta clave en
@@ -141,7 +155,7 @@ def medir_en_arcada(origen_casos: str, caso: str = "superior1") -> dict:
             dist = cKDTree(stl[v].vertices).query(stl[f].vertices)[0]
             zona = stl[f].vertices[dist <= max(0.1, float(dist.min()) + 0.05)]
             # el centroide de una zona curva cae adentro del diente (hasta 1 mm en la 16): se lleva a la superficie
-            sobre = trimesh.proximity.closest_point(stl[f], zona.mean(0)[None])[0]
+            sobre = mas_cercano(stl[f], zona.mean(0)[None])[0]
             contactos[lado] = [round(float(x), 4) for x in tr[f](sobre)[0]]
         out[f] = {"giro_contra_arcada_grados": round(float(np.degrees(np.arctan2(m[1], m[0]))), 1),
                   "contactos": contactos}
@@ -242,10 +256,12 @@ def cerrada_lxt(ruta):
         m.invert()
     return m, info
 
-def estanca_simplificada(m):
+def estanca_simplificada(m, caras_base=CARAS_OBJETIVO):
     """La simplificación a CARAS_OBJETIVO puede dejar aristas de cuatro caras (pasa en las LXT, no en las superiores):
-    se prueba con más caras hasta que quede estanca; si ninguna, la entera."""
-    for caras in (4000, 4500, 5000, 6000, 8000):
+    se prueba alrededor del objetivo hasta que quede estanca; si ninguna, la entera. Depende del número y no de la forma:
+    la 16 modelada no queda estanca con 27.000 a 33.000 caras y sí con 25.500, y la 26 (su espejo) con 30.000."""
+    for k in (1, 1.125, 1.25, 1.5, 2, 0.95, 0.9, 0.85, 0.8, 0.75):
+        caras = int(caras_base * k)
         s = simplificar(m, caras)
         if s.is_watertight and s.is_winding_consistent:
             return s
@@ -261,62 +277,67 @@ def error_exacto(V, F, datos, muestras=6000):
     a = trimesh.Trimesh(V, F, process=False)
     b = trimesh.Trimesh(np.asarray(d.points, float), np.asarray(d.faces), process=False)
     pa, pb = a.sample(muestras, seed=1), b.sample(muestras, seed=2)
-    return float(max(trimesh.proximity.closest_point(b, pa)[1].max(), trimesh.proximity.closest_point(a, pb)[1].max()))
+    return float(max(mas_cercano(b, pa)[1].max(), mas_cercano(a, pb)[1].max()))
 
 
-def construir_lxt(juego, destino):
-    arc = json.load(open(os.path.join(juego, "arcada.json")))["piezas"]
+def construir_lxt(juego, destino, piezas=INFERIORES, arcada=None, caras=CARAS_OBJETIVO, origen=None):
+    """Las coronas de `piezas` desde `juego/<fdi>.stl`, con giro y contactos medidos en la pose de cada una en su arcada
+    (`arcada`, por defecto `juego/arcada.json`). Las dos arcadas se miden por separado: el vecino mesial de la 11 es la
+    21 y el de la 41 es la 31."""
+    arc = json.load(open(arcada or os.path.join(juego, "arcada.json")))["piezas"]
     mallas, centro, infos = {}, {}, {}
-    for fdi in INFERIORES:
+    for fdi in piezas:
         m, infos[fdi] = cerrada_lxt(os.path.join(juego, f"{fdi}.stl"))
         centro[fdi] = m.vertices.mean(0)
         mallas[fdi] = m
-    E = {f: np.array([arc[str(f)]["eje_x_mesial"], arc[str(f)]["eje_y"], arc[str(f)]["eje_z_oclusal"]]) for f in INFERIORES}
-    P = {f: np.asarray(arc[str(f)]["posicion_mm"], float) for f in INFERIORES}
-    for f in INFERIORES:
+    E = {f: np.array([arc[str(f)]["eje_x_mesial"], arc[str(f)]["eje_y"], arc[str(f)]["eje_z_oclusal"]]) for f in piezas}
+    P = {f: np.asarray(arc[str(f)]["posicion_mm"], float) for f in piezas}
+    for f in piezas:
         assert np.allclose(E[f] @ E[f].T, np.eye(3), atol=1e-4), f
     a_arc = lambda f, X: P[f] + (np.asarray(X) + centro[f]) @ E[f]           # drc → arcada
     a_drc = lambda f, X: (np.asarray(X) - P[f]) @ E[f].T - centro[f]         # arcada → drc
-    en_arc = {f: trimesh.Trimesh(a_arc(f, mallas[f].vertices - centro[f]), mallas[f].faces, process=False) for f in INFERIORES}
+    en_arc = {f: trimesh.Trimesh(a_arc(f, mallas[f].vertices - centro[f]), mallas[f].faces, process=False) for f in piezas}
     from scipy.spatial import cKDTree
-    orden = sorted((f for f in INFERIORES if f // 10 == 4), reverse=True) + sorted(f for f in INFERIORES if f // 10 == 3)
     entradas = []
-    for i, f in enumerate(orden):
-        j = i + 1 if f // 10 == 4 else i - 1
-        k = i - 1 if f // 10 == 4 else i + 1
-        vec = {"mesial": orden[j], "distal": orden[k] if 0 <= k < len(orden) else None}
-        c_f = en_arc[f].vertices.mean(0)
-        hacia = en_arc[vec["mesial"]].vertices.mean(0) - (en_arc[vec["distal"]].vertices.mean(0) if vec["distal"] else c_f)
-        mm = a_drc(f, c_f + hacia) - a_drc(f, c_f)
-        contactos = {}
-        for lado, v in vec.items():
-            if v is None:
-                contactos[lado] = None; continue
-            d = cKDTree(en_arc[v].vertices).query(en_arc[f].vertices)[0]
-            zona = en_arc[f].vertices[d <= max(0.1, float(d.min()) + 0.05)]
-            sobre = trimesh.proximity.closest_point(en_arc[f], zona.mean(0)[None])[0]
-            contactos[lado] = [round(float(x), 4) for x in a_drc(f, sobre)[0]]
-        s = estanca_simplificada(trimesh.Trimesh(mallas[f].vertices - centro[f], mallas[f].faces, process=True))
-        v32, f32 = np.asarray(s.vertices, np.float32), np.asarray(s.faces, np.int32)
-        # la cuantización junta vértices muy cercanos y la pieza deja de ser estanca (en las LXT, hasta 12 bits): se
-        # suben los bits hasta que la decodificada siga cerrada
-        for minimo in (10, 12, 14, 16):
-            comp = codificar(v32, f32, tolerancia_mm=0.10, bits_candidatos=tuple(b for b in (10, 11, 12, 14, 16) if b >= minimo))
-            import DracoPy
-            dd = DracoPy.decode(comp.datos)
-            if trimesh.Trimesh(np.asarray(dd.points, float), np.asarray(dd.faces), process=True).is_watertight:
-                break
-        else:
-            raise ValueError(f"la corona {f} no queda estanca ni con 16 bits.")
-        err = error_exacto(mallas[f].vertices - centro[f], mallas[f].faces, comp.datos)
-        with open(os.path.join(destino, f"corona_{f}.drc"), "wb") as fh:
-            fh.write(comp.datos)
-        entradas.append({"fdi": f, "archivo": f"corona_{f}.drc", "triangulos": int(len(f32)),
-                         "caja_mm": [round(float(x), 2) for x in v32.max(0) - v32.min(0)],
-                         "kb": round(len(comp.datos) / 1024, 1), "error_mm": round(err, 3),
-                         "giro_contra_arcada_grados": round(float(np.degrees(np.arctan2(mm[1], mm[0]))), 1),
-                         "contactos": contactos, "estanca_simplificada": bool(s.is_watertight),
-                         "origen": "lxt/" + os.path.basename(juego), **infos[f]})
+    for der, izq in ((1, 2), (4, 3)):
+        orden = sorted((f for f in piezas if f // 10 == der), reverse=True) + sorted(f for f in piezas if f // 10 == izq)
+        for i, f in enumerate(orden):
+            j = i + 1 if f // 10 == der else i - 1
+            k = i - 1 if f // 10 == der else i + 1
+            vec = {"mesial": orden[j], "distal": orden[k] if 0 <= k < len(orden) else None}
+            c_f = en_arc[f].vertices.mean(0)
+            hacia = en_arc[vec["mesial"]].vertices.mean(0) - (en_arc[vec["distal"]].vertices.mean(0) if vec["distal"] else c_f)
+            mm = a_drc(f, c_f + hacia) - a_drc(f, c_f)
+            contactos = {}
+            for lado, v in vec.items():
+                if v is None:
+                    contactos[lado] = None; continue
+                d = cKDTree(en_arc[v].vertices).query(en_arc[f].vertices)[0]
+                zona = en_arc[f].vertices[d <= max(0.1, float(d.min()) + 0.05)]
+                sobre = mas_cercano(en_arc[f], zona.mean(0)[None])[0]
+                contactos[lado] = [round(float(x), 4) for x in a_drc(f, sobre)[0]]
+            s = estanca_simplificada(trimesh.Trimesh(mallas[f].vertices - centro[f], mallas[f].faces, process=True), caras)
+            v32, f32 = np.asarray(s.vertices, np.float32), np.asarray(s.faces, np.int32)
+            # la cuantización junta vértices muy cercanos y la pieza deja de ser estanca (en las LXT, hasta 12 bits): se
+            # suben los bits hasta que la decodificada siga cerrada
+            for minimo in (10, 12, 14, 16):
+                comp = codificar(v32, f32, tolerancia_mm=0.10, bits_candidatos=tuple(b for b in (10, 11, 12, 14, 16) if b >= minimo))
+                import DracoPy
+                dd = DracoPy.decode(comp.datos)
+                if trimesh.Trimesh(np.asarray(dd.points, float), np.asarray(dd.faces), process=True).is_watertight:
+                    break
+            else:
+                raise ValueError(f"la corona {f} no queda estanca ni con 16 bits.")
+            err = error_exacto(mallas[f].vertices - centro[f], mallas[f].faces, comp.datos)
+            with open(os.path.join(destino, f"corona_{f}.drc"), "wb") as fh:
+                fh.write(comp.datos)
+            entradas.append({"fdi": f, "archivo": f"corona_{f}.drc", "triangulos": int(len(f32)),
+                             "caja_mm": [round(float(x), 2) for x in v32.max(0) - v32.min(0)],
+                             "kb": round(len(comp.datos) / 1024, 1), "error_mm": round(err, 3),
+                             "agujas": agujas(dd.points, np.asarray(dd.faces).reshape(-1, 3)),
+                             "giro_contra_arcada_grados": round(float(np.degrees(np.arctan2(mm[1], mm[0]))), 1),
+                             "contactos": contactos, "estanca_simplificada": bool(s.is_watertight),
+                             "origen": origen or "lxt/" + os.path.basename(juego), **infos[f]})
     return entradas
 
 
@@ -332,6 +353,64 @@ def sumar_inferior(juego: str, destino: str) -> list[dict]:
     with open(ruta, "w") as fh:
         json.dump(man, fh, ensure_ascii=False, indent=1)
     return entradas
+
+
+TODAS = [*range(11, 19), *range(21, 29), *range(31, 39), *range(41, 49)]
+
+
+def construir_modelada(juego: str, arcada: str, destino: str, caras: int = 10000) -> dict:
+    """La biblioteca modelada entera (32 piezas, las dos arcadas) a `destino`: `juego/<fdi>.stl` son las piezas propias
+    (jaula de cuadriláteros subdividida, `datasets/biblioteca_propia/modelada`), con las medidas y la pose de la
+    biblioteca de referencia (`arcada`). 10.000 caras: el error contra la pieza subdividida queda ≤ 0,02 mm (medido en
+    la 11 y la 16; con 6.000, 0,029 mm en la 16) y el encerado de 14 piezas no pasa de 140.000."""
+    os.makedirs(destino, exist_ok=True)
+    entradas = construir_lxt(juego, destino, TODAS, arcada, caras, origen="modelada/" + os.path.basename(juego.rstrip("/")))
+    man = {"origen": ("biblioteca propia modelada (datasets/biblioteca_propia/modelada): jaula de cuadriláteros "
+                      "subdividida, con forma, contornos y medidas de la biblioteca LXT (cedida por un colega de "
+                      "Alfredo, uso libre); el error de cada corona contra su modelo se mide exacto"),
+           "convencion": "centrada en el origen; +Z = eje oclusal-cervical; mm",
+           "marco": MARCO, "coronas": sorted(entradas, key=lambda e: e["fdi"])}
+    with open(os.path.join(destino, "coronas.json"), "w") as fh:
+        json.dump(man, fh, ensure_ascii=False, indent=1)
+    return man
+
+
+def instalar_formas(exportada: str, destino: str) -> list[dict]:
+    """Las formas exportadas (`exportada/V1 … V9`, de `construir_modelada`) a la biblioteca del CAD: la primera queda
+    como la de siempre (en `destino`) y las demás en `destino/formas/<id>`. El manifiesto de `destino` lista las formas
+    con lo medido del 11 de cada una (ancho mesiodistal y alto de la corona, de su caja): no se les pone nombre de
+    contorno porque nadie las clasificó."""
+    import shutil
+    ids = sorted(d for d in os.listdir(exportada) if os.path.isdir(os.path.join(exportada, d)))
+    formas = []
+    for i, f in enumerate(ids):
+        sal = destino if i == 0 else os.path.join(destino, "formas", f)
+        os.makedirs(sal, exist_ok=True)
+        for a in os.listdir(os.path.join(exportada, f)):
+            if a.endswith(".drc") or a == "coronas.json":
+                shutil.copyfile(os.path.join(exportada, f, a), os.path.join(sal, a))
+        man = json.load(open(os.path.join(sal, "coronas.json"), encoding="utf-8"))
+        c11 = next(c for c in man["coronas"] if c["fdi"] == 11)["caja_mm"]
+        formas.append({"id": f, "nombre": f"Forma {i + 1}", "carpeta": os.path.relpath(sal, destino),
+                       "incisivo_11_mm": {"mesiodistal": c11[0], "alto": c11[2]}})
+    ruta = os.path.join(destino, "coronas.json")
+    man = json.load(open(ruta, encoding="utf-8"))
+    man["formas"] = formas
+    with open(ruta, "w") as fh:
+        json.dump(man, fh, ensure_ascii=False, indent=1)
+    return formas
+
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "instalar":
+    for f in instalar_formas(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "../Frontend/public/coronas"):
+        print(f"  {f['nombre']} ({f['id']}) → {f['carpeta']}  11: {f['incisivo_11_mm']}")
+    sys.exit(0)
+
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "modelada":
+    for e in construir_modelada(sys.argv[2], sys.argv[3], sys.argv[4])["coronas"]:
+        print(f"  FDI {e['fdi']:>2}  {e['triangulos']:>6} tri  {e['caja_mm']}  {e['kb']} KB  error {e['error_mm']} mm · agujas {e['agujas']}")
+    sys.exit(0)
 
 
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "inferior":

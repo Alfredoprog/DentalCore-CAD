@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from distancia import mas_cercano
 import trimesh
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -39,7 +40,7 @@ def cemento(malla: trimesh.Trimesh, arcada: np.ndarray, margen: np.ndarray, eje:
     mu = arcada[sel][:: max(1, int(sel.sum()) // 3000)]
     if not len(mu):
         return {"puntos": 0}
-    d = trimesh.proximity.closest_point(malla, mu)[1]
+    d = mas_cercano(malla, mu)[1]
     # el número de giro y no `contains`: los rayos sin embree se comen la memoria (021 llegó a 9 GB)
     adentro = numero_de_giro(mu, malla.vertices, malla.faces) > 0.5 if malla.is_watertight else np.zeros(len(mu), bool)
     real = np.where(adentro, -d, d)

@@ -86,21 +86,24 @@ def _orejas(V, F, lazo):
     sentido de su cara, y la cara queda a la izquierda."""
     idx = [int(x) for x in lazo]
     n_v = len(V)
+    # sólo las caras que tocan el lazo: las aristas y las normales que importan son las de ellas (con todas, cada agujero
+    # recorría la malla entera: 326 agujeros de un maxilar de 300 000 caras tardaban 166 s)
+    en_lazo = np.zeros(n_v, bool)
+    en_lazo[idx] = True
+    toca = en_lazo[F].any(1)
+    Ft = F[toca]
     # El lado del agujero: ¿el lazo recorre sus aristas en el sentido de las caras vecinas?
     cod = lambda a, b: np.asarray(a, np.int64) * n_v + np.asarray(b, np.int64)
-    dirigidas = np.r_[cod(F[:, 0], F[:, 1]), cod(F[:, 1], F[:, 2]), cod(F[:, 2], F[:, 0])]
+    dirigidas = np.r_[cod(Ft[:, 0], Ft[:, 1]), cod(Ft[:, 1], Ft[:, 2]), cod(Ft[:, 2], Ft[:, 0])]
     sig = np.roll(idx, -1)
     mismo = np.isin(cod(idx, sig), dirigidas).sum()
     contra = np.isin(cod(sig, idx), dirigidas).sum()
     agujero_a_la_derecha = mismo >= contra
     # Normal de cada vértice del lazo: suma de las normales (con área) de sus caras
-    Nf = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
-    en_lazo = np.zeros(n_v, bool)
-    en_lazo[idx] = True
-    toca = en_lazo[F].any(1)
+    Nf = np.cross(V[Ft[:, 1]] - V[Ft[:, 0]], V[Ft[:, 2]] - V[Ft[:, 0]])
     Nv = np.zeros((n_v, 3))
     for k in range(3):
-        np.add.at(Nv, F[toca, k], Nf[toca])
+        np.add.at(Nv, Ft[:, k], Nf)
     Nv /= np.maximum(np.linalg.norm(Nv, axis=1, keepdims=True), 1e-12)
     # un vértice del lazo sin caras (los de una curva dibujada en `editar_malla.puente`) toma la normal media del lazo
     sueltos = [v for v in set(idx) if not np.any(Nv[v])]

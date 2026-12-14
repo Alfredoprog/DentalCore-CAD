@@ -66,6 +66,8 @@ export function PantallaFerula() {
     const [alisado, setAlisado] = useState({ base: '', superior: '' });
     // la fresa del intradós (férula fresada); vacío = impresa, sin compensar
     const [fresa, setFresa] = useState('');
+    // la SONRISA REMOVIBLE: la cara de afuera es el encerado de esta arcada (armado en «Encerado»), donde deja más que el espesor
+    const [conEncerado, setConEncerado] = useState(false);
     const [aplanar, setAplanar] = useState<number[][]>([]);
     const [marcandoAplanado, setMarcandoAplanado] = useState(false);
     // la rampa canina: dos clics SOBRE LA FÉRULA ya diseñada (donde apoya el canino y hacia dónde va en la lateralidad)
@@ -143,7 +145,7 @@ export function PantallaFerula() {
         setOcupado('Proponiendo eje y borde…'); olvidarDiseno();
         const r = await pedir<FerulaPropuesta>('ferula_propuesta', {
             malla: arcada.malla.malla, antagonista: antagonista?.malla, eje: eje ?? undefined,
-            profundidad_mm: Number(profundidad.replace(',', '.')),
+            profundidad_mm: Number(profundidad.replace(',', '.')), ...(conEncerado ? { encerado: true } : {}),
         });
         setOcupado(null);
         if (!r.ok) { setAviso([r.error]); return; }
@@ -183,6 +185,7 @@ export function PantallaFerula() {
         const r = await pedir<FerulaDisenada>('ferula', {
             malla: arcada.malla.malla, antagonista: antagonista?.malla, eje, borde, cotas: c,
             ...(aplanar.length === 2 ? { aplanar: { puntos: aplanar } } : {}),
+            ...(conEncerado ? { encerado: true } : {}),
             ...(rampa.length === 2 ? { rampa: { puntos: rampa, angulo_grados: num(rampaCotas.angulo), ancho_mm: num(rampaCotas.ancho), fuente: rampaCotas.fuente } } : {}),
             ...(porArco && antagonista ? { cierre: {
                 en: art.en, montaje: { lado_bonwill_mm: num(art.bonwill), angulo_balkwill_grados: num(art.balkwill), fuente: art.fMontaje },
@@ -263,6 +266,11 @@ export function PantallaFerula() {
                 {arcada && (
                     <div className="p-3 rounded-xl bg-surface border border-line space-y-2">
                         <div className="font-bold">2 · Eje y borde</div>
+                        <label className="flex gap-1.5 items-start" title="la cara de afuera pasa a ser el encerado de esta misma arcada (armalo antes en «Encerado»): una cáscara estética que entra a presión. Tildalo ANTES de Proponer: cerca del encerado el borde baja hasta su borde cervical. Donde el encerado deja menos que el separador más el espesor, manda el espesor">
+                            <input id="ferula-encerado" type="checkbox" checked={conEncerado}
+                                   onChange={(e) => { setConEncerado(e.target.checked); olvidarDiseno(); }} className="mt-0.5" />
+                            <span className="flex-1"><b>Sonrisa removible</b>: por fuera, el encerado de esta arcada</span>
+                        </label>
                         <div className="flex gap-1.5 items-center">
                             <span className="text-muted">Bajo las cúspides</span>
                             <input id="ferula-profundidad" value={profundidad} placeholder="mm" onChange={(e) => setProfundidad(e.target.value)}
@@ -445,6 +453,12 @@ export function PantallaFerula() {
                         <div>Entra en la retención: {mm(ferula.retencion?.entra_mm)} (permitido {mm(ferula.retencion?.permitida_mm)})</div>
                         {ferula.antagonista && (
                             <div>Antagonista{ferula.antagonista.modo === 'arco' ? ' (por el arco, en los incisivos)' : ''}: {ferula.antagonista.apertura_mm >= 0 ? 'abre' : 'cierra'} {mm(Math.abs(ferula.antagonista.apertura_mm))}{ferula.antagonista.arco ? ` · giro ${ferula.antagonista.arco.giro_grados.toFixed(2)}°` : ' para dejar la impronta'}</div>
+                        )}
+                        {ferula.encerado && (
+                            <div id="ferula-encerado-resultado">Encerado ({ferula.encerado.piezas} piezas): {ferula.encerado.copia_p95_mm != null
+                                ? `la cara de afuera lo copia a ${(1000 * ferula.encerado.copia_p95_mm).toFixed(0)} µm (p95)`
+                                : 'no pasa del espesor en ningún lado'}{ferula.encerado.sobresale_max_mm > 0
+                                ? ` · donde deja menos que el espesor, la cáscara lo pasa hasta ${mm(ferula.encerado.sobresale_max_mm)}` : ''}</div>
                         )}
                         {ferula.aplanado && <div>Posterior aplanado: sube hasta {mm(ferula.aplanado.subio_max_mm)}</div>}
                         {ferula.desoclusion && (['lateral_izquierda', 'lateral_derecha'] as const).map((k) => {

@@ -1,4 +1,4 @@
-"""Pruebas de ml/fresado.py — python3 pruebas/fresado.py
+"""Pruebas de Motor/fresado.py — python3 pruebas/fresado.py
 
 Esta validación contesta «¿se puede fabricar?», y una validación de fabricabilidad tiene un
 modo de fallar que es peor que estar equivocada: **aprobar siempre**. Si el sobrante da cero

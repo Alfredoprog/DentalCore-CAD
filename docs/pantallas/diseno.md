@@ -91,11 +91,16 @@ dice «el clic 3»; con ocho anclajes, nadie los cuenta.
 
 ## Los dos datos que el margen no puede dar
 
-En el paso «Corona» hay dos controles sobre el lienzo, y están ahí porque se eligen **mirando el
+En el paso «Corona» hay tres controles sobre el lienzo, y están ahí porque se eligen **mirando el
 resultado**:
 
 - **Qué pieza.** La lista sale de `public/coronas/coronas.json`, que es el MISMO archivo que lee
   el Motor: así no puede divergir de lo que `colocar_corona` acepta.
+- **La forma.** La misma pieza con otro contorno (las nueve formas de la biblioteca modelada,
+  `formas` del manifiesto). Al lado de cada una va lo medido de su 11 (ancho mesiodistal × alto),
+  sin nombre de contorno: nadie las clasificó. Se manda como `forma` a `corona`; una forma que no
+  está se rechaza en vez de caer en la de siempre. En el encerado la forma es **del encerado
+  entero**: la fija la primera pieza, se guarda en el documento y se bloquea mientras haya piezas.
 - **El giro alrededor del eje.** Arranca en «sin declarar» y no en 0°. No es lo mismo: con el
   giro equivocado las cúspides caen donde no van, y poner 0 sin decirlo sería elegir por el
   profesional. Mientras no se declare, el paso no aprueba.

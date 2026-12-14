@@ -470,10 +470,11 @@ impl Esculpidor {
         if self.historia.len() > 40 { self.historia.remove(0); }
     }
 
-    /// Un toque del pincel en (x, y, z). `modo`: 0 agregar, 1 quitar, 2 suavizar. Radio 0,2–6 mm; fuerza 0–0,3 mm.
+    /// Un toque del pincel en (x, y, z). `modo`: 0 agregar, 1 quitar, 2 suavizar, 3 aplanar. Radio 0,2–6 mm; fuerza
+    /// 0–0,3 mm.
     pub fn pincel(&mut self, x: f32, y: f32, z: f32, modo: u8, radio_mm: f32, fuerza_mm: f32) -> Result<(), JsError> {
-        let m = match modo { 0 => SculptMode::Add, 1 => SculptMode::Remove, 2 => SculptMode::Smooth,
-            _ => return Err(JsError::new("Modo de pincel: 0 agregar, 1 quitar, 2 suavizar.")) };
+        let m = match modo { 0 => SculptMode::Add, 1 => SculptMode::Remove, 2 => SculptMode::Smooth, 3 => SculptMode::Flatten,
+            _ => return Err(JsError::new("Modo de pincel: 0 agregar, 1 quitar, 2 suavizar, 3 aplanar.")) };
         if !(0.2..=6.0).contains(&radio_mm) || !(0.0..=0.3).contains(&fuerza_mm) {
             return Err(JsError::new("Radio del pincel entre 0,2 y 6 mm; fuerza entre 0 y 0,3 mm por toque."));
         }

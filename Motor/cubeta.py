@@ -1,0 +1,409 @@
+"""Cubeta individual: la cubeta de impresión hecha sobre el modelo del paciente.
+
+Es una cáscara sobre la arcada con los socavados bloqueados a lo largo de la vía de salida (`eje`), separada del tejido
+por el **espaciador** (el lugar del material de impresión) y con su **espesor** de pared: la misma cáscara de la férula
+(`ferula.disenar`, en planta), con un separador de milímetros en vez de décimas. Encima:
+
+- los **topes**: columnas que atraviesan el espaciador y apoyan en el diente (puntas de cúspide, bordes incisales), para
+  que la cubeta asiente siempre a la misma distancia;
+- el **mango**: una placa que sale hacia afuera de la arcada desde el punto elegido, a la altura del techo de la cubeta
+  y sin bajar del tejido más el espaciador;
+- las **perforaciones**: agujeros perpendiculares a la superficie (la retención del material), repartidos parejo sobre
+  el tejido; sólo donde la pared está a la distancia esperada y el agujero la atraviesa entera;
+- las **ventanas** de la cubeta abierta para implantes: un agujero por la vía de salida sobre cada transferente, para
+  que su tornillo salga por arriba y se desatornille antes de retirar la impresión.
+
+El borde se dibuja en planta (o se propone: la huella del escaneo achicada lo declarado, lo que en el yeso es dibujar
+la cubeta unos milímetros antes del fondo del surco). Todas las medidas —espaciador, pared, el mínimo del material, el
+diámetro del tope, el mango y las perforaciones— son del profesional con su fuente: la literatura no se pone de acuerdo
+(de 1 a 5 mm de material según el estudio) y el mínimo de pared es del fabricante de la resina.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from distancia import mas_cercano
+import trimesh
+
+import ferula
+from esqueletico import _bajo_el_tejido, _fuente, _prisma, ESQUIRLA_MM3
+
+LADOS_CILINDRO = 24
+
+
+@dataclass
+class CotasCubeta:
+    espaciador_mm: float          # el lugar del material de impresión, del tejido al intradós
+    espesor_mm: float             # la pared
+    espesor_minimo_mm: float      # el mínimo del material (fabricante de la resina)
+    fuente: str
+    tope_mm: float = 0.0          # diámetro de cada tope (0 = sin topes)
+    mango_largo_mm: float = 0.0   # 0 = sin mango
+    mango_ancho_mm: float = 0.0
+    mango_espesor_mm: float = 0.0
+    perforacion_mm: float = 0.0   # diámetro de cada agujero (0 = sin perforar)
+    perforacion_paso_mm: float = 0.0   # de centro a centro
+    ventana_mm: float = 0.0       # diámetro de la ventana sobre cada transferente (0 = cubeta cerrada)
+
+    def verificar(self):
+        _fuente(self.fuente)
+        if not 0.5 <= self.espaciador_mm <= 6.0:
+            raise ValueError("el espaciador va de 0,5 a 6 mm")
+        if not 0.5 <= self.espesor_minimo_mm <= self.espesor_mm <= 6.0:
+            raise ValueError("la pared va de 0,5 a 6 mm, y no menos que el mínimo del material")
+        if self.tope_mm and not 1.0 <= self.tope_mm <= 6.0:
+            raise ValueError("el tope va de 1 a 6 mm de diámetro")
+        if self.mango_largo_mm and not (3 <= self.mango_largo_mm <= 30 and 3 <= self.mango_ancho_mm <= 30
+                                        and self.espesor_minimo_mm <= self.mango_espesor_mm <= 8):
+            raise ValueError("el mango: largo y ancho de 3 a 30 mm, espesor del mínimo del material a 8 mm")
+        if self.perforacion_mm and not (0.8 <= self.perforacion_mm <= 4 and self.perforacion_mm + 1 <= self.perforacion_paso_mm <= 20):
+            raise ValueError("las perforaciones: de 0,8 a 4 mm, separadas al menos 1 mm (paso hasta 20 mm)")
+        if self.ventana_mm and not 3.0 <= self.ventana_mm <= 20.0:
+            raise ValueError("la ventana va de 3 a 20 mm de diámetro")
+
+
+class _CotasCascara(ferula.CotasFerula):
+    """La cáscara de la férula con el separador de una cubeta (milímetros). Las cotas ya las verificó `CotasCubeta`."""
+
+    def verificar(self) -> None:
+        pass
+
+
+def _solido(Vs, Fs):
+    import manifold3d as mf
+    return mf.Manifold(mf.Mesh(vert_properties=np.asarray(Vs, np.float32), tri_verts=np.asarray(Fs, np.uint32)))
+
+
+def _alturas(escaneo, R, P_local):
+    """La altura (marco local) del tejido más alto en la vertical de cada punto en planta; nan si no hay tejido."""
+    from distancia import lo_mas_alto
+    z = lo_mas_alto(escaneo.vertices, escaneo.faces, R, np.asarray(P_local)[:, :2], escaneo)
+    z[~np.isfinite(z)] = np.nan
+    return z
+
+
+def borde_propuesto(V, F, eje, retiro_mm: float, paso_mm: float = 0.3) -> np.ndarray:
+    """La huella del escaneo en planta (perpendicular al eje), achicada `retiro_mm` desde su borde: el contorno de la
+    cubeta, en el mundo, apoyado sobre el tejido. El hueco de la lengua de una inferior queda abierto (no es un agujero
+    cerrado); los agujeros cerrados del escaneo se rellenan."""
+    from scipy import ndimage
+    from skimage.measure import find_contours
+
+    if not 0.0 <= retiro_mm <= 10.0:
+        raise ValueError("el retiro del borde va de 0 a 10 mm")
+    R = ferula.marco(np.asarray(eje, float))
+    escaneo = trimesh.Trimesh(np.asarray(V, float), np.asarray(F), process=False)
+    n = int(np.clip(escaneo.area / (paso_mm / 2) ** 2, 1000, 400000))
+    P = np.vstack([escaneo.vertices, trimesh.sample.sample_surface(escaneo, n, seed=0)[0]]) @ R.T
+    x0 = P[:, :2].min(0) - 3 * paso_mm
+    ij = np.floor((P[:, :2] - x0) / paso_mm).astype(int)
+    M = np.zeros(ij.max(0) + 4, bool)
+    M[ij[:, 0], ij[:, 1]] = True
+    M = ndimage.binary_closing(M, iterations=2, border_value=0)
+    M = ndimage.binary_fill_holes(M)
+    if retiro_mm > 0:
+        M = ndimage.distance_transform_edt(M, sampling=paso_mm) > retiro_mm
+    etiquetas, k = ndimage.label(M)
+    if k == 0:
+        raise ValueError(f"con {retiro_mm} mm de retiro no queda cubeta: la arcada es más angosta que eso")
+    M = etiquetas == (np.bincount(etiquetas.ravel())[1:].argmax() + 1)
+    C = max(find_contours(np.pad(M, 1).astype(float), 0.5), key=len) - 1
+    xy = x0 + (C + 0.5) * paso_mm
+    # cada ~1 mm
+    largo = np.r_[0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+    t = np.arange(0, largo[-1], 1.0)
+    xy = np.c_[np.interp(t, largo, xy[:, 0]), np.interp(t, largo, xy[:, 1])]
+    z = _alturas(escaneo, R, np.c_[xy, np.zeros(len(xy))])
+    z[np.isnan(z)] = np.nanmin(z) if np.isfinite(z).any() else 0.0
+    return np.c_[xy, z] @ R
+
+
+def _parejo(escaneo, paso_mm):
+    """Puntos sobre la superficie a no menos de `paso_mm` entre sí, repartidos parejo: muchos al azar y, en orden, se
+    queda cada uno que no tenga uno ya elegido más cerca que el paso."""
+    from scipy.spatial import cKDTree
+    n = int(np.clip(escaneo.area / paso_mm ** 2 * 12, 500, 60000))
+    P = trimesh.sample.sample_surface(escaneo, n, seed=0)[0]
+    arbol = cKDTree(P)
+    libre = np.ones(len(P), bool)
+    elegidos = []
+    for i in range(len(P)):
+        if libre[i]:
+            elegidos.append(i)
+            libre[arbol.query_ball_point(P[i], paso_mm)] = False
+    return P[elegidos]
+
+
+def _al_borde(Pxy, Bxy):
+    """La distancia en planta de cada punto al contorno cerrado `Bxy`."""
+    d = np.full(len(Pxy), np.inf)
+    for a_, b_ in zip(Bxy, np.roll(Bxy, -1, 0)):
+        v = b_ - a_
+        t = np.clip(((Pxy - a_) @ v) / max(v @ v, 1e-12), 0, 1)
+        d = np.minimum(d, np.linalg.norm(Pxy - (a_ + t[:, None] * v), axis=1))
+    return d
+
+
+def _cilindro(mf, centro_xy, radio, z0, z1, T):
+    c = mf.Manifold.cylinder(z1 - z0, radio, radio, LADOS_CILINDRO)
+    return c.translate([float(centro_xy[0]), float(centro_xy[1]), float(z0)]).transform(T)
+
+
+def disenar(V, F, eje, borde, cotas: CotasCubeta, topes=(), mango=None, ventanas=(), paso_mm: float = 0.3) -> dict:
+    """La cubeta sobre la arcada `V, F` (escaneo abierto) con la vía de salida `eje` (de los dientes hacia la cubeta) y
+    el `borde` en planta (puntos, ≥ 3). `topes`: puntos sobre el tejido donde apoya cada tope. `mango`: un punto sobre el
+    tejido (adelante, en el borde incisal): de ahí sale la placa hacia afuera de la arcada. `ventanas`: un punto sobre cada
+    transferente (cubeta abierta): ahí se abre un agujero de `ventana_mm` por la vía de salida, de lado a lado. Devuelve
+    la malla, lo medido y los avisos."""
+    import manifold3d as mf
+
+    cotas.verificar()
+    R = ferula.marco(np.asarray(eje, float))
+    T = np.eye(4)[:3]
+    T[:, :3] = R.T                                          # local → mundo
+    escaneo = trimesh.Trimesh(np.asarray(V, float), np.asarray(F), process=False)
+    B = np.asarray(borde, float)
+    if len(B) < 3:
+        raise ValueError("el borde de la cubeta necesita al menos tres puntos")
+    Bl = B @ R.T
+    s, w = cotas.espaciador_mm, cotas.espesor_mm
+
+    cf = _CotasCascara(separador_mm=s, retencion_mm=0.0, espesor_oclusal_mm=w, espesor_periferico_mm=w, impronta_mm=0.0,
+                       espesor_minimo_mm=cotas.espesor_minimo_mm, fuente=cotas.fuente)
+    r = ferula.disenar(V, F, eje, B, cf, paso_mm=paso_mm, solo_en_planta=True)
+    if "vertices" not in r:
+        raise ValueError("con ese borde no queda cubeta: " + "; ".join(r["avisos"]))
+    # el espesor que mide la férula incluye el filo donde la corta el borde: la pared se mide abajo, lejos de él
+    # los pedazos que la cáscara deja aparte se descartan: se dice cuántos y de qué tamaño (la férula los cuenta como falla)
+    avisos = [a.replace("férula", "cubeta") for a in r["avisos"]
+              if not a.startswith("el espesor de la férula baja") and not a.startswith("quedaron")]
+    if r["sueltas_area_mm2"]:
+        avisos.append(f"la cáscara dejó {len(r['sueltas_area_mm2'])} pedazo(s) aparte, de "
+                      f"{', '.join(f'{x:.1f}'.replace('.', ',') for x in r['sueltas_area_mm2'])} mm² de superficie: no son parte "
+                      f"de la cubeta y se descartaron (si alguno es grande, el borde cortó la cubeta: revisarlo)")
+    cubeta = _solido(r["vertices"], r["caras"]) ^ _prisma(mf, Bl, T)
+    medido = {"espaciador": r["separador"], "retencion_entra_mm": r["retencion"]["entra_mm"],
+              "descartado_mm2": r["sueltas_area_mm2"]}
+
+    # los topes: del diente al techo, a través del espaciador
+    tope_info, tope_solidos = [], []
+    if len(topes):
+        if not cotas.tope_mm:
+            raise ValueError("hay topes marcados pero falta su diámetro")
+        rad = cotas.tope_mm / 2
+        for P in np.asarray(topes, float):
+            p = P @ R.T
+            z = _alturas(escaneo, R, p[None])[0]
+            if np.isnan(z):
+                raise ValueError("un tope cae fuera del escaneo")
+            col = _cilindro(mf, p, rad, z - 2.0, z + s + w / 2, T)
+            cuad = np.array([[p[0] - rad - 1, p[1] - rad - 1], [p[0] + rad + 1, p[1] - rad - 1],
+                             [p[0] + rad + 1, p[1] + rad + 1], [p[0] - rad - 1, p[1] + rad + 1]])
+            diente = _bajo_el_tejido(escaneo, R, np.c_[cuad, np.zeros(4)], 0.0, min(paso_mm, 0.1))
+            col = col - _solido(*diente) if diente is not None else col
+            tope_solidos.append(col)
+            mt = col.to_mesh()
+            Vt = np.asarray(mt.vert_properties)[:, :3].astype(float)
+            d = mas_cercano(escaneo, Vt)[1] if len(Vt) else np.array([np.inf])
+            toca_techo = (col ^ cubeta).volume() > 1e-3
+            tope_info.append({"apoya_mm": round(float(d.min()), 3), "toca_la_cubeta": bool(toca_techo),
+                              "alto_mm": round(float(s), 3)})
+            if not toca_techo:
+                avisos.append("un tope no llega al techo de la cubeta (el bloqueo la subió ahí): moverlo a una cúspide")
+        cubeta = cubeta + mf.Manifold.batch_boolean(tope_solidos, mf.OpType.Add)
+    medido["topes"] = tope_info
+
+    # el mango: hacia afuera de la arcada, a la altura del techo, sin bajar del tejido más el espaciador
+    mango_info = None
+    huella_mango = None
+    if mango is not None:
+        if not cotas.mango_largo_mm:
+            raise ValueError("hay un punto de mango pero faltan sus medidas")
+        p = np.asarray(mango, float) @ R.T
+        z = _alturas(escaneo, R, p[None])[0]
+        if np.isnan(z):
+            raise ValueError("el punto del mango cae fuera del escaneo")
+        hacia = p[:2] - Bl[:, :2].mean(0)
+        hacia /= max(np.linalg.norm(hacia), 1e-9)
+        lado = np.array([-hacia[1], hacia[0]])
+        a0, a1, h = -3.0, cotas.mango_largo_mm, cotas.mango_ancho_mm / 2
+        Q = np.array([p[:2] + hacia * a0 - lado * h, p[:2] + hacia * a1 - lado * h,
+                      p[:2] + hacia * a1 + lado * h, p[:2] + hacia * a0 + lado * h])
+        if (Q[:, 0] * np.roll(Q[:, 1], -1) - np.roll(Q[:, 0], -1) * Q[:, 1]).sum() < 0:
+            Q = Q[::-1]
+        z_techo = z + s + w
+        placa = mf.Manifold.extrude(mf.CrossSection([Q]), cotas.mango_espesor_mm).translate(
+            [0.0, 0.0, z_techo - cotas.mango_espesor_mm]).transform(T)
+        libre = _bajo_el_tejido(escaneo, R, np.c_[Q, np.zeros(4)], s, min(paso_mm, 0.2), redondo=True)
+        if libre is not None:
+            placa = placa - _solido(*libre)
+        cubeta = cubeta + placa
+        huella_mango = Q
+        mp = placa.to_mesh()
+        Vp = np.asarray(mp.vert_properties)[:, :3].astype(float)
+        d = mas_cercano(escaneo, Vp)[1]
+        mango_info = {"largo_mm": cotas.mango_largo_mm, "ancho_mm": cotas.mango_ancho_mm,
+                      "espesor_mm": cotas.mango_espesor_mm, "al_tejido_min_mm": round(float(d.min()), 3)}
+    medido["mango"] = mango_info
+
+    # las ventanas: un cilindro por la vía de salida sobre cada transferente, desde debajo del tejido hasta arriba de todo
+    Wl = np.asarray(ventanas, float).reshape(-1, 3) @ R.T
+    if len(Wl):
+        if not cotas.ventana_mm:
+            raise ValueError("hay ventanas marcadas pero falta su diámetro")
+        zv = _alturas(escaneo, R, Wl)
+        if np.isnan(zv).any():
+            raise ValueError("una ventana cae fuera del escaneo")
+        rv = cotas.ventana_mm / 2
+        if len(topes):
+            tl = np.asarray(topes, float) @ R.T
+            if (np.linalg.norm(Wl[:, None, :2] - tl[None, :, :2], axis=2) < rv + cotas.tope_mm / 2).any():
+                raise ValueError("un tope cae adentro de una ventana: moverlo")
+        techo = float((escaneo.vertices @ R.T)[:, 2].max()) + s + w + 5.0
+        cubeta = cubeta - mf.Manifold.batch_boolean(
+            [_cilindro(mf, p, rv, z - 5.0, techo, T) for p, z in zip(Wl, zv)], mf.OpType.Add)
+
+    # las perforaciones: perpendiculares a la superficie, como se fresan. Cada una sale de un punto del tejido repartido
+    # parejo (a `perforacion_paso_mm`), por la normal alisada, y se hace sólo si la cáscara está ahí y la atraviesa
+    # entera dentro del largo del agujero (donde el bloqueo la subió, quedaría una muesca); lejos del borde, de los topes
+    # y del mango
+    perf = {"candidatos": 0, "hechas": 0, "atraviesan": 0}
+    agujeros = []
+    if cotas.perforacion_mm:
+        from matplotlib.path import Path
+        from scipy.spatial import cKDTree
+        rp = cotas.perforacion_mm / 2
+        P = _parejo(escaneo, cotas.perforacion_paso_mm)
+        Pl = P @ R.T
+        camino = Path(Bl[:, :2])
+        al_borde = _al_borde(Pl[:, :2], Bl[:, :2])
+        sirve = camino.contains_points(Pl[:, :2]) & (al_borde > rp + 1.0)
+        if len(topes):
+            tl = np.asarray(topes, float) @ R.T
+            sirve &= np.linalg.norm(Pl[:, None, :2] - tl[None, :, :2], axis=2).min(1) > cotas.tope_mm / 2 + rp + 1.0
+        if huella_mango is not None:
+            sirve &= ~Path(huella_mango).contains_points(Pl[:, :2], radius=-2 * (rp + 1.0))
+        if len(Wl):
+            sirve &= np.linalg.norm(Pl[:, None, :2] - Wl[None, :, :2], axis=2).min(1) > cotas.ventana_mm / 2 + rp + 1.0
+        P = P[sirve]
+        perf["candidatos"] = int(len(P))
+        if len(P):
+            # la normal alisada: el promedio de las caras a 1,5 mm (la del triángulo solo es ruido del escáner)
+            arbol = cKDTree(escaneo.triangles_center)
+            N = np.array([(escaneo.face_normals[k] * escaneo.area_faces[k, None]).sum(0) for k in arbol.query_ball_point(P, 1.5)])
+            N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+            largo = s + w + 2.0
+            o = P + N * (s / 2)
+            mc = cubeta.to_mesh()
+            caparazon = trimesh.Trimesh(np.asarray(mc.vert_properties)[:, :3], np.asarray(mc.tri_verts), process=False)
+            loc, rayo, _ = caparazon.ray.intersects_location(o, N, multiple_hits=True)
+            t = np.einsum("ij,ij->i", loc - o[rayo], N[rayo])
+            for k in range(len(P)):
+                tk = np.sort(t[rayo == k])
+                # entra a la pared y sale antes de la punta del agujero, sin otra pared detrás (un diente vecino)
+                if len(tk) >= 2 and tk[0] > 0 and tk[1] < largo - s / 2 - 0.3 and (len(tk) == 2 or tk[2] > largo):
+                    agujeros.append((o[k], N[k]))
+            if agujeros:
+                cil = []
+                for c, n in agujeros:
+                    c0 = mf.Manifold.cylinder(largo - s / 2, rp, rp, LADOS_CILINDRO)
+                    z = n
+                    x = np.cross(z, [1.0, 0, 0] if abs(z[0]) < 0.9 else [0, 1.0, 0])
+                    x /= np.linalg.norm(x)
+                    y = np.cross(z, x)
+                    M = np.eye(4)[:3]
+                    M[:, 0], M[:, 1], M[:, 2], M[:, 3] = x, y, z, c
+                    cil.append(c0.transform(M))
+                cubeta = cubeta - mf.Manifold.batch_boolean(cil, mf.OpType.Add)
+            perf["hechas"] = len(agujeros)
+
+    partes = cubeta.decompose()
+    grandes = [x for x in partes if x.volume() >= ESQUIRLA_MM3]
+    cubeta = mf.Manifold.batch_boolean(grandes, mf.OpType.Add) if len(grandes) > 1 else grandes[0]
+    m = cubeta.to_mesh()
+    Vt = np.asarray(m.vert_properties)[:, :3].astype(float)
+    Ft = np.asarray(m.tri_verts).astype(np.int64)
+    tm = trimesh.Trimesh(Vt, Ft, process=False)
+
+    if agujeros:
+        # atraviesa: un rayo por el eje del agujero, desde adentro del espaciador, no toca la cubeta en todo su largo
+        o = np.array([c for c, _ in agujeros])
+        d = np.array([n for _, n in agujeros])
+        loc, rayo, _ = tm.ray.intersects_location(o, d, multiple_hits=True)
+        t = np.einsum("ij,ij->i", loc - o[rayo], d[rayo])
+        tapados = set(rayo[t < s + w + 2.0 - s / 2].tolist())
+        perf["atraviesan"] = int(len(agujeros) - len(tapados))
+        if perf["atraviesan"] < perf["hechas"]:
+            avisos.append(f"{perf['hechas'] - perf['atraviesan']} perforación(es) no atraviesan la pared: quedan como muescas")
+    medido["perforaciones"] = perf
+
+    # la pared: desde la cara de afuera hasta la de adentro, lejos del borde (ahí la corta: es el filo), de los agujeros,
+    # de los topes y del mango
+    from matplotlib.path import Path
+    dv = ferula.mas_cercano(escaneo, Vt)[1]
+    Vl = Vt @ R.T
+    lejos = (dv > s + 0.75 * w) & (_al_borde(Vl[:, :2], Bl[:, :2]) > w)
+    for c, n in agujeros:
+        q = Vt - c
+        lejos &= np.linalg.norm(q - np.outer(q @ n, n), axis=1) > cotas.perforacion_mm / 2 + w
+    if len(topes):
+        tl = np.asarray(topes, float) @ R.T
+        lejos &= np.linalg.norm(Vl[:, None, :2] - tl[None, :, :2], axis=2).min(1) > cotas.tope_mm / 2 + w
+    if huella_mango is not None:
+        lejos &= ~Path(huella_mango).contains_points(Vl[:, :2], radius=-2 * w)
+    if len(Wl):
+        lejos &= np.linalg.norm(Vl[:, None, :2] - Wl[None, :, :2], axis=2).min(1) > cotas.ventana_mm / 2 + w
+    adentro = (dv < s + min(0.3, w / 4))[Ft].all(1)
+    pared = {"min_mm": None, "mediana_mm": None, "minimo_mm": cotas.espesor_minimo_mm, "medidos": 0,
+             "borde_min_mm": r["espesor"]["min_mm"]}
+    bajo = False
+    ie = np.nonzero(lejos)[0]
+    if len(ie) and adentro.any():
+        if len(ie) > 6000:
+            ie = np.random.default_rng(0).choice(ie, 6000, replace=False)
+        e = ferula.mas_cercano(trimesh.Trimesh(Vt, Ft[adentro], process=False), Vt[ie])[1]
+        finos = int((e < cotas.espesor_minimo_mm - 0.02).sum())
+        pared.update(min_mm=round(float(e.min()), 3), mediana_mm=round(float(np.median(e)), 3), medidos=int(len(ie)))
+        if finos:
+            bajo = True
+            avisos.append(f"la pared baja a {e.min():.2f} mm en {finos} puntos (de {len(ie)} medidos), por debajo del "
+                          f"mínimo del material ({cotas.espesor_minimo_mm} mm): se rompe ahí")
+    medido["pared"] = pared
+
+    vent_info = []
+    if len(Wl):
+        from distancia import columnas
+        rv = cotas.ventana_mm / 2
+        ang = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+        for j, p in enumerate(Wl):
+            adentro_v = np.vstack([p[:2]] + [p[:2] + f * rv * np.c_[np.cos(ang), np.sin(ang)] for f in (0.5, 0.9)])
+            # a un mínimo del material del canto: más cerca del borde, el puente que queda entre la ventana y el borde se rompe
+            alrededor = p[:2] + (rv + cotas.espesor_minimo_mm) * np.c_[np.cos(ang), np.sin(ang)]
+            # el anillo, sin los puntos que caen en otra ventana (dos transferentes vecinos: ahí no hay pared a propósito)
+            otras = np.delete(Wl[:, :2], j, axis=0)
+            if len(otras):
+                alrededor = alrededor[np.linalg.norm(alrededor[:, None] - otras[None], axis=2).min(1) > rv]
+            iv, _ = columnas(Vt, Ft, R, adentro_v)
+            ia, _ = columnas(Vt, Ft, R, alrededor)
+            libre = len(iv) == 0
+            rodea = float(len(np.unique(ia)) / len(alrededor)) if len(alrededor) else 1.0
+            vent_info.append({"libre": bool(libre), "rodeada": round(rodea, 3)})
+            if not libre:
+                avisos.append("una ventana no quedó abierta de lado a lado: revisar el punto")
+            if rodea < 1.0:
+                avisos.append(f"una ventana corta el borde de la cubeta (la pared la rodea en el {100 * rodea:.0f} %): "
+                              f"la impresión se rasga ahí; acercar el borde o achicar la ventana")
+    medido["ventanas"] = vent_info
+
+    cuerpos = len(grandes)
+    if cuerpos > 1:
+        avisos.append(f"la cubeta quedó en {cuerpos} partes: revisar el borde, los topes y el mango")
+    if not tm.is_watertight:
+        avisos.append("la cubeta NO es estanca: no se puede imprimir")
+    return {"aprueba": bool(tm.is_watertight and cuerpos == 1 and not bajo
+                            and all(t["toca_la_cubeta"] for t in tope_info)
+                            and all(v["libre"] and v["rodeada"] == 1.0 for v in vent_info)
+                            and not (r["separador"] and r["separador"]["adentro_del_diente"])),
+            "avisos": avisos, "vertices": Vt, "caras": Ft, "estanca": bool(tm.is_watertight),
+            "volumen_mm3": float(cubeta.volume()), "cuerpos": cuerpos, "medido": medido, "fuente": cotas.fuente}

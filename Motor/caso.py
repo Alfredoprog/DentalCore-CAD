@@ -210,10 +210,10 @@ def oclusal_de_la_arcada(vertices: np.ndarray, caras: np.ndarray) -> np.ndarray:
     return -n if alto > 0 else n
 
 
-def _eje_de_simetria(H: np.ndarray, G: np.ndarray, eje0: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _eje_de_simetria(H: np.ndarray, G: np.ndarray, eje0: np.ndarray, con_costo: bool = False) -> tuple:
     """La recta (punto, dirección) que mejor refleja el contorno sobre sí mismo: el contorno cerrado se muestrea cada
     0,5 mm, se refleja, y se minimiza la distancia media de lo reflejado al original. Grilla de ±20° y ±15 mm alrededor
-    de G y `eje0`, y dos refinamientos (al final, 0,1° y 0,05 mm)."""
+    de G y `eje0`, y dos refinamientos (al final, 0,1° y 0,05 mm). Con `con_costo`, también la distancia media."""
     from scipy.spatial import cKDTree
     Q = np.vstack([H, H[:1]])
     D = np.vstack([a + np.outer(np.arange(n) / n, b - a) for a, b in zip(Q[:-1], Q[1:])
@@ -226,9 +226,11 @@ def _eje_de_simetria(H: np.ndarray, G: np.ndarray, eje0: np.ndarray) -> tuple[np
 
     th, d = float(np.arctan2(eje0[1], eje0[0])), 0.0
     for ancho_t, paso_t, ancho_d, paso_d in ((20, 2, 15, 1), (2, 0.5, 1, 0.25), (0.5, 0.1, 0.25, 0.05)):
-        _, th, d = min((costo(t, x), t, x) for t in th + np.radians(np.arange(-ancho_t, ancho_t + 1e-9, paso_t))
+        c, th, d = min((costo(t, x), t, x) for t in th + np.radians(np.arange(-ancho_t, ancho_t + 1e-9, paso_t))
                        for x in d + np.arange(-ancho_d, ancho_d + 1e-9, paso_d))
     eje = np.array([np.cos(th), np.sin(th)])
+    if con_costo:                                              # la distancia media de lo reflejado: para comparar arranques
+        return G + d * np.array([-eje[1], eje[0]]), eje, c
     return G + d * np.array([-eje[1], eje[0]]), eje
 
 

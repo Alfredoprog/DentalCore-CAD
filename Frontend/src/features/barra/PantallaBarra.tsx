@@ -28,6 +28,28 @@ const COTAS: { k: string; etiqueta: string; ayuda: string; unidad: string }[] = 
 const archivo = (p: PiezaCaso) => p.ruta.split('/').pop() ?? p.ruta;
 const mm = (x: number | null | undefined, d = 2, u = 'mm') => (x == null ? '—' : `${x.toFixed(d).replace('.', ',')} ${u}`);
 
+interface ModeloAnalogos {
+    aprueba: boolean; avisos: string[]; stl: string; archivo: string;
+    info: {
+        analogos?: { diametro_mm: number | null; profundidad_mm: number | null; pared_min_mm: number | null; canal_hasta_la_base: boolean | null }[];
+        mascara?: { volumen_mm3: number; piezas: number; alto_mm: number; stl?: string; archivo?: string } | null;
+    };
+}
+
+interface PilarEnPreforma {
+    aprueba: boolean; avisos: string[]; giro_grados: number; sobra_min_mm: number; peor_altura_mm: number;
+    alto_preforma_mm: number; alto_pilar_mm: number; preforma: string;
+}
+interface PilarMedido {
+    aprueba: boolean; avisos: string[]; stl: string; archivo: string; arcada: string; margen: [number, number, number][];
+    medidas: {
+        angulo_emergencia_max_grados: number; angulo_emergencia_mediana_grados: number; pared_minima_medida_mm: number;
+        margen_sobre_plataforma_mm: { min: number; max: number }; altura_encia_mm: { min: number; max: number };
+        alto_total_mm: number; volumen_mm3: number; cerrada: boolean; piezas: number;
+        umbral_angulo: { grados: number; fuente: string };
+    };
+}
+
 export function PantallaBarra() {
     const [carpeta, setCarpeta] = useState(() => localStorage.getItem('cad.carpeta') ?? '');
     const [catalogo, setCatalogo] = useState<Catalogo | null>(null);
@@ -86,7 +108,78 @@ export function PantallaBarra() {
     // la reducción desde el encerado (opcional): qué archivo del caso es el encerado y el espacio que dejan los dientes
     const [enc, setEnc] = useState({ ruta: '', espacio: '', fuente: '', forma: 'plano' as 'plano' | 'anatomica' });
 
-    const olvidar = () => { setBarra(null); setAviso([]); };
+    // EL MODELO CON ANÁLOGOS: sobre los implantes alineados con el scanbody, el alojamiento del análogo del fabricante
+    // (y, si se pide, la máscara de encía aparte). Todas las medidas con su fuente; sin valores por defecto
+    const [an, setAn] = useState({ diametro: '', profundidad: '', holgura: '', canal: '', fuente: '', total: '', base: '', fuenteBase: '',
+                                   mascara: false, mRadio: '', mProf: '', mHolgura: '', mFuente: '' });
+    const [modeloAn, setModeloAn] = useState<ModeloAnalogos | null>(null);
+    const conEje = implantes.filter((i) => i.eje).length;
+    const num = (x: string) => Number(x.replace(',', '.'));
+    const anListo = [an.diametro, an.profundidad, an.holgura, an.fuente, an.total, an.base, an.fuenteBase].every((x) => x.trim() !== '')
+        && (!an.mascara || [an.mRadio, an.mProf, an.mHolgura, an.mFuente].every((x) => x.trim() !== ''));
+    const modeloConAnalogos = async () => {
+        if (!encia) return;
+        setOcupado('Armando el modelo con análogos…'); setModeloAn(null);
+        const r = await pedir<ModeloAnalogos>('modelo', {
+            malla: encia.malla.malla, altura_total_mm: num(an.total), altura_minima_base_mm: num(an.base), fuente: an.fuenteBase,
+            implantes: implantes.map((i) => i.punto),
+            analogo: { diametro_mm: num(an.diametro), profundidad_mm: num(an.profundidad), holgura_mm: num(an.holgura),
+                       canal_tornillo_mm: an.canal.trim() ? num(an.canal) : 0, fuente: an.fuente },
+            ...(an.mascara ? { mascara: { radio_mm: num(an.mRadio), profundidad_mm: num(an.mProf), holgura_mm: num(an.mHolgura), fuente: an.mFuente } } : {}),
+        });
+        setOcupado(null);
+        if (!r.ok) { setAviso([r.error]); return; }
+        setAviso(r.resultado.avisos); setModeloAn(r.resultado);
+    };
+
+    // EL PILAR PERSONALIZADO: sobre un implante alineado con el scanbody, la pieza a medida entre la ti-base y la corona.
+    // Las medidas de la ti-base son del fabricante y la forma del pilar, del protocolo: todas con su fuente
+    const [pl, setPl] = useState({ implante: 0, diametro: '', alto: '', holgura: '', canal: '', fuenteTb: '',
+                                   md: '', vl: '', subg: '', hombro: '', munon: '', conv: '', pared: '', fuente: '' });
+    const [pilar, setPilar] = useState<PilarMedido | null>(null);
+    const conScanbody = implantes.map((i, k) => ({ i, k })).filter(({ i }) => i.eje);
+    const plListo = Object.entries(pl).every(([k, v]) => k === 'implante' || String(v).trim() !== '');
+    const armarPilar = async () => {
+        if (!encia) return;
+        const imp = conScanbody.find(({ k }) => k === pl.implante) ?? conScanbody[0];
+        if (!imp) return;
+        setOcupado('Armando el pilar…'); setPilar(null);
+        const r = await pedir<PilarMedido>('pilar', {
+            malla: encia.malla.malla, implante: imp.i.punto,
+            tibase: { diametro_mm: num(pl.diametro), alto_mm: num(pl.alto), holgura_mm: num(pl.holgura), canal_tornillo_mm: num(pl.canal), fuente: pl.fuenteTb },
+            pilar: { ancho_md_mm: num(pl.md), ancho_vl_mm: num(pl.vl), subgingival_mm: num(pl.subg), hombro_mm: num(pl.hombro),
+                     alto_munon_mm: num(pl.munon), convergencia_grados: num(pl.conv), pared_minima_mm: num(pl.pared), fuente: pl.fuente },
+        });
+        setOcupado(null);
+        if (!r.ok) { setAviso([r.error]); return; }
+        setAviso(r.resultado.avisos);
+        if (r.resultado.stl) setPilar(r.resultado);
+    };
+
+    // LA PREFORMA: el STL del bloque del fabricante (la conexión ya mecanizada); el Motor busca el giro en que el pilar
+    // entra con el margen de fresado declarado
+    const [pf, setPf] = useState({ margen: '', fuente: '' });
+    const [preforma, setPreforma] = useState<{ nombre: string; ruta: string } | null>(null);
+    const [enPreforma, setEnPreforma] = useState<PilarEnPreforma | null>(null);
+    const subirPreforma = async (f: File) => {
+        const caso = casoSubido ?? `caso_${Date.now().toString(36)}`;
+        setCasoSubido(caso);
+        const r = await subirAlMotor(caso, f);
+        if (!r.ok) { setAviso([`${f.name}: ${r.error}`]); return; }
+        setPreforma({ nombre: f.name, ruta: `${r.resultado.carpeta}/${f.name}` }); setEnPreforma(null);
+    };
+    const verificarPreforma = async () => {
+        if (!encia || !preforma) return;
+        setOcupado('Buscando el giro en que el pilar entra en la preforma…'); setEnPreforma(null);
+        const r = await pedir<PilarEnPreforma>('pilar_en_preforma', { malla: encia.malla.malla, preforma: preforma.ruta,
+            cotas: { margen_mm: num(pf.margen), fuente: pf.fuente } });
+        setOcupado(null);
+        if (!r.ok) { setAviso([r.error]); return; }
+        setAviso(r.resultado.avisos);
+        if (r.resultado.giro_grados !== undefined) setEnPreforma(r.resultado);
+    };
+
+    const olvidar = () => { setBarra(null); setAviso([]); setModeloAn(null); setPilar(null); setEnPreforma(null); };
     const catalogar = async (dir = carpeta) => {
         setLeyendo(true); setErrorCaso(null);
         const r = await pedir<Catalogo>('catalogar', { carpeta: dir });
@@ -146,7 +239,7 @@ export function PantallaBarra() {
     const [guia, setGuia] = useGuiaAbierta('barra');
     const progresoGuia: ProgresoBarra = {
         archivos: !!catalogo && catalogo.identificadas.length + catalogo.sin_identificar.length > 0, escaneo: !!encia,
-        implantes: implantes.length, cotasListas, disenada: !!barra, aprueba: !!barra?.aprueba,
+        implantes: implantes.length, cotasListas, disenada: !!barra, aprueba: !!barra?.aprueba, modeloAnalogos: !!modeloAn, pilar: !!pilar,
     };
 
     return (
@@ -287,6 +380,133 @@ export function PantallaBarra() {
                     </div>
                 )}
 
+                {encia && (
+                    <div id="barra-modelo-analogos" className="p-3 rounded-xl bg-surface border border-line space-y-1.5">
+                        <div className="font-bold">4 · Modelo con análogos</div>
+                        <div className="text-muted">El modelo que se imprime con un agujero para el análogo en cada implante, donde estaba el scanbody.
+                            {conEje === 0 ? ' Hace falta marcar los implantes con el scanbody (paso 2): de ahí salen la plataforma y el eje.' : ` ${conEje} implante(s) alineados.`}</div>
+                        <div className="grid grid-cols-2 gap-1">
+                            {([['diametro', 'Ø del análogo (mm)'], ['profundidad', 'Profundidad (mm)'], ['holgura', 'Holgura por lado (mm)'],
+                               ['canal', 'Canal del tornillo Ø (mm, vacío = sin)'], ['total', 'Altura total del modelo (mm)'], ['base', 'Base mínima (mm)']] as const).map(([k, ph]) => (
+                                <input key={k} id={`analogo-${k}`} value={an[k]} placeholder={ph} title={ph}
+                                       onChange={(e) => { setAn((x) => ({ ...x, [k]: e.target.value })); setModeloAn(null); }}
+                                       className="h-7 rounded-md bg-app border border-line px-1.5 text-[11px]" />
+                            ))}
+                        </div>
+                        <input id="analogo-fuente" value={an.fuente} placeholder="Fuente del análogo (catálogo del fabricante)"
+                               onChange={(e) => { setAn((x) => ({ ...x, fuente: e.target.value })); setModeloAn(null); }}
+                               className="w-full h-7 rounded-md bg-app border border-line px-1.5 text-[11px]" />
+                        <input id="analogo-fuente-base" value={an.fuenteBase} placeholder="Fuente de la base (impresora, resina)"
+                               onChange={(e) => { setAn((x) => ({ ...x, fuenteBase: e.target.value })); setModeloAn(null); }}
+                               className="w-full h-7 rounded-md bg-app border border-line px-1.5 text-[11px]" />
+                        <label className="flex gap-1.5 items-center" title="La encía alrededor del implante sale como pieza aparte, para imprimir en material blando">
+                            <input id="analogo-mascara" type="checkbox" checked={an.mascara} onChange={(e) => { setAn((x) => ({ ...x, mascara: e.target.checked })); setModeloAn(null); }} />
+                            Máscara de encía
+                        </label>
+                        {an.mascara && (
+                            <div className="grid grid-cols-2 gap-1">
+                                {([['mRadio', 'Radio (mm)'], ['mProf', 'Bajo la plataforma (mm)'], ['mHolgura', 'Holgura (mm)'], ['mFuente', 'Fuente (material blando)']] as const).map(([k, ph]) => (
+                                    <input key={k} id={`analogo-${k}`} value={an[k]} placeholder={ph} title={ph}
+                                           onChange={(e) => { setAn((x) => ({ ...x, [k]: e.target.value })); setModeloAn(null); }}
+                                           className="h-7 rounded-md bg-app border border-line px-1.5 text-[11px]" />
+                                ))}
+                            </div>
+                        )}
+                        <button id="analogo-armar" disabled={!!ocupado || conEje === 0 || !anListo} onClick={() => void modeloConAnalogos()}
+                                className="w-full h-8 rounded-md bg-acento text-white font-bold disabled:opacity-50">Armar el modelo</button>
+                        {modeloAn && (
+                            <div id="analogo-medidas" className="pt-1 space-y-0.5 tabular-nums">
+                                <div className="font-semibold">{modeloAn.aprueba ? 'El modelo aprueba' : 'El modelo NO aprueba'}</div>
+                                {(modeloAn.info.analogos ?? []).map((m, k) => (
+                                    <div key={k}>Análogo {k + 1}: Ø {mm(m.diametro_mm, 2)}, {mm(m.profundidad_mm, 2)} de hondo · pared más fina {mm(m.pared_min_mm, 2)}
+                                        {m.canal_hasta_la_base === true ? ' · canal hasta la base' : ''}</div>
+                                ))}
+                                {modeloAn.info.mascara && <div>Máscara: {modeloAn.info.mascara.volumen_mm3.toFixed(0)} mm³ en {modeloAn.info.mascara.piezas} pieza(s), {mm(modeloAn.info.mascara.alto_mm, 1)} de alto</div>}
+                                <div className="text-muted text-[11px]">Análogo: {an.fuente}. Medido por Motor/modelo_imprimible.py.</div>
+                                <a id="analogo-stl" href={archivoDelMotor(modeloAn.stl)} download className="inline-block mt-1 text-acento font-bold">Descargar el modelo</a>
+                                {modeloAn.info.mascara?.stl && <a id="analogo-mascara-stl" href={archivoDelMotor(modeloAn.info.mascara.stl)} download className="block text-acento font-bold">Descargar la máscara</a>}
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {encia && (
+                    <div id="barra-pilar" className="p-3 rounded-xl bg-surface border border-line space-y-1.5">
+                        <div className="font-bold">5 · Pilar personalizado</div>
+                        <div className="text-muted">La pieza a medida que va pegada a la base de titanio (ti-base) y sostiene la corona: sale de la encía con la forma que se le da, y arriba es un muñón.
+                            {conScanbody.length === 0 ? ' Hace falta un implante marcado con el scanbody (paso 2).' : ''}</div>
+                        {conScanbody.length > 1 && (
+                            <select id="pilar-implante" value={pl.implante} onChange={(e) => { setPl((x) => ({ ...x, implante: Number(e.target.value) })); setPilar(null); }}
+                                    className="w-full h-7 rounded-md bg-app border border-line px-1.5 text-[11px]">
+                                {conScanbody.map(({ k }) => <option key={k} value={k}>Implante {k + 1}</option>)}
+                            </select>
+                        )}
+                        <div className="text-[11px] font-semibold">Ti-base (del fabricante)</div>
+                        <div className="grid grid-cols-2 gap-1">
+                            {([['diametro', 'Ø (mm)'], ['alto', 'Alto (mm)'], ['holgura', 'Cemento por lado (mm)'], ['canal', 'Canal del tornillo Ø (mm)']] as const).map(([k, ph]) => (
+                                <input key={k} id={`pilar-${k}`} value={pl[k]} placeholder={ph} title={ph}
+                                       onChange={(e) => { setPl((x) => ({ ...x, [k]: e.target.value })); setPilar(null); }}
+                                       className="h-7 rounded-md bg-app border border-line px-1.5 text-[11px]" />
+                            ))}
+                        </div>
+                        <input id="pilar-fuente-tb" value={pl.fuenteTb} placeholder="Fuente de la ti-base (catálogo del fabricante)"
+                               onChange={(e) => { setPl((x) => ({ ...x, fuenteTb: e.target.value })); setPilar(null); }}
+                               className="w-full h-7 rounded-md bg-app border border-line px-1.5 text-[11px]" />
+                        <div className="text-[11px] font-semibold">Forma del pilar</div>
+                        <div className="grid grid-cols-2 gap-1">
+                            {([['md', 'Ancho MD en el margen (mm)'], ['vl', 'Ancho VL en el margen (mm)'], ['subg', 'Margen bajo la encía (mm)'], ['hombro', 'Hombro (mm)'],
+                               ['munon', 'Alto del muñón (mm)'], ['conv', 'Convergencia (°)'], ['pared', 'Pared mínima (mm)']] as const).map(([k, ph]) => (
+                                <input key={k} id={`pilar-${k}`} value={pl[k]} placeholder={ph} title={ph}
+                                       onChange={(e) => { setPl((x) => ({ ...x, [k]: e.target.value })); setPilar(null); }}
+                                       className="h-7 rounded-md bg-app border border-line px-1.5 text-[11px]" />
+                            ))}
+                        </div>
+                        <input id="pilar-fuente" value={pl.fuente} placeholder="Fuente de la forma (protocolo, fabricante del material)"
+                               onChange={(e) => { setPl((x) => ({ ...x, fuente: e.target.value })); setPilar(null); }}
+                               className="w-full h-7 rounded-md bg-app border border-line px-1.5 text-[11px]" />
+                        <button id="pilar-armar" disabled={!!ocupado || conScanbody.length === 0 || !plListo} onClick={() => void armarPilar()}
+                                className="w-full h-8 rounded-md bg-acento text-white font-bold disabled:opacity-50">Armar el pilar</button>
+                        {pilar && (
+                            <div id="pilar-medidas" className="pt-1 space-y-0.5 tabular-nums">
+                                <div className="font-semibold">{pilar.aprueba ? 'El pilar aprueba' : 'El pilar NO aprueba'}</div>
+                                <div>Encía alrededor: {mm(pilar.medidas.altura_encia_mm.min, 1)} a {mm(pilar.medidas.altura_encia_mm.max, 1)} sobre la plataforma · margen a {mm(pilar.medidas.margen_sobre_plataforma_mm.min, 1)}–{mm(pilar.medidas.margen_sobre_plataforma_mm.max, 1)}</div>
+                                <div className={pilar.medidas.angulo_emergencia_max_grados > pilar.medidas.umbral_angulo.grados ? 'text-riesgo' : ''}>
+                                    Ángulo de emergencia: hasta {pilar.medidas.angulo_emergencia_max_grados.toFixed(0)}° (mediana {pilar.medidas.angulo_emergencia_mediana_grados.toFixed(0)}°; aviso por encima de {pilar.medidas.umbral_angulo.grados}°)</div>
+                                <div>Pared más fina alrededor de la ti-base: {mm(pilar.medidas.pared_minima_medida_mm)} · alto total {mm(pilar.medidas.alto_total_mm, 1)}</div>
+                                <div>{pilar.medidas.volumen_mm3.toFixed(0)} mm³ · {pilar.medidas.cerrada && pilar.medidas.piezas === 1 ? 'cerrado, una pieza' : 'NO cerrado'}</div>
+                                <div className="text-muted text-[11px]">Umbral del ángulo: {pilar.medidas.umbral_angulo.fuente}. Medido por Motor/pilar_personalizado.py.</div>
+                                <a id="pilar-stl" href={archivoDelMotor(pilar.stl)} download className="block text-acento font-bold">Descargar el pilar</a>
+                                <a id="pilar-arcada" href={archivoDelMotor(pilar.arcada)} download className="block text-acento font-bold">Descargar la arcada con el pilar (para la corona)</a>
+                                <div className="text-muted text-[11px]">La corona de encima se diseña en «Corona»: se abre esa arcada y el margen se marca sobre el pilar.</div>
+                                <div className="pt-2 space-y-1">
+                                    <div className="font-semibold">¿Sale de una preforma?</div>
+                                    <div className="text-muted text-[11px]">El bloque de titanio con la conexión ya hecha: su STL del fabricante (conexión sobre z, plataforma en z = 0).</div>
+                                    <label className="flex h-7 rounded-md border border-line items-center justify-center cursor-pointer">
+                                        {preforma ? preforma.nombre : 'Elegir el STL de la preforma…'}
+                                        <input id="preforma-archivo" type="file" accept=".stl" className="hidden"
+                                               onChange={(e) => { const f = e.target.files?.[0]; if (f) void subirPreforma(f); e.target.value = ''; }} />
+                                    </label>
+                                    <div className="flex gap-1.5 items-center" title="Lo que la fresa necesita entre el pilar y la superficie del bloque">
+                                        <span className="text-muted flex-1">Margen de fresado</span>
+                                        <input id="preforma-margen" value={pf.margen} placeholder="mm" onChange={(e) => setPf((x) => ({ ...x, margen: e.target.value }))}
+                                               className="w-16 h-7 rounded-md bg-app border border-line px-1.5 tabular-nums" />
+                                    </div>
+                                    <input id="preforma-fuente" value={pf.fuente} placeholder="Fuente (fabricante de la fresadora o de la preforma)"
+                                           onChange={(e) => setPf((x) => ({ ...x, fuente: e.target.value }))} className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
+                                    <button id="preforma-verificar" disabled={!!ocupado || !preforma || !pf.margen.trim() || !pf.fuente.trim()} onClick={() => void verificarPreforma()}
+                                            className="w-full h-7 rounded-md bg-acento text-white font-bold disabled:opacity-50">Verificar en la preforma</button>
+                                    {enPreforma && (
+                                        <div id="preforma-medido" className={enPreforma.aprueba ? '' : 'text-riesgo'}>
+                                            {enPreforma.aprueba ? 'Entra' : 'NO entra'} girado {enPreforma.giro_grados.toFixed(1).replace('.', ',')}°: le sobran {mm(enPreforma.sobra_min_mm)} en el peor punto
+                                            (a {mm(enPreforma.peor_altura_mm, 1)} de la plataforma) · pilar {mm(enPreforma.alto_pilar_mm, 1)} de alto, preforma {mm(enPreforma.alto_preforma_mm, 1)}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
+
                 {ocupado && <div className="text-muted">{ocupado}</div>}
                 {(aviso.length > 0 || barra) && (
                     <div id="barra-avisos" className={`p-2 rounded-md border ${barra?.aprueba ? 'border-green-600' : 'border-amber-500'}`}>
@@ -323,7 +543,10 @@ export function PantallaBarra() {
 
             <div className="flex-1 relative">
                 {encia ? (
-                    <LienzoCAD url={archivoDelMotor(encia.malla.archivo)} pieza={barra?.archivo ? archivoDelMotor(barra.archivo) : null}
+                    // con el modelo de análogos armado se ve ése (con los agujeros) y la máscara de encía encima
+                    <LienzoCAD url={archivoDelMotor(modeloAn?.archivo ?? encia.malla.archivo)}
+                               pieza={pilar ? archivoDelMotor(pilar.archivo) : modeloAn ? (modeloAn.info.mascara?.archivo ? archivoDelMotor(modeloAn.info.mascara.archivo) : null)
+                                   : barra?.archivo ? archivoDelMotor(barra.archivo) : null}
                                antagonista={barra?.secundaria?.archivo ? archivoDelMotor(barra.secundaria.archivo) : null}
                                margen={puntosImpl.length > 1 ? puntosImpl : null} anclajes={puntosImpl.length ? puntosImpl : null}
                                onClic={marcando ? (p) => { void marcar(p); } : null} clicSoloEscaneo />

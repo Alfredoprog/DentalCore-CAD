@@ -6,7 +6,7 @@ import type { PasoGuia } from './leccionesCad';
  * Mismas reglas que `leccionesCad.ts`: ningún número sin fuente (la base del modelo es de la impresora o del laboratorio).
  * Los avisos y lo medido son del Motor (`encerado.py`, `modelo_imprimible.py`).
  *
- * Los `videos` quedan vacíos hasta que se graben; el comentario de cada paso dice qué clips hacen falta.
+ * Los `videos` son clips grabados con la app (scripts/grabar_trabajos.mjs); créditos en public/tour/CREDITOS.md.
  */
 
 export interface ProgresoEncerado {
@@ -17,6 +17,8 @@ export interface ProgresoEncerado {
     medido: boolean;
     modelo: boolean;
     modeloAprueba: boolean;
+    maryland: boolean;
+    marylandAprueba: boolean;
 }
 
 export const pasoEncerado = (p: ProgresoEncerado) => (!p.arcada ? 0 : p.piezas === 0 ? 1 : !p.medido ? 2 : 4);
@@ -30,7 +32,7 @@ export const LECCIONES_ENCERADO: PasoGuia<ProgresoEncerado>[] = [
         queHacer: [
             { texto: 'Si el lienzo muestra el recuadro para soltar archivos, arrastrá ahí los escaneos (o tocá «Elegir archivos» o «Carpeta»). Lo que abriste en la pantalla de diseño no pasa solo a ésta.',
               hecho: (p) => p.archivos },
-            { texto: 'Tocá la ficha de la arcada SUPERIOR: los dientes que ofrece esta pantalla son los superiores (17 a 27).', hecho: (p) => p.arcada },
+            { texto: 'Tocá la ficha de la arcada que vas a encerar. En la grilla de dientes, arriba están los superiores (17 a 27) y abajo los inferiores (47 a 37): elegí los de la arcada que abriste.', hecho: (p) => p.arcada },
             { texto: 'Opcional: en «Antagonista» elegí la arcada de enfrente. Sirve para medir si las piezas nuevas se meten en los dientes de abajo.',
               hecho: (p) => p.antagonista },
             { texto: 'Si elegiste mal, «Cambiar» vuelve a la lista. Si ya encerabas, antes guardá (paso 2).' },
@@ -54,9 +56,11 @@ export const LECCIONES_ENCERADO: PasoGuia<ProgresoEncerado>[] = [
         titulo: 'Poner piezas',
         icono: 'add_circle',
         objetivo: 'Poner los dientes de biblioteca sobre la arcada, de a uno o de a pares.',
-        videos: [{ src: 'tour/encerado-poner.mp4', titulo: 'Poner una pieza con simetría y guardar' }],
+        videos: [{ src: 'tour/encerado-poner.mp4', titulo: 'Poner una pieza con simetría y guardar' },
+                 { src: 'tour/encerado-linea-media.mp4', titulo: 'Corregir la línea media' }],
         queHacer: [
             { texto: 'Elegí la pieza en la grilla (numeración FDI). Las que ya pusiste quedan sombreadas.' },
+            { texto: 'Debajo de la grilla, elegí la forma de los dientes (el mismo diente con otro contorno) ANTES de poner el primero: todo el encerado va con la misma forma, y para cambiarla hay que quitar las piezas.' },
             { texto: '«Simetría bilateral» viene tildada: al poner una pieza pone también la del otro lado (por ejemplo, el 11 y el 21). La primera vez tarda unos segundos.' },
             { texto: 'Tocá «Poner la …: clic en su cara incisal u oclusal» y hacé UN clic sobre el borde incisal o la cara de masticación de ese diente en el escaneo. Un clic sobre una cara lateral no sirve y se rechaza.',
               hecho: (p) => p.piezas > 0 },
@@ -69,7 +73,7 @@ export const LECCIONES_ENCERADO: PasoGuia<ProgresoEncerado>[] = [
             'Con simetría, la pieza del otro lado sale de reflejar la arcada sobre sí misma. El espejo refleja la arcada, no la sonrisa: si la línea media de los dientes está corrida, la del otro lado sale corrida, y para eso está «Marcar la línea media».',
         ],
         conceptos: [
-            { termino: 'FDI', def: 'Numeración de dos dígitos: cuadrante (1 superior derecho, 2 superior izquierdo) y diente desde la línea media (1 central … 7 segundo molar). Ej.: 11 = central superior derecho.' },
+            { termino: 'FDI', def: 'Numeración de dos dígitos: cuadrante (1 superior derecho, 2 superior izquierdo, 3 inferior izquierdo, 4 inferior derecho) y diente desde la línea media (1 central … 7 segundo molar). Ej.: 11 = central superior derecho.' },
             { termino: 'Contralateral', def: 'El mismo diente del otro lado (el 21 es el contralateral del 11).' },
             { termino: 'Simetría bilateral', def: 'Poner y mover la pieza del otro lado en espejo, automáticamente.' },
             { termino: 'Línea media', def: 'La línea entre los dos incisivos centrales.' },
@@ -158,6 +162,40 @@ export const LECCIONES_ENCERADO: PasoGuia<ProgresoEncerado>[] = [
         errores: [
             'Dejar la fuente vacía: «Armar el modelo» no se habilita.',
             'Cambiar el encerado y usar el modelo de antes: armalo de nuevo.',
+        ],
+    },
+    {
+        titulo: 'Puente adhesivo (Maryland)',
+        icono: 'link',
+        objetivo: 'Convertir una pieza del encerado en un póntico pegado con un ala a la cara de adentro del diente vecino.',
+        videos: [{ src: 'tour/encerado-maryland.mp4', titulo: 'Marcar el ala, completar con fuente y armar el puente' }],
+        queHacer: [
+            { texto: 'Poné con el encerado la pieza que falta (por ejemplo el 12), con un clic en el reborde del hueco. Ésa va a ser el póntico: el diente de mentira que llena el espacio. Sacá la simetría si el del otro lado está.' },
+            { texto: 'En un hueco el clic cae en la encía y la pieza queda hundida (se pone con la punta a la altura del clic): subila con «Oclusal +» hasta la altura de sus vecinos.' },
+            { texto: 'En «6 · Puente adhesivo (Maryland)» elegí el póntico en la lista.' },
+            { texto: 'Tocá «Marcar dónde va el ala» y hacé UN clic sobre la cara de adentro (palatina arriba, lingual abajo) del diente vecino, a media altura. Girá la arcada para verla: desde adelante no se ve.' },
+            { texto: 'Completá la extensión del ala (cuánto se aleja del clic), su espesor, el cemento y la sección del conector, cada uno con su fuente: el fabricante del material o la literatura. Sin fuente no se arma.' },
+            { texto: 'Tocá «Armar el puente adhesivo» (medio minuto).', hecho: (p) => p.maryland },
+            { texto: 'Leé lo medido: la superficie de adhesión, el espesor del ala, el cemento real, la sección más angosta del conector y si es una sola pieza cerrada.', hecho: (p) => p.marylandAprueba },
+            { texto: 'Bajá el STL.' },
+        ],
+        paraQue: [
+            'Reemplaza un diente que falta sin tallar los vecinos, o casi: el ala se pega al esmalte de la cara de adentro de UN diente. Es la opción para un incisivo que falta en un paciente joven, o cuando no se puede poner un implante.',
+            'El programa arma el ala siguiendo la cara del diente donde hiciste clic, pero no la deja subir al borde ni dar la vuelta por los costados (ahí la superficie gira y el ala se cortaría con la mordida o tocaría la encía).',
+            'El conector no va recto: una recta del ala al póntico pasaría por adentro del diente. Rodea el ángulo del diente a una distancia igual a su radio más el cemento, por adentro del punto de contacto.',
+            'Nada del ala ni del conector se mete en el diente: todo lo que quedaría a menos del cemento se recorta, y la sección del conector se mide DESPUÉS del recorte. Si el recorte le comió sección, lo dice.',
+        ],
+        conceptos: [
+            { termino: 'Puente adhesivo (Maryland)', def: 'Prótesis fija que reemplaza un diente pegándose con alas al esmalte de los vecinos, sin coronas.' },
+            { termino: 'Un ala o dos', def: 'Con un ala sola (el póntico colgado de un vecino) el puente dura más que con dos: a 10 años sobrevivió el 94,4 % contra el 73,9 %; con dos alas se fracturaban los conectores (Kern y Sasse, 2011; ver el manual).' },
+            { termino: 'Póntico', def: 'El diente artificial que ocupa el lugar del que falta.' },
+            { termino: 'Conector', def: 'La unión entre el ala y el póntico. Es la parte que más se carga: su sección mínima la da el material.' },
+            { termino: 'Cemento', def: 'El espacio entre el ala y el diente, que ocupa el cemento de resina.' },
+        ],
+        errores: [
+            'Hacer clic en la cara de afuera del diente: el ala tiene que ir por dentro.',
+            'Hacer clic junto al borde incisal: el ala queda corta.',
+            'Poner valores sin la fuente de ESE material: la zirconia y el disilicato de litio piden conectores distintos.',
         ],
     },
 ];

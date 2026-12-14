@@ -1,4 +1,4 @@
-"""Pruebas de ml/exportar_caso.py — python3 pruebas/exportar_caso.py
+"""Pruebas de Motor/exportar_caso.py — python3 pruebas/exportar_caso.py
 
 Lo que se prueba acá no es que escriba archivos: es que **el ida y vuelta cierre**. Un caso
 exportado y vuelto a abrir con `piezas_caso.py` tiene que dar exactamente las mismas piezas,

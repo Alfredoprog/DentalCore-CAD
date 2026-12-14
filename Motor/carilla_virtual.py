@@ -36,6 +36,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
+from distancia import mas_cercano
 import trimesh
 from matplotlib.path import Path as Poligono
 
@@ -179,7 +180,7 @@ def tallar_carilla(arco: trimesh.Trimesh, et: np.ndarray, fdi: int, par: ParCari
         'area_ventana_mm2': float(arco.area_faces[(et == fdi) & en[arco.faces].all(1)].sum()),
         'volumen_carilla_mm3': float(carilla.volume) if carilla.is_watertight else None,
         'carilla_estanca': bool(carilla.is_watertight),
-        'margen_a_superficie_max_mm': float(trimesh.proximity.closest_point(diente, margen)[1].max()),
+        'margen_a_superficie_max_mm': float(mas_cercano(diente, margen)[1].max()),
         'eje_contra_vestibular_grados': float(np.degrees(np.arccos(np.clip(eje @ f, -1, 1)))),
     }
     return {'preparada': preparada, 'carilla': carilla, 'diente': diente, 'pieza': pieza, 'margen': margen, 'eje': eje,

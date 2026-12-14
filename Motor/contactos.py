@@ -76,6 +76,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+from distancia import mas_cercano
 
 #: Hasta dónde se considera que dos superficies están «en contacto». De la literatura de CAD
 #: dental, donde es la banda que se pinta verde.
@@ -430,7 +431,7 @@ class DistanciaAbierta:
             Q = P[cerca]
             pie, du = np.empty_like(Q), np.empty(len(Q))
             for i in range(0, len(Q), 1000):
-                pie[i:i + 1000], du[i:i + 1000], _ = trimesh.proximity.closest_point(parche, Q[i:i + 1000])
+                pie[i:i + 1000], du[i:i + 1000], _ = mas_cercano(parche, Q[i:i + 1000])
             out['d'][cerca] = du
             out['exacta'][cerca] = True
             bordes, pos_v, pos_b = self._bordes_y_puntos()
@@ -603,7 +604,7 @@ def contacto_con_parche(corona_v, corona_f, triangulos, banda_mm: float = CONTAC
         return {"contacto_mm2": 0.0, "vertices": 0, "distancia_min_mm": None}
     parche = trimesh.Trimesh(T.reshape(-1, 3), np.arange(len(T) * 3).reshape(-1, 3), process=False)
     V = np.asarray(corona_v, float)
-    d = trimesh.proximity.closest_point(parche, V)[1]
+    d = mas_cercano(parche, V)[1]
     w = _areas_por_vertice(V, np.asarray(corona_f))
     toca = d <= banda_mm
     return {"contacto_mm2": float(w[toca].sum()), "vertices": int(toca.sum()), "distancia_min_mm": float(d.min())}

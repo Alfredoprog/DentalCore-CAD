@@ -100,3 +100,6 @@ commit `b8018bd`; desde el 09/12/2026 `core/case_manager.rs`, `core/library_mana
     El código de Apex de la fusión no cambia.
   - `connector.rs` (12/12): `MOTIVO_VOXELES` guarda qué condición de la fusión topológica no se cumplió (y en qué par)
     antes de caer a la unión por vóxeles; `web.rs` lo expone como `PuenteFusionado.motivo_voxeles`. La lógica no cambia.
+  - `sculpt.rs` (13/12): modo nuevo `SculptMode::Flatten` («Aplanar»): un plano pesado por la caída del pincel y cada
+    vértice llevado hacia él de a `fuerza × caída`, sin pasarlo; al bajar respeta el piso del intradós como «Quitar». Los
+    modos de Apex no cambian. `web.rs`: `pincel` modo 3. Prueba: `examples/aplanar_analitica.rs`.

@@ -1,4 +1,4 @@
-"""Pruebas de ml/pines.py — python3 pruebas/pines.py
+"""Pruebas de Motor/pines.py — python3 pruebas/pines.py
 
 El pin del troquel existe para una cosa: que el troquel entre en UNA sola posición. Y tiene un
 modo de fallar que es el error clásico del Pindex y que **no se ve en el modelo**:

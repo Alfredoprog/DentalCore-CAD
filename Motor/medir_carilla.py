@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from distancia import mas_cercano
 import trimesh
 
 
@@ -39,14 +40,14 @@ def medir(d: Path) -> dict:
     gap = aud['espaciador_mm']
     area = v['medidas']['area_ventana_mm2']
 
-    cierre = trimesh.proximity.closest_point(s, M)[1]
+    cierre = mas_cercano(s, M)[1]
     # cada cara de la cáscara: ¿cerca de la preparación (adentro) o afuera?
     cen = s.triangles_center
-    a_prep = trimesh.proximity.closest_point(prep, cen)[1]
-    a_ideal = trimesh.proximity.closest_point(ideal, cen)[1]
+    a_prep = mas_cercano(prep, cen)[1]
+    a_ideal = mas_cercano(ideal, cen)[1]
     adentro = a_prep < gap + 0.03
     afuera = ~adentro
-    a_diente = trimesh.proximity.closest_point(diente, cen[afuera])[1]
+    a_diente = mas_cercano(diente, cen[afuera])[1]
     sale = a_ideal > 0.2
     return {
         'caso': d.name, 'auditoria': {k: aud[k] for k in ('valida', 'expuestos', 'penetracion_mm', 'eje_corregido', 'aviso')},

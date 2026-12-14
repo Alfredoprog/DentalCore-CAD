@@ -1,0 +1,209 @@
+"""Llave de reducción, contra una escena de valor conocido y un caso real.
+
+La escena: una losa de 40 × 30 abierta por abajo (como un escaneo) con la cara de arriba en z = 0 y un diente cilíndrico de radio 4 y alto 8 en (0, 5): el
+objetivo. Lo tallado: la misma losa con un muñón de radio 3 y alto 6,5 en el mismo lugar (1,0 mm axial, 1,5 oclusal).
+Con el eje vertical, la llave tiene la cara de adentro a la holgura del objetivo y la de afuera a holgura + pared; la
+ranura (del lado vestibular, +y: el centro del escaneo queda atrás) saca el techo y la pared vestibular en el plano
+x = 0, y la llave sigue siendo una pieza. Medida contra lo tallado: 1,5 mm oclusal y 1,0 axial.
+
+El caso real: el 11 del caso 001 (banco público CC BY): el escaneo sin tallar (vuelto a su lugar) es el objetivo y la
+misma arcada con la preparación de carilla de 0,5 mm es lo tallado; la llave tiene que medir 0,5 en la cara vestibular.
+"""
+import json
+import os
+import sys
+
+import numpy as np
+import trimesh
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import llave_reduccion as lr  # noqa: E402
+
+FALLAS = []
+FU = "banco de prueba (escena analítica), NO clínico"
+Z = np.array([0.0, 0.0, 1.0])
+
+
+def ok(cond, que, dato=""):
+    print(("OK    " if cond else "FALLA ") + que + (f"  → {dato}" if dato != "" else ""))
+    if not cond:
+        FALLAS.append(que)
+
+
+def malla(*solidos):
+    import manifold3d as mf
+    m = mf.Manifold.batch_boolean(list(solidos), mf.OpType.Add).to_mesh()
+    t = trimesh.Trimesh(np.asarray(m.vert_properties)[:, :3].astype(float), np.asarray(m.tri_verts).astype(np.int64))
+    t = t.subdivide_to_size(1.0)
+    return np.asarray(t.vertices), np.asarray(t.faces)
+
+
+def escena(radio, alto):
+    import manifold3d as mf
+    losa = mf.Manifold.cube([40, 30, 4], center=True).translate([0, 0, -2])
+    Vs, Fs = malla(losa, mf.Manifold.cylinder(alto + 1, radio, radio, 96).translate([0, 5, -1]))
+    t = trimesh.Trimesh(Vs, Fs, process=False)
+    t.update_faces(~(t.triangles_center[:, 2] < -3.9))       # abierta por abajo, como un escaneo
+    t.remove_unreferenced_vertices()
+    return np.asarray(t.vertices), np.asarray(t.faces)
+
+
+def cruces(m, o, d):
+    loc, rayo, _ = m.ray.intersects_location(np.atleast_2d(o), np.atleast_2d(d), multiple_hits=True)
+    loc = np.asarray(loc).reshape(-1, 3)
+    return np.sort(loc[:, 2] if abs(d[2]) > 0.5 else loc[:, 1])
+
+
+V, F = escena(4.0, 8.0)
+Vt, Ft = escena(3.0, 6.5)
+B = np.array([[-18, -13, 0], [18, -13, 0], [18, 13, 0], [-18, 13, 0]], float)
+H, W = 0.1, 2.0
+cotas = lr.CotasLlave(H, W, 1.5, 1.6, FU)
+PUNTO = [0.0, 5.0, 8.0]
+
+# ══ 1. La llave con una ranura vestibular y lo tallado ═════════════════════════════════════════════════════════════
+r = lr.disenar(V, F, Z, B, cotas, ranuras=[{"punto": PUNTO, "lado": "vestibular"}], tallada=(Vt, Ft))
+m = trimesh.Trimesh(r["vertices"], r["caras"])
+ok(r["aprueba"] and r["estanca"] and r["cuerpos"] == 1, "aprueba: estanca y en una pieza (la mitad lingual la sostiene)",
+   f"{r['avisos']}")
+hol = r["medido"]["holgura"]
+ok(abs(hol["mediana_mm"] - H) < 0.03, "la holgura medida es la declarada", f"{hol}")
+fuera = cruces(m, [2.5, 3.0, 7.0], [0, 0, 1.0])
+ok(len(fuera) == 2 and abs(fuera[0] - (8 + H)) < 0.06 and abs(fuera[1] - (8 + H + W)) < 0.06,
+   "fuera de la ranura, sobre el diente: adentro a 8 + holgura, afuera a 8 + holgura + pared", f"{fuera.round(3)}")
+lingual = cruces(m, [0.0, 2.0, 7.0], [0, 0, 1.0])
+ok(len(lingual) == 2, "en la mitad lingual (y = 2, 3 mm del punto) el techo sigue", f"{lingual.round(3)}")
+ranura = cruces(m, [0.0, 7.0, 7.0], [0, 0, 1.0])
+ok(len(ranura) == 0, "en la ranura (y = 7) no hay techo", f"{ranura.round(3)}")
+pared = cruces(m, [0.0, 25.0, 3.0], [0, -1.0, 0])
+pared_al_lado = cruces(m, [2.5, 25.0, 3.0], [0, -1.0, 0])
+# del lado vestibular del diente (y > 5): en la ranura nada; al costado, la pared (el rayo sigue y pega en la lingual)
+ok((pared > 5).sum() == 0 and (pared_al_lado > 5).sum() == 2, "la pared vestibular está abierta en la ranura y sigue al costado",
+   f"en x = 0: {pared.round(2)} · en x = 2,5: {pared_al_lado.round(2)}")
+# el borde dibujado pasa a 2 mm del borde de la losa: la llave la envuelve, pero no baja de donde termina el escaneo
+ok(m.bounds[0, 2] > -4.0 - 0.01 and r["medido"]["envuelve_el_borde_mm2"] > 0,
+   "la llave envuelve el borde de la losa y no baja de donde termina el escaneo (z = −4)",
+   f"z mín {m.bounds[0, 2]:.3f} · envuelve {r['medido']['envuelve_el_borde_mm2']} mm² · descartado {r['medido']['descartado_mm3']} mm³")
+red = r["medido"]["ranuras"][0]["reduccion"]
+ok(red["oclusal"] and abs(red["oclusal"]["min_mm"] - 1.5) < 0.05 and 1.5 - 0.05 < red["oclusal"]["mediana_mm"] < 1.7,
+   "la reducción oclusal medida en la ranura es 1,5", f"{red['oclusal']}")
+ok(red["axial"] and abs(red["axial"]["mediana_mm"] - 1.0) < 0.05, "la reducción axial medida en la ranura es 1,0",
+   f"{red['axial']}")
+ok(abs(r["medido"]["al_objetivo_min_mm"] - H) < 0.05, "lo más cerca que queda la llave del objetivo es la holgura",
+   f"{r['medido']['al_objetivo_min_mm']}")
+
+# ══ 1b. El diente en el borde del escaneo: la llave envuelve la cara vestibular ═════════════════════════════════════
+def escena_borde():
+    import manifold3d as mf
+    losa = mf.Manifold.cube([40, 30, 4], center=True).translate([0, 0, -2])
+    Vs, Fs = malla(losa, mf.Manifold.cylinder(9, 4, 4, 96).translate([0, 11, -1]))   # la cara vestibular en y = 15
+    t = trimesh.Trimesh(Vs, Fs, process=False)
+    t.update_faces(~(t.triangles_center[:, 2] < -3.9))
+    t.remove_unreferenced_vertices()
+    return np.asarray(t.vertices), np.asarray(t.faces)
+
+
+Ve, Fe = escena_borde()
+re_ = lr.disenar(Ve, Fe, Z, B, cotas)                       # el borde dibujado llega a y = 13, adentro de la huella
+me_ = trimesh.Trimesh(re_["vertices"], re_["caras"])
+vest = cruces(me_, [0.0, 25.0, 4.0], [0, -1.0, 0])
+ok(re_["aprueba"] and len(vest) >= 2 and abs(vest[-1] - (15 + H + W)) < 0.06 and abs(vest[-2] - (15 + H)) < 0.06,
+   "con la cara vestibular sobre el borde del escaneo, la llave la cubre igual (a 15 + holgura y 15 + holgura + pared)",
+   f"cruces {vest.round(2)} · envuelve {re_['medido']['envuelve_el_borde_mm2']} mm²")
+Badentro = np.array([[-12, -8, 0], [12, -8, 0], [12, 6, 0], [-12, 6, 0]], float)   # a más de 2 d del borde (8 mm)
+rd = lr.disenar(Ve, Fe, Z, Badentro, cotas)
+ok(rd["medido"]["envuelve_el_borde_mm2"] == 0, "contraprueba: con el borde lejos del borde del escaneo no se suma nada",
+   f"{rd['medido']['envuelve_el_borde_mm2']} mm²")
+
+# ══ 2. Contrapruebas ══════════════════════════════════════════════════════════════════════════════════════════════
+r0 = lr.disenar(V, F, Z, B, cotas)
+m0 = trimesh.Trimesh(r0["vertices"], r0["caras"])
+ok(len(cruces(m0, [0.0, 7.0, 7.0], [0, 0, 1.0])) == 2, "contraprueba: sin ranura, ahí hay techo")
+rl = lr.disenar(V, F, Z, B, cotas, ranuras=[{"punto": PUNTO, "lado": "lingual"}])
+ml = trimesh.Trimesh(rl["vertices"], rl["caras"])
+ok(rl["cuerpos"] == 1 and len(cruces(ml, [0.0, 3.0, 7.0], [0, 0, 1.0])) == 0 and len(cruces(ml, [0.0, 8.0, 7.0], [0, 0, 1.0])) == 2,
+   "contraprueba: del lado lingual, la ranura se abre atrás (y = 3) y el techo de adelante queda (y = 8)")
+rs = lr.disenar(V, F, Z, B, cotas, ranuras=[{"punto": PUNTO, "lado": "vestibular"}], tallada=(V, F))
+ok(not rs["aprueba"] and rs["medido"]["ranuras"][0]["reduccion"]["puntos_tallados"] == 0
+   and any("no está tallado" in a for a in rs["avisos"]),
+   "contraprueba: con lo tallado igual al objetivo no mide reducción y lo dice", f"{rs['avisos']}")
+cm = lr.CotasLlave(H, W, 1.5, 1.6, FU, reduccion_minima_mm=1.2, fuente_reduccion="banco de prueba")
+rm = lr.disenar(V, F, Z, B, cm, ranuras=[{"punto": PUNTO, "lado": "vestibular"}], tallada=(Vt, Ft))
+ok(any("axial es de 1,00" in a for a in rm["avisos"]) and not any("oclusal o incisal es de" in a for a in rm["avisos"]),
+   "pidiendo 1,2 mínimo: avisa la axial (mediana 1,0) y no la oclusal (1,5)", f"{rm['avisos']}")
+
+# ══ 3. Se niega ═══════════════════════════════════════════════════════════════════════════════════════════════════
+for que, c in (("sin fuente", lr.CotasLlave(H, W, 1.5, 1.6, "")),
+               ("con una fuente «supuesta»", lr.CotasLlave(H, W, 1.5, 1.6, "valores supuestos")),
+               ("ranura de 5 mm", lr.CotasLlave(H, W, 1.5, 5.0, FU)),
+               ("holgura de 0,8", lr.CotasLlave(0.8, W, 1.5, 1.6, FU)),
+               ("pared bajo el mínimo", lr.CotasLlave(H, 1.0, 1.5, 1.6, FU)),
+               ("reducción mínima sin su fuente", lr.CotasLlave(H, W, 1.5, 1.6, FU, reduccion_minima_mm=1.0))):
+    try:
+        lr.disenar(V, F, Z, B, c)
+        ok(False, f"se niega: {que}")
+    except ValueError as e:
+        ok(True, f"se niega: {que}", str(e))
+try:
+    lr.disenar(V, F, Z, B, cotas, ranuras=[{"punto": PUNTO, "lado": "mesial"}])
+    ok(False, "se niega: un lado que no es vestibular ni lingual")
+except ValueError as e:
+    ok(True, "se niega: un lado que no es vestibular ni lingual", str(e))
+
+# ══ 4. Por el servidor ════════════════════════════════════════════════════════════════════════════════════════════
+import tempfile  # noqa: E402
+
+import servidor  # noqa: E402
+with tempfile.TemporaryDirectory() as d:
+    est = {"salida": d, "mallas": {"obj": (V, F), "tal": (Vt, Ft)}, "margenes": {}, "rutas": {}}
+    op = servidor.OPERACIONES["llave_reduccion"][0]
+    args = {"malla": "obj", "eje": Z.tolist(), "borde": B.tolist(), "tallada": "tal",
+            "cotas": {"holgura_mm": H, "espesor_mm": W, "espesor_minimo_mm": 1.5, "ranura_mm": 1.6, "fuente": FU},
+            "ranuras": [{"punto": PUNTO, "lado": "vestibular"}]}
+    s = op(est, args)
+    ok(s["aprueba"] and trimesh.load(os.path.join(d, s["stl"])).is_watertight,
+       "la op escribe la llave estanca", os.path.basename(s.get("stl", "")))
+    json.dumps(s)
+    ok(True, "la respuesta de la op se puede mandar como JSON")
+    s2 = op(est, {**args, "cotas": {**args["cotas"], "fuente": ""}})
+    ok(not s2["aprueba"] and any("fuente" in a for a in s2["avisos"]), "la op sin fuente lo dice", f"{s2['avisos']}")
+
+# ══ 5. Un caso real: el 11 del caso 001 con la carilla de 0,5 mm (banco público CC BY) ═════════════════════════════
+REAL = os.path.expanduser("~/Desktop/datasets/banco_preparaciones/carillas/001_11")
+if os.path.exists(REAL):
+    import cubeta as cu
+    import protesis_total as pt
+    v = json.load(open(os.path.join(REAL, "verdad.json")))
+    T = np.array(json.load(open(os.path.join(REAL, "preop.json")))["T_preop_a_tallada"])
+    pre = trimesh.load(os.path.join(REAL, "preop.stl"))
+    pre.apply_transform(T)
+    tal = trimesh.load(os.path.join(REAL, "arcada_superior_preparada.stl"))
+    diente = trimesh.load(os.path.join(REAL, "diente_original.stl"))
+    eje = pt.eje_del_reborde(pre.vertices, pre.faces)
+    if (diente.vertices.mean(0) - pre.vertices.mean(0)) @ eje < 0:
+        eje = -eje
+    punta = diente.vertices[np.argmax(diente.vertices @ eje)]
+    # el sector anterior: las caras a menos de 20 mm del 11 en planta
+    Rr = lr.ferula.marco(eje)
+    Lc = pre.triangles_center @ Rr.T
+    cerca = np.linalg.norm(Lc[:, :2] - (punta @ Rr.T)[:2], axis=1) < 20
+    sector = pre.submesh([np.flatnonzero(cerca)], append=True)
+    Br = cu.borde_propuesto(sector.vertices, sector.faces, eje, 1.0)
+    cr = cotas
+    rr = lr.disenar(pre.vertices, pre.faces, eje, Br, cr, ranuras=[{"punto": punta, "lado": "vestibular"}],
+                    tallada=(tal.vertices, tal.faces))
+    ok(rr["estanca"] and rr["cuerpos"] == 1, "caso real 001 (11): la llave estanca, en una pieza", f"{rr['avisos']}")
+    red = rr["medido"]["ranuras"][0]["reduccion"]
+    esperada = float(eval(v["parametros"])["reduccion_mm"]) if isinstance(v["parametros"], str) else v["parametros"]["reduccion_mm"]
+    ok(red["axial"] and abs(red["axial"]["mediana_mm"] - esperada) < 0.06,
+       f"caso real: la reducción vestibular medida en la ranura es la de la preparación ({esperada} mm)", f"{red}")
+    ok(rr["aprueba"], "caso real: aprueba", f"{rr['avisos']}")
+    # la ventana de la carilla se afina hacia su margen: el mínimo en la ranura es el del borde de la ventana
+    ok(red["axial"]["min_mm"] < 0.3 and red["axial"]["max_mm"] < esperada + 0.06,
+       "caso real: el mínimo es el del borde de la ventana (se afina) y el máximo no pasa la reducción pedida",
+       f"mín {red['axial']['min_mm']} · máx {red['axial']['max_mm']}")
+else:
+    print("(sin el caso real 001_11: se salta)")
+
+print("\nTODO OK" if not FALLAS else f"\n{len(FALLAS)} FALLAS")
+sys.exit(1 if FALLAS else 0)

@@ -33,6 +33,7 @@ import os
 from dataclasses import dataclass, field
 
 import numpy as np
+from distancia import mas_cercano
 
 # La biblioteca vive en el front porque es lo que el visor tiene que servir, y el Motor la lee
 # desde ahí en vez de tener una segunda copia. Son 14 piezas de 1,1 MB: duplicarlas para que
@@ -97,6 +98,19 @@ def ejes_biblioteca(fdi: int, carpeta: str = BIBLIOTECA) -> tuple[np.ndarray, np
     return mesial_en_y(fdi) * np.cross(m, z), m, z
 
 
+def carpeta_forma(forma: str | None, carpeta: str = BIBLIOTECA) -> str:
+    """La carpeta de una de las formas de la biblioteca (`formas` del manifiesto: la misma pieza con otro contorno);
+    sin forma, la de siempre. Se niega con una forma que no está en vez de caer en la de siempre: el diente que se ve
+    sería otro que el elegido."""
+    if not forma:
+        return carpeta
+    man = json.load(open(os.path.join(carpeta, "coronas.json"), encoding="utf-8"))
+    hay = {f["id"]: f for f in man.get("formas", [])}
+    if forma not in hay:
+        raise ValueError(f"la biblioteca no tiene la forma «{forma}»: tiene {', '.join(hay) or 'una sola'}.")
+    return os.path.normpath(os.path.join(carpeta, hay[forma]["carpeta"]))
+
+
 def piezas_disponibles(carpeta: str = BIBLIOTECA) -> list[int]:
     manifiesto = os.path.join(carpeta, "coronas.json")
     if not os.path.exists(manifiesto):
@@ -120,8 +134,7 @@ def cargar(fdi: int, carpeta: str = BIBLIOTECA) -> tuple[np.ndarray, np.ndarray]
         hay = piezas_disponibles(carpeta)
         raise FileNotFoundError(
             f"no hay corona de biblioteca para la pieza {fdi}. Hay {len(hay)}: "
-            f"{', '.join(str(x) for x in hay)}. Faltan los terceros "
-            f"molares superiores (18, 28). NO se sustituye por la más parecida: un molar en el sitio de "
+            f"{', '.join(str(x) for x in hay)}. NO se sustituye por la más parecida: un molar en el sitio de "
             f"un premolar se ve como un diente y no es el que va.")
     d = DracoPy.decode(open(ruta, "rb").read())
     return np.asarray(d.points, float), np.asarray(d.faces, np.int32)
@@ -567,7 +580,7 @@ def contactos_biblioteca(fdi: int, V0: np.ndarray, F: np.ndarray, carpeta: str =
         if p is None:
             out[lado] = V0[np.argmax(signo * (V0 @ mb))]
         else:
-            out[lado] = trimesh.proximity.closest_point(malla, np.asarray([p], float))[0][0]
+            out[lado] = mas_cercano(malla, np.asarray([p], float))[0][0]
     return out
 
 

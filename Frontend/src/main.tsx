@@ -16,13 +16,19 @@ import { PantallaFerula } from './features/ferula/PantallaFerula';
 import { PantallaDisco } from './features/disco/PantallaDisco';
 import { PantallaBarra } from './features/barra/PantallaBarra';
 import { PantallaEncerado } from './features/encerado/PantallaEncerado';
+import { PantallaProtesis } from './features/protesis/PantallaProtesis';
+import { PantallaEsqueletico } from './features/esqueletico/PantallaEsqueletico';
+import { PantallaCubeta } from './features/cubeta/PantallaCubeta';
+import { PantallaLlave } from './features/llave/PantallaLlave';
 import { usePantalla } from './features/navegacion/pantallas';
+import { PantallaManual } from './features/manual/PantallaManual';
+import { Buscador } from './features/navegacion/Buscador';
 
 // `?pantalla=…` elige la pantalla; dentro de la app se cambia con `irA` (features/navegacion), sin recargar.
 const Raiz = () => {
     const p = usePantalla();
     return p === 'biblioteca' ? <PantallaBibliotecaApex /> : p === 'margen' ? <PantallaMargenApex />
-        : p === 'prueba-solido' ? <PruebaSolido /> : p === 'prueba-puente' ? <PruebaPuente /> : p === 'prueba-carilla' ? <PruebaCarilla /> : p === 'plan' ? <PantallaPlan /> : p === 'ferula' ? <PantallaFerula /> : p === 'barra' ? <PantallaBarra /> : p === 'disco' ? <PantallaDisco /> : p === 'encerado' ? <PantallaEncerado /> : <PantallaCAD />;
+        : p === 'prueba-solido' ? <PruebaSolido /> : p === 'prueba-puente' ? <PruebaPuente /> : p === 'prueba-carilla' ? <PruebaCarilla /> : p === 'plan' ? <PantallaPlan /> : p === 'ferula' ? <PantallaFerula /> : p === 'barra' ? <PantallaBarra /> : p === 'disco' ? <PantallaDisco /> : p === 'encerado' ? <PantallaEncerado /> : p === 'protesis' ? <PantallaProtesis /> : p === 'esqueletico' ? <PantallaEsqueletico /> : p === 'cubeta' ? <PantallaCubeta /> : p === 'llave' ? <PantallaLlave /> : p === 'manual' ? <PantallaManual /> : <PantallaCAD />;
 };
 
 createRoot(document.getElementById('root')!).render(
@@ -30,5 +36,6 @@ createRoot(document.getElementById('root')!).render(
         {/* `?pantalla=biblioteca`: la biblioteca de Apex generada en WebAssembly (fase 0 de docs/general-apex.md). */}
         {/* `?pantalla=margen`: el margen con el código de Apex, medido contra el banco (fase 1). */}
         <Raiz />
+        <Buscador />
     </React.StrictMode>,
 );

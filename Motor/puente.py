@@ -12,6 +12,7 @@ verifica contra un cilindro de radio conocido (πr²), una cintura de revolució
 conector entre dos piezas por donde el eje sale del material en las puntas (`pruebas/puente.py`).
 """
 import numpy as np
+from distancia import mas_cercano
 import trimesh
 
 BARRIDO_MM = 1.5
@@ -201,7 +202,7 @@ def rendijas_por_conector(malla: trimesh.Trimesh, conectores: list, pilares: tup
     heredada = np.zeros(len(pts), bool)
     if len(pts):
         for p in pilares:
-            heredada |= trimesh.proximity.closest_point(p, pts)[1] < EN_LA_SUPERFICIE_MM
+            heredada |= mas_cercano(p, pts, hasta=EN_LA_SUPERFICIE_MM)[1] < EN_LA_SUPERFICIE_MM
     out = []
     for c in conectores:
         cerca = np.linalg.norm(pts - np.asarray(c["centro"], float), axis=1) < radio_mm
@@ -283,7 +284,7 @@ def espesor_del_puente(V: np.ndarray, pilares: list, espesor_minimo_mm: float, r
     cand = np.nonzero(lejos & (d_v > 1e-3) & (d_v < req_max + 0.5))[0]
     if not len(cand):
         return {"declarado_mm": espesor_minimo_mm, "min_mm": None, "bajo_minimo": 0, "puntos": 0}, []
-    _, d, tri = trimesh.proximity.closest_point(intra, V[cand])
+    _, d, tri = mas_cercano(intra, V[cand])
     quedan = d > 1e-3
     cand, d, k_de = cand[quedan], d[quedan], dueno[tri[quedan]]
     req = np.full(len(cand), espesor_minimo_mm)

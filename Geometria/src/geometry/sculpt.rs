@@ -21,6 +21,9 @@ pub enum SculptMode {
     /// (ej. acceso de endodoncia o chimenea en el centro de la meseta del muñón) y socavados
     /// a ras de la superficie sana circundante sin abultar la meseta.
     FillCavity,
+    /// Aplanar: lleva la superficie hacia el plano medio del pincel (ponderado por el kernel), sin pasarlo; donde baja
+    /// respeta el espesor mínimo como «Quitar». Para nivelar una faceta o un contacto.
+    Flatten,
 }
 
 /// Rejilla espacial densa (CSR) para consultas exactas O(1) de punto más cercano en lugar de O(N·M).
@@ -617,6 +620,55 @@ impl CrownSculptor {
                     }
                     for (k, &vi) in brush_indices.iter().enumerate() {
                         mesh.positions[vi] = next_pts[k];
+                    }
+                }
+            }
+            SculptMode::Flatten => {
+                let mut w_sum = 0.0_f32;
+                let mut avg_n = Vec3::ZERO;
+                let mut plane_center = Vec3::ZERO;
+                for (k, &vi) in brush_indices.iter().enumerate() {
+                    let w = falloff[k];
+                    w_sum += w;
+                    avg_n += smooth_normals[k] * w;
+                    plane_center += mesh.positions[vi] * w;
+                }
+                if w_sum <= 1e-6 {
+                    return;
+                }
+                let avg_n = avg_n.normalize_or_zero();
+                if avg_n.length_squared() < 1e-6 {
+                    return;
+                }
+                plane_center /= w_sum;
+                let safe_floor = min_thickness_mm * 0.94;
+                for (k, &vi) in brush_indices.iter().enumerate() {
+                    let h = (mesh.positions[vi] - plane_center).dot(avg_n);
+                    let paso = (strength_mm * falloff[k]).min(h.abs());
+                    if paso <= 0.0 {
+                        continue;
+                    }
+                    if h > 0.0 {
+                        // baja (saca material): no por debajo del espesor mínimo sobre el intradós
+                        let cand = mesh.positions[vi] - avg_n * paso;
+                        if let Some(ig) = &cache.intaglio_grid {
+                            let collar_taper = if has_margin_seam { smoothstep(0.04, 0.70, d_margin_seam[k]) } else { 1.0 };
+                            let local_floor = (safe_floor * collar_taper).min(d_intaglio[k]).max(0.08);
+                            let new_d = ig
+                                .nearest_within(cand, local_floor + 0.04)
+                                .map(|(d, _)| d)
+                                .unwrap_or(local_floor + 0.04);
+                            let factor = if new_d >= local_floor {
+                                1.0
+                            } else {
+                                ((d_intaglio[k] - local_floor) / paso.max(1e-4)).clamp(0.0, 1.0)
+                            };
+                            mesh.positions[vi] -= avg_n * (paso * factor);
+                        } else {
+                            mesh.positions[vi] = cand;
+                        }
+                    } else {
+                        mesh.positions[vi] += avg_n * paso;
                     }
                 }
             }

@@ -1,4 +1,4 @@
-"""Pruebas de ml/adaptar_corona.py — python3 pruebas/adaptar_corona.py
+"""Pruebas de Motor/adaptar_corona.py — python3 pruebas/adaptar_corona.py
 
 Adaptar una corona de biblioteca es deformarla. Y una deformación es peligrosa por dos lados
 opuestos: si es demasiado tímida el borde no llega al margen y la corona no cierra; si es
@@ -124,12 +124,13 @@ ok(np.isfinite(nor).all(),
 
 
 def asimetria(P, desde, hasta):
-    """Diferencia mesial/distal en una franja de altura, relativa al centro de esa franja."""
+    """Diferencia mesial/distal en una franja de altura, relativa al centro de esa franja. Mesial es +X (el `marco`
+    del manifiesto). Medía en Y —vestibular/lingual— y el margen asimétrico de abajo lo es en X (`cos t`): pasaba con
+    la biblioteca vieja por la forma de su cuello y falló con la modelada (12/12: en X, 0,210 → 0,328)."""
     z = P[:, 2]
     z0, z1 = z.min(), z.max()
     sec = P[(z >= z0 + desde * (z1 - z0)) & (z <= z0 + hasta * (z1 - z0))]
-    c = sec[:, :2].mean(0)
-    y = sec[:, 1] - c[1]
+    y = sec[:, 0] - sec[:, 0].mean()
     mes, dis = float(y.max()), float(-y.min())
     return abs(mes - dis) / max(mes + dis, 1e-9)
 

@@ -1,4 +1,4 @@
-"""Pruebas de ml/grabar_id.py — python3 pruebas/grabar_id.py
+"""Pruebas de Motor/grabar_id.py — python3 pruebas/grabar_id.py
 
 Un grabado mal hecho tiene dos formas de fallar y las dos son silenciosas:
 

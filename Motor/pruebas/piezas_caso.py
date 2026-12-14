@@ -1,4 +1,4 @@
-"""Pruebas de ml/piezas_caso.py — python3 pruebas/piezas_caso.py
+"""Pruebas de Motor/piezas_caso.py — python3 pruebas/piezas_caso.py
 
 Este módulo decide QUÉ ES cada archivo de un caso, y su forma de fallar es silenciosa: una
 arcada guardada como la de enfrente, o el escaneo del paciente anterior tomado como Pre-Op,

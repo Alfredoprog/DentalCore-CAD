@@ -1,4 +1,4 @@
-"""Pruebas de ml/solido_corona.py — python3 pruebas/solido_corona.py
+"""Pruebas de Motor/solido_corona.py — python3 pruebas/solido_corona.py
 
 Dos cosas se verifican acá, y las dos son de las que no se ven:
 

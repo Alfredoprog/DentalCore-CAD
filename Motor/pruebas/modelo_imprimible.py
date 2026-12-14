@@ -1,4 +1,4 @@
-"""Pruebas de ml/modelo_imprimible.py — python3 pruebas/modelo_imprimible.py
+"""Pruebas de Motor/modelo_imprimible.py — python3 pruebas/modelo_imprimible.py
 
 Acá se convierte una cáscara abierta en un sólido, y las dos formas de arruinarlo no se ven:
 

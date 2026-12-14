@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
@@ -116,7 +117,22 @@ interface Props {
     /** Polígonos cerrados que ya quedaron (los contornos de los troqueles marcados antes que el actual): se dibujan como
      *  línea, en otro color que el que se está marcando. Sólo la vista. */
     contornos?: number[][][] | null;
+    /** De qué es cada capa, para la vista «Realista»: la restauración es esmalte salvo que se diga otra cosa (la encía de
+     *  un puente es rosa); el antagonista, sólo si se dice (en la prótesis son los dientes montados). Sólo la vista. */
+    materiales?: Partial<Record<'antagonista' | 'pieza', Material>>;
 }
+
+type Material = 'esmalte' | 'encia';
+/** La vista realista: esmalte con su brillo y un poco de translucidez, encía rosa mate. Valores de apariencia, no
+ *  clínicos: ninguna medida depende de esto. */
+const REALISTA: Record<Material, THREE.MeshPhysicalMaterialParameters> = {
+    esmalte: { color: 0xf3ecdf, roughness: 0.28, metalness: 0, clearcoat: 0.8, clearcoatRoughness: 0.15, sheen: 0.3,
+        sheenColor: 0xfff6e8, transmission: 0.08, thickness: 1.5, attenuationColor: 0xf0d9b5, attenuationDistance: 3,
+        envMapIntensity: 0.6 },
+    encia: { color: 0xd4747e, roughness: 0.42, metalness: 0, clearcoat: 0.4, clearcoatRoughness: 0.3, sheen: 0.6,
+        sheenColor: 0xffb3bc, transmission: 0.05, thickness: 2, attenuationColor: 0xb3404f, attenuationDistance: 4,
+        envMapIntensity: 0.5 },
+};
 
 /** Lo que se ve de cada capa. Sólo la vista: ninguna medida depende de esto. */
 type Capa = 'escaneo' | 'antagonista' | 'pieza';
@@ -169,7 +185,7 @@ interface Mundo {
 }
 
 export const LienzoCAD: React.FC<Props> = ({
-    url, pieza, margen, anclajes, rechazado, onClic, clicSoloEscaneo, clicEnElVacio, piezaViva, onEsculpir, medicion, corte, vista, despiece, antagonista, poseAntagonista, poligono, marcadas, contornos,
+    url, pieza, margen, anclajes, rechazado, onClic, clicSoloEscaneo, clicEnElVacio, piezaViva, onEsculpir, medicion, corte, vista, despiece, antagonista, poseAntagonista, poligono, marcadas, contornos, materiales,
 }) => {
     const soloEscaneo = useRef(clicSoloEscaneo);
     soloEscaneo.current = clicSoloEscaneo;
@@ -190,7 +206,7 @@ export const LienzoCAD: React.FC<Props> = ({
     const [colorEscaneo, setColorEscaneo] = useState(true);
     // cómo se sombrea (#13 de Apex): suave; facetas (cada triángulo plano: se ve el triangulado y dónde el escaneo es ralo);
     // malla (las aristas encima, compartiendo la geometría: no se copia nada). Sólo la vista
-    const [sombreado, setSombreado] = useState<'suave' | 'facetas' | 'malla'>('suave');
+    const [sombreado, setSombreado] = useState<'suave' | 'facetas' | 'malla' | 'realista'>('suave');
     const [hayColor, setHayColor] = useState(false);
     const esculpir = useRef(onEsculpir);
     esculpir.current = onEsculpir;
@@ -686,6 +702,43 @@ export const LienzoCAD: React.FC<Props> = ({
         }
     }, [capas, llegadas, piezaViva, colorEscaneo, sombreado]);
 
+    // ── la vista realista: cambia el material de la restauración y del antagonista (si se dijo de qué son) por uno con
+    //    brillo, translucidez y reflejos de un ambiente; al salir vuelve el de antes, con la opacidad y el corte de ahora
+    useEffect(() => {
+        const w = mundo.current;
+        if (!w) return;
+        const real = sombreado === 'realista';
+        if (real && !w.escena.userData.ambiente) {
+            const r = new THREE.WebGLRenderer();
+            const pm = new THREE.PMREMGenerator(r);
+            w.escena.userData.ambiente = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+            pm.dispose(); r.dispose();
+        }
+        w.escena.environment = real ? w.escena.userData.ambiente : null;
+        const pasar = (de: THREE.MeshStandardMaterial, a: THREE.MeshStandardMaterial) => {
+            a.side = de.side; a.clippingPlanes = de.clippingPlanes; a.transparent = de.transparent; a.opacity = de.opacity;
+            a.depthWrite = de.depthWrite; a.needsUpdate = true;
+        };
+        for (const [k, o] of [['antagonista', w.antagonista], ['pieza', w.pieza]] as const) {
+            if (!o) continue;
+            const que = materiales?.[k] ?? (k === 'pieza' ? 'esmalte' : undefined);
+            const actual = o.material as THREE.MeshStandardMaterial;
+            const antes = o.userData.normal as THREE.MeshStandardMaterial | undefined;
+            if (real && que && o.userData.que !== que) {
+                const fisico = new THREE.MeshPhysicalMaterial(REALISTA[que]);
+                pasar(actual, fisico);
+                if (antes) actual.dispose(); else o.userData.normal = actual;
+                o.userData.que = que;
+                o.material = fisico;
+            } else if ((!real || !que) && antes) {
+                pasar(actual, antes);
+                actual.dispose();
+                o.material = antes;
+                delete o.userData.normal; delete o.userData.que;
+            }
+        }
+    }, [sombreado, llegadas, materiales?.pieza, materiales?.antagonista]); // eslint-disable-line react-hooks/exhaustive-deps
+
     // ── el margen y sus anclajes: capas aparte, que se prenden y se apagan sin tocar
     //    la cámara. Lo que se dibuja es lo que devolvió `linea_margen`, no una curva
     //    parecida calculada acá: la geodésica sólo la sabe el Motor.
@@ -958,9 +1011,9 @@ export const LienzoCAD: React.FC<Props> = ({
                             </label>
                         )}
                         <div className="flex items-center gap-1" role="group" aria-label="Sombreado">
-                            {([['suave', 'Suave'], ['facetas', 'Facetas'], ['malla', 'Malla']] as const).map(([k, t]) => (
+                            {([['suave', 'Suave'], ['facetas', 'Facetas'], ['malla', 'Malla'], ['realista', 'Realista']] as const).map(([k, t]) => (
                                 <button key={k} id={`sombreado-${k}`} onClick={() => setSombreado(k)} aria-pressed={sombreado === k}
-                                        title={k === 'facetas' ? 'Cada triángulo plano: se ve el triangulado' : k === 'malla' ? 'Las aristas de los triángulos encima' : 'Sombreado suave'}
+                                        title={k === 'facetas' ? 'Cada triángulo plano: se ve el triangulado' : k === 'malla' ? 'Las aristas de los triángulos encima' : k === 'realista' ? 'Esmalte con brillo y translucidez, encía rosa: para mostrarle al paciente o al laboratorio' : 'Sombreado suave'}
                                         className={`flex-1 h-7 rounded-lg text-[11px] font-semibold ${sombreado === k ? 'btn-primario' : 'bg-surface text-body'}`}>{t}</button>
                             ))}
                         </div>

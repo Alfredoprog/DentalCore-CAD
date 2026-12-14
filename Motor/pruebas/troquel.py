@@ -1,4 +1,4 @@
-"""Pruebas de ml/troquel.py — python3 pruebas/troquel.py
+"""Pruebas de Motor/troquel.py — python3 pruebas/troquel.py
 
 El troquel tiene una propiedad que decide todo y que **no se ve en pantalla**: que se pueda
 sacar y volver a poner en la MISMA posición. Un troquel que gira en su alojamiento se ve

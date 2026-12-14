@@ -58,7 +58,9 @@ class Motor:
         linea = self.p.stdout.readline()
         if not linea:
             self.p.terminate()
-            raise RuntimeError("el motor se murió: " + self.p.stderr.read()[-800:])
+            err = self.p.stderr.read()                 # el stack del faulthandler, no sólo la lista de módulos del final
+            i = err.find("Fatal Python error")
+            raise RuntimeError("el motor se murió: " + (err[i:i + 6000] if i >= 0 else err[-800:]))
         return json.loads(linea)
 
     def cerrar(self):
@@ -588,7 +590,14 @@ else:
             pm, pd = (np.asarray(c["contactos"][k]["punto"], float) for k in ("mesial", "distal"))
             d_md = pm - pd
             q16 = trimesh.load(os.path.join(m.salida, go["stl"]), process=True)
-            V15 = q16.vertices + d_md / np.linalg.norm(d_md) * (np.linalg.norm(d_md) - 0.3)
+            # corrida hasta que su cara distal pase 0,3 mm la mesial del 16 EN LA ZONA DE CONTACTO (pisa 0,16 medido): los extremos se
+            # miden a menos de 2 mm de cada punto de contacto. Con la distancia entre contactos (la biblioteca modelada los
+            # tiene en los extremos, como el diente) no la pisaba nada; con el ancho de toda la corona, la pisaba en el
+            # cuello, que es la zona protegida junto al margen y no se toca (12/12)
+            u_md = d_md / np.linalg.norm(d_md)
+            Q16 = np.asarray(q16.vertices)
+            junto = lambda p: Q16[np.linalg.norm(Q16 - p, axis=1) < 2.0] @ u_md  # noqa: E731
+            V15 = Q16 + u_md * (float(junto(pm).max() - junto(pd).min()) - 0.3)
             # cuánto se mete en el 15: distancia con signo (positiva adentro) de los vértices que están cerca de él (el número
             # de giro de `contactos.medir` sobre dos mallas cerradas enteras pide gigas)
             m15 = trimesh.Trimesh(V15, q16.faces, process=False)
@@ -670,6 +679,28 @@ else:
            and max(dn_["interferencia_despues_mm"].values()) <= 0.02,
            "oclusión con impronta dinámica en 011: 4 poses del movimiento y, después, sin interferencia",
            f"{str(rdn.get('error'))[:200] if not rdn.get('ok') else dn_} · {str((rdn.get('resultado') or {}).get('avisos'))[:120]}")
+        # EL MOVIMIENTO REGISTRADO por el cable: la protrusión del articulador de recién, escrita como el CSV de un
+        # registrador (tiempo y matriz 3×4 por fila), entra por `dinamico.registro` en vez del articulador
+        from articulador import condilos as _co_, montaje as _mo_, recorrer as _rec_
+        _A_ = trimesh.load(os.path.join(BCOR, "arcada_preparada.stl"), process=True)
+        _N_ = trimesh.load(os.path.join(BCOR, "antagonista.stl"), process=True)
+        _mt_ = _mo_(np.asarray(_A_.vertices), np.asarray(_A_.faces), np.asarray(_N_.vertices), np.asarray(_N_.faces), 101.6, 26.0, "x")
+        _pc_ = {"guia_grados": 30, "bennett_grados": 15}
+        _mats_ = _rec_(np.asarray(_A_.vertices), np.asarray(_A_.faces), np.asarray(_N_.vertices), np.asarray(_N_.faces), _mt_,
+                       _co_(_pc_, dict(_pc_), "x"), {"protrusion": 2.0}, paso_mm=0.25)["movimientos"]["protrusion"]["matrices"]
+        _csv_ = "t,m11,m12,m13,m14,m21,m22,m23,m24,m31,m32,m33,m34\n" + "\n".join(
+            ",".join(f"{v:.6f}" for v in [0.01 * k, *T[:3].ravel()]) for k, T in enumerate(_mats_))
+        rrg = m.pedir("oclusion", malla="arcada_preparada", antagonista_mm=0.0, vecino_mm=0.0, entrada_vecino_mm=0.05, fuente="prueba",
+                      dinamico={"en": "maxilar", "registro": {"texto": _csv_, "formato": "csv", "paso_mm": 0.5}})
+        dg_ = (rrg.get("resultado") or {}).get("dinamico") or {}
+        ok(rrg.get("ok") and dg_.get("registrado") and dg_.get("poses", 0) >= 2 and dg_.get("interferencia_despues_mm") is not None
+           and max(dg_["interferencia_despues_mm"].values()) <= 0.02,
+           f"oclusión con el movimiento registrado (protrusión de 2 mm en {len(_mats_)} cuadros): {dg_.get('poses')} poses y, después, sin interferencia",
+           f"{str(rrg.get('error'))[:200] if not rrg.get('ok') else dg_} · {str((rrg.get('resultado') or {}).get('avisos'))[:120]}")
+        rgx = m.pedir("oclusion", malla="arcada_preparada", antagonista_mm=0.0, vecino_mm=0.0, entrada_vecino_mm=0.05, fuente="prueba",
+                      dinamico={"en": "maxilar", "registro": {"texto": _csv_.replace("1.000000", "1.020000", 1), "formato": "csv"}})
+        ok(rgx.get("ok") and not rgx["resultado"]["aprueba"] and "no es un movimiento rígido" in rgx["resultado"]["avisos"][-1],
+           "un registro con escala se niega y lo dice", str((rgx.get("resultado") or {}).get("avisos"))[-120:])
         rn = m.pedir("oclusion", malla="arcada_preparada", antagonista_mm=0.0, vecino_mm=0.0, entrada_vecino_mm=0.05)
         ok(rn["ok"] and not rn["resultado"]["aprueba"] and "no declaran de dónde salen" in rn["resultado"]["avisos"][0],
            "sin fuente de las distancias se niega: deciden si se puede morder")

@@ -53,6 +53,7 @@ import sys
 import traceback
 
 import numpy as np
+from distancia import mas_cercano
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -733,7 +734,7 @@ def _corona(estado, a):
       eso la corona queda rotada y las cúspides caen donde no van.
     """
     from adaptar_corona import adaptar_franja_cervical, separacion_al_margen
-    from colocar_corona import (CONTACTO_JUSTO, colocar_por_eje, contactos_vecinos, oclusal_desde_antagonista,
+    from colocar_corona import (CONTACTO_JUSTO, carpeta_forma, colocar_por_eje, contactos_vecinos, oclusal_desde_antagonista,
                                 oclusal_desde_preparacion, plano_del_margen)
     from exportar_draco import codificar
     from linea_margen import TOLERANCIA_MM
@@ -841,7 +842,8 @@ def _corona(estado, a):
             esp_loc = (aplicar(espejo_de_arcada(V_arc, F_arc, geo, excluir=fuera), V_arc) - c_m) @ R
         col = colocar_por_eje(fdi, M_loc, [0.0, 0.0, 1.0], vest_eje, CONTACTO_JUSTO,
                               contactos=con, antagonista=ant_loc, arcada=A_loc, normal_arcada=n_arc,
-                              arcada_espejada=esp_loc, sobre_implante=bool(a.get("sobre_implante")))
+                              arcada_espejada=esp_loc, sobre_implante=bool(a.get("sobre_implante")),
+                              carpeta=carpeta_forma(a.get("forma")))
         # con la cáscara de Apex el borde que se fabrica es el de la cáscara, no la pared de esta corona: la
         # adaptación se hace igual (sin ella la cáscara sale peor: en el banco 14-15-16, muñón expuesto 410 µm y el
         # puente 20 µm adentro del antagonista), pero lo que juzga el cierre es «Sólido» (`cierre_al_margen`)
@@ -1097,14 +1099,34 @@ def _oclusion(estado, a):
             enfrentadas.append((f_e, Wo, Fe, We, antes_e))
             if modo_e != "la otra":
                 poses.append((a_loc(Wo), Fe))
+    # con `dinamico.registro` {texto, formato «csv»|«json», centrica?, paso_mm}: el movimiento REGISTRADO del paciente
+    # (`movimiento_registrado`) en vez del articulador: las mismas poses entran a la impronta y a la contraprueba
+    reg = bool(din and din.get("registro"))
     if din:
         from articulador import condilos as _condilos, montaje as _montaje, recorrer
+        import movimiento_registrado as _mr
         en_d = din.get("en")
         if en_d not in ("maxilar", "mandibula"):
             return {"aprueba": False, "avisos": ["la impronta dinámica necesita saber en qué arcada va la corona: «maxilar» o «mandibula»."]}
         Aw, FAw = (np.asarray(x) for x in estado["mallas"][nombre])
         Nw, FNw = (np.asarray(x) for x in estado["mallas"][mc["antagonista"]])
         Vs_, Fs_, Vi_, Fi_ = (Aw, FAw, Nw, FNw) if en_d == "maxilar" else (Nw, FNw, Aw, FAw)
+    if reg:
+        try:
+            rg = din["registro"]
+            leido = _mr.leer(str(rg.get("texto") or ""), str(rg.get("formato") or ""), rg.get("centrica"))
+            # el punto que se sigue para submuestrear: el centro de la corona (lo que importa es cuánto se mueve ahí)
+            quedan = _mr.submuestrear(leido["matrices"], V.mean(0), float(rg.get("paso_mm") or 0.5))
+            mats = [leido["matrices"][i] for i in quedan]
+            rr_ = _mr.recorrer(Vs_, Fs_, Vi_, Fi_, mats, restauracion=(V, en_d))
+        except (ValueError, TypeError, KeyError) as e:
+            return {"aprueba": False, "avisos": avisos + [f"movimiento registrado: {e}"]}
+        avisos += rr_["avisos"]
+        ra = {"movimientos": {"registrado": {"matrices": mats}}}
+        rec = {"registrado": max(float(np.linalg.norm(_mr._aplicar(T, V.mean(0)[None])[0] - V.mean(0))) for T in mats)}
+        mt, cd = {"fuente": "movimiento registrado"}, {"fuente": f"{len(leido['matrices'])} cuadros, {len(mats)} usados"}
+        ra_antes = {"registrado": round(float(rr_["interferencia_mm"]), 3)}
+    elif din:
         try:
             mo_, co_ = din.get("montaje") or {}, din.get("condilos") or {}
             mt = _montaje(Vs_, Fs_, Vi_, Fi_, float(mo_.get("lado_bonwill_mm") or 0), float(mo_.get("angulo_balkwill_grados") or 0),
@@ -1114,6 +1136,7 @@ def _oclusion(estado, a):
             ra = recorrer(Vs_, Fs_, Vi_, Fi_, mt, cd, rec, float(din.get("paso_mm") or 0.5), restauracion=(V, en_d))
         except (ValueError, TypeError) as e:
             return {"aprueba": False, "avisos": avisos + [f"impronta dinámica: {e}"]}
+    if din:
         # el antagonista recortado a lo que puede pasar cerca de la corona (su caja más el recorrido y 4 mm)
         lo_, hi_ = V.min(0) - max(rec.values() or [0]) - 4.0, V.max(0) + max(rec.values() or [0]) + 4.0
         cerca_v = np.all((Nw >= lo_) & (Nw <= hi_), axis=1)
@@ -1132,7 +1155,8 @@ def _oclusion(estado, a):
                     if modo_e != "la otra":
                         poses.append((a_loc(Wo @ Tv[:3, :3].T + Tv[:3, 3]), Fe))
         din_info = {"poses": sum(len(r_["matrices"]) - 1 for r_ in ra["movimientos"].values()), "montaje": mt["fuente"], "condilos": cd["fuente"], "recorridos": rec,
-                    "interferencia_antes_mm": {k: round(float(x.get("interferencia_mm", 0.0)), 3) for k, x in ra["movimientos"].items()}}
+                    "interferencia_antes_mm": ra_antes if reg else {k: round(float(x.get("interferencia_mm", 0.0)), 3) for k, x in ra["movimientos"].items()},
+                    "registrado": reg}
     try:
         aj = ajustar(Vc, F, M, obj, antagonista=poses if len(poses) > 1 else (N, FN),
                      vecinos={k: (v if len(v) == 3 else (A, v[0], v[1])) for k, v in vec.items()}, politica=pol)
@@ -1141,10 +1165,14 @@ def _oclusion(estado, a):
     if din_info is not None:
         # la contraprueba dinámica, independiente del ajuste: el articulador otra vez con la corona ajustada
         try:
-            rd_ = recorrer(Vs_, Fs_, Vi_, Fi_, mt, cd, rec, float(din.get("paso_mm") or 0.5),
-                           restauracion=(aj.vertices @ R.T + c, en_d))
-            din_info["interferencia_despues_mm"] = {k: round(float(x.get("interferencia_mm", 0.0)), 3)
-                                                    for k, x in rd_["movimientos"].items()}
+            if reg:
+                rd_ = _mr.recorrer(Vs_, Fs_, Vi_, Fi_, mats, restauracion=(aj.vertices @ R.T + c, en_d))
+                din_info["interferencia_despues_mm"] = {"registrado": round(float(rd_["interferencia_mm"]), 3)}
+            else:
+                rd_ = recorrer(Vs_, Fs_, Vi_, Fi_, mt, cd, rec, float(din.get("paso_mm") or 0.5),
+                               restauracion=(aj.vertices @ R.T + c, en_d))
+                din_info["interferencia_despues_mm"] = {k: round(float(x.get("interferencia_mm", 0.0)), 3)
+                                                        for k, x in rd_["movimientos"].items()}
         except ValueError as e:
             din_info["interferencia_despues_mm"] = None
             avisos.append(f"la contraprueba dinámica no corrió: {e}")
@@ -1526,7 +1554,7 @@ def _medir_puente(estado, a):
             enc = trimesh.Trimesh(Ne.astype(float), Fe, process=False)
 
             def con_signo(P):
-                cp_, d_, t_ = trimesh.proximity.closest_point(enc, P)
+                cp_, d_, t_ = mas_cercano(enc, P)
                 return d_ * np.sign(np.einsum("ij,ij->i", P - cp_, enc.face_normals[t_]) + 1e-12)
             for x, mov in zip([x for x in agrandados if "movido" in x], movidos):
                 if not mov.any():
@@ -1633,12 +1661,120 @@ def cierre_al_margen(V: np.ndarray, F: np.ndarray, margen: np.ndarray, paso_mm: 
     largo = np.linalg.norm(seg, axis=1)
     pts = np.vstack([M[i] + seg[i] * np.linspace(0, 1, max(1, int(np.ceil(largo[i] / paso_mm))), endpoint=False)[:, None]
                      for i in range(len(M))])
-    d = trimesh.proximity.closest_point(trimesh.Trimesh(V, F, process=False), pts)[1]
+    d = mas_cercano(trimesh.Trimesh(V, F, process=False), pts)[1]
     return {"max_mm": float(d.max()), "p95_mm": float(np.percentile(d, 95)), "media_mm": float(d.mean()), "puntos": int(len(pts))}
 
 
 #: Los parámetros de diseño que viajan al caso (`exportar_caso`), tal como se usaron para armar y medir, con su fuente.
 _PARAMETROS_CAM = ("espaciador_mm", "rampa_mm", "espesor_minimo_mm", "espesor_incremento_oclusal_mm", "fuente")
+
+
+@operacion("reducir_corona", "la estructura para estratificar: la corona achicada lo que ocupa la cerámica, o la cofia")
+def _reducir_corona(estado, a):
+    """`malla` (la arcada), `oclusal` (el eje de «Corona») y `reduccion_mm` + `fuente` (la reducción del fabricante de la
+    cerámica de recubrimiento) o `cofia: true`, más `espaciador_mm` y `espesor_minimo_mm` del material (el piso que la
+    estructura no pasa). Parte de la corona ajustada (`oclusiones`) y del muñón cortado por el
+    margen; devuelve `reducida_<malla>.stl` para armar la cáscara encima (`reducir_corona.py`)."""
+    from exportar_stl import escribir_stl
+    from munon import munon as _munon
+    from reducir_corona import reducir
+
+    nombre = a["malla"]
+    if nombre not in estado.get("oclusiones", {}):
+        return {"aprueba": False, "avisos": ["Falta ajustar la oclusión: la estructura sale de la corona ya en contacto."]}
+    if nombre not in estado["margenes"]:
+        return {"aprueba": False, "avisos": ["Falta el margen."]}
+    W, F = estado["oclusiones"][nombre]
+    A, FA = estado["mallas"][nombre]
+    oc = np.asarray(a["oclusal"], float)
+    rm = _munon(A, FA, np.asarray(estado["margenes"][nombre], float), oc)
+    if not rm["ok"]:
+        return {"aprueba": False, "avisos": [f"el muñón no se pudo cortar por el margen: {rm['motivo']}"]}
+    mf = np.asarray(FA)[rm["caras"]]
+    try:
+        # el piso: cemento + espesor mínimo del material (los de «Sólido», con su fuente) + un vóxel, para que el
+        # redondeo de la grilla no lo deje por debajo
+        piso = float(a["espaciador_mm"]) + float(a["espesor_minimo_mm"]) + 0.05
+        r = reducir(W, F, np.asarray(A, float), mf, oc, None if a.get("cofia") else float(a["reduccion_mm"]),
+                    a.get("fuente", ""), piso_mm=piso)
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    with open(os.path.join(estado["salida"], f"reducida_{nombre}.stl"), "wb") as fh:
+        fh.write(escribir_stl(r["V"], r["F"], f"reducida_{nombre}"))
+    return {"aprueba": True, "avisos": [], "medidas": r["medidas"], "stl": f"reducida_{nombre}.stl"}
+
+
+@operacion("tallado_virtual", "el diente sin tallar, tallado en la computadora: el muñón del provisorio cáscara — preparacion_virtual.preparar")
+def _tallado_virtual(estado, a):
+    """EL PROVISORIO CÁSCARA (eggshell): se hace ANTES de tallar, sobre el escaneo del diente sano. Su cara de afuera es
+    la corona diseñada; la de adentro, la preparación que se va a hacer, tallada acá en la computadora con las
+    reducciones que se declaran (axial, oclusal, convergencia; con fuente). En el sillón se rebasa sobre el diente ya
+    tallado.
+
+    Recibe `malla` (con su margen: la línea de la encía del diente sano), `fdi`, `oclusal` (el eje de inserción de la
+    corona), `reduccion_axial_mm`, `reduccion_oclusal_mm`, `convergencia_grados` y `fuente`. Talla las caras de adentro
+    del margen (`munon`) con `preparacion_virtual.preparar`, deja la arcada tallada cargada como otra malla (`malla`
+    de la respuesta) y escribe su STL. Devuelve el margen del muñón tallado (sobre esa malla) y lo medido: la reducción
+    real en el tercio medio, el margen sobre la malla y si la costura quedó cerrada y sin cruces."""
+    import trimesh
+
+    from munon import munon as _munon
+    from preparacion_virtual import Parametros, preparar
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"] or nombre not in estado["margenes"]:
+        return {"aprueba": False, "avisos": [f"Falta la malla «{nombre}» o su margen: primero «Margen»."]}
+    f = str(a.get("fuente") or "").strip()
+    if not f or "supuest" in f.lower():
+        return {"aprueba": False, "avisos": ["las reducciones de la preparación van con su fuente (protocolo, literatura, "
+                                             "fabricante del material): sin ella no se talla."]}
+    try:
+        ax, oc_mm, conv = float(a["reduccion_axial_mm"]), float(a["reduccion_oclusal_mm"]), float(a["convergencia_grados"])
+        fdi = int(a["fdi"])
+        eje = np.asarray(a["oclusal"], float)
+    except (KeyError, TypeError, ValueError) as e:
+        return {"aprueba": False, "avisos": [f"faltan las reducciones, la pieza o el eje: {e}"]}
+    if not (0.3 <= ax <= 2.5 and 0.5 <= oc_mm <= 3.0 and 2.0 <= conv <= 30.0):
+        return {"aprueba": False, "avisos": ["fuera de rango: axial 0,3–2,5 mm, oclusal 0,5–3 mm, convergencia 2–30°."]}
+    V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+    margen = np.asarray(estado["margenes"][nombre], float)
+    rm = _munon(V, F, margen, eje)
+    if not rm.get("ok"):
+        return {"aprueba": False, "avisos": [f"no se pudo cortar el diente por el margen: {rm.get('motivo')}"]}
+    et = np.zeros(len(F), int)
+    et[rm["caras"]] = fdi
+    try:
+        res = preparar(trimesh.Trimesh(np.asarray(V, float), np.asarray(F), process=False), et, fdi,
+                       Parametros(reduccion_axial_mm=ax, reduccion_oclusal_mm=oc_mm, convergencia_total_grados=conv,
+                                  fuente=f), eje=eje)
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [f"el tallado no salió: {e}"]}
+    pr = res["preparada"]
+    nuevo = f"{nombre}_tallada"
+    estado["mallas"][nuevo] = (np.asarray(pr.vertices, float), np.asarray(pr.faces))
+    from exportar_stl import escribir_stl
+    with open(os.path.join(estado["salida"], f"tallada_{nombre}.stl"), "wb") as fh:
+        fh.write(escribir_stl(np.asarray(pr.vertices, float), np.asarray(pr.faces), f"tallada_{nombre}"))
+    # el diente sano por arriba del margen: la cara de afuera del provisorio cuando se copia el diente (Apex tira rayos
+    # desde adentro contra la pieza colocada; abierta por el margen le sirve igual)
+    ci = res["corona_ideal"]
+    with open(os.path.join(estado["salida"], f"diente_sano_{nombre}.stl"), "wb") as fh:
+        fh.write(escribir_stl(np.asarray(ci.vertices, float), np.asarray(ci.faces), f"diente_sano_{nombre}"))
+    m = res["medidas"]
+    avisos = []
+    if m["aristas_de_borde_en_el_margen"] or m["autointersecciones_en_el_margen"]:
+        avisos.append(f"la costura del muñón tallado no quedó limpia ({m['aristas_de_borde_en_el_margen']} rendijas, "
+                      f"{m['autointersecciones_en_el_margen']} cruces junto al margen): el intradós ahí no es confiable.")
+    if m["margen_a_malla_max_mm"] > 0.05:
+        avisos.append(f"el margen del muñón tallado queda hasta {m['margen_a_malla_max_mm']:.2f} mm despegado de la malla.")
+    paso = max(1, len(res["margen"]) // 48)
+    return {"aprueba": not avisos, "avisos": avisos, "malla": nuevo, "stl": f"tallada_{nombre}.stl",
+            "diente_stl": f"diente_sano_{nombre}.stl",
+            "margen": np.round(res["margen"][::paso], 4).tolist(),
+            "medidas": {"reduccion_mediana_mm": round(m["reduccion_mediana_mm"], 3),
+                        "reduccion_p10_mm": round(m["reduccion_p10_mm"], 3), "reduccion_p90_mm": round(m["reduccion_p90_mm"], 3),
+                        "pedida": {"axial_mm": ax, "oclusal_mm": oc_mm, "convergencia_grados": conv, "fuente": f},
+                        "margen_a_malla_max_mm": round(m["margen_a_malla_max_mm"], 4)},
+            "procedencia": {"modulo": "Motor/preparacion_virtual.py preparar"}}
 
 
 @operacion("medir_solido", "mide el sólido que armó la cáscara de Apex: cemento REAL, penetración, estanca, cierre al margen")
@@ -1703,7 +1839,12 @@ def _medir_solido(estado, a):
     estanca = bool(solido.is_watertight)
 
     # el muñón: vértices de la arcada adentro del margen (por ángulo) y por encima de la rampa + 0,5 mm
-    Al = loc(estado["mallas"][nombre][0])
+    # `munon_de`: la malla de donde sale el muñón, si no es la del caso (el provisorio cáscara: la arcada tallada en la
+    # computadora; el sólido, el margen y la aprobación siguen siendo de la del caso)
+    de = a.get("munon_de") or nombre
+    if de not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{de}» (el muñón) no está cargada: primero «Tallar en la computadora»."]}
+    Al = loc(estado["mallas"][de][0])
     th_m = np.arctan2(Ml[:, 1], Ml[:, 0]); o = np.argsort(th_m)
     th = np.arctan2(Al[:, 1], Al[:, 0])
     r_m = np.interp(th, th_m[o], np.hypot(Ml[o, 0], Ml[o, 1]), period=2 * np.pi)
@@ -1714,7 +1855,7 @@ def _medir_solido(estado, a):
         # la ventana de la carilla, vista por su eje (vestibular): adentro del margen a más de la rampa, de frente al eje
         # (sin mirar el signo de la normal: el bobinado del escaneo no siempre viene bien) y del lado de afuera (la
         # cara palatina también cae adentro del margen visto así: queda ~5 mm más abajo)
-        nv = trimesh.Trimesh(Al, estado["mallas"][nombre][1], process=False).vertex_normals
+        nv = trimesh.Trimesh(Al, estado["mallas"][de][1], process=False).vertex_normals
         sel = (np.hypot(Al[:, 0], Al[:, 1]) < r_m - rampa) & (np.abs(nv[:, 2]) > 0.3) & (Al[:, 2] > Ml[:, 2].min() - 1.0)
     else:
         sel = (np.hypot(Al[:, 0], Al[:, 1]) < r_m - 0.1) & (Al[:, 2] - z_m > rampa + 0.5)
@@ -1725,17 +1866,17 @@ def _medir_solido(estado, a):
         # antagonista que el «lugar para la corona» leía como falta de reducción, con el muñón a 1,76 mm). Si el corte no
         # sale, queda la proyección y se dice
         from munon import munon as _munon
-        rm_ = _munon(estado["mallas"][nombre][0], estado["mallas"][nombre][1], margen, oc)
+        rm_ = _munon(estado["mallas"][de][0], estado["mallas"][de][1], margen, oc)
         if rm_["ok"]:
             en_m = np.zeros(len(Al), bool)
-            en_m[np.unique(np.asarray(estado["mallas"][nombre][1])[rm_["caras"]])] = True
+            en_m[np.unique(np.asarray(estado["mallas"][de][1])[rm_["caras"]])] = True
             sel &= en_m
             cotas["munon_por"] = "corte por el margen"
         else:
             cotas["munon_por"] = f"proyección del margen (el corte no salió: {rm_['motivo'][:120]})"
     mu = Al[sel][:: max(1, int(sel.sum()) // 4000)]
     if len(mu):
-        d = trimesh.proximity.closest_point(solido, mu)[1]
+        d = mas_cercano(solido, mu)[1]
         # adentro por el número de giro (`contactos.numero_de_giro`), no por `contains`: los rayos de trimesh sin embree
         # llegaron a 2,6 GB con 200 puntos sobre un puente del banco (021, fase 5) y el proceso murió
         from contactos import numero_de_giro
@@ -1851,7 +1992,7 @@ def _medir_solido(estado, a):
         q = np.nonzero(ext & lejos & ~en_canal)[0]
         if len(Fi) and len(q):
             intra = trimesh.Trimesh(Vl, Fi, process=False)
-            d = trimesh.proximity.closest_point(intra, Vl[q])[1]
+            d = mas_cercano(intra, Vl[q])[1]
             # POR ZONA: el tercio oclusal (incisal en un anterior: el mismo corte por el eje) pide `inc` más que las
             # paredes cuando el fabricante lo dice (e.max CAD anterior: 1,5 incisal, 1,2 circular). Mismo corte que las
             # rendijas. La carilla no tiene tercio oclusal: todo con el mínimo general.
@@ -1936,7 +2077,7 @@ def _medir_solido(estado, a):
     if mc and mc["antagonista"] in estado["mallas"] and len(mu) and esp_min > 0 and not carilla:
         Na, Fa = estado["mallas"][mc["antagonista"]]
         ant = trimesh.Trimesh(loc(Na), np.asarray(Fa), process=False)
-        hueco = trimesh.proximity.closest_point(ant, mu)[1]
+        hueco = mas_cercano(ant, mu)[1]
         z0, z1 = float(Ml[:, 2].mean()), float(Vl[:, 2].max())
         # la zona de un punto del muñón es la del material que lo cubre (la cara externa más cercana): la cara oclusal
         # del muñón queda por debajo de los 2/3 de la corona, y por altura caía en «paredes» (Telio en 001_16: 1,50 mm
@@ -1972,7 +2113,7 @@ def _medir_solido(estado, a):
             if len(mf):
                 from scipy.spatial import cKDTree
                 dmf = cKDTree(Ml).query(mf)[0]
-                hf = trimesh.proximity.closest_point(ant, mf)[1]
+                hf = mas_cercano(ant, mf)[1]
                 pf = (float(a.get("espaciador_mm", 0.0)) * np.minimum(dmf / max(rampa, 1e-6), 1.0)
                       + fr_min + (esp_min - fr_min) * np.minimum(dmf / fr_t, 1.0))
                 ff = pf - hf
@@ -1986,6 +2127,29 @@ def _medir_solido(estado, a):
                                   f"de la curva quedan {hf[kf]:.2f} mm hasta el antagonista y la franja declarada pide "
                                   f"{pf[kf]:.2f} (a {dmf[kf]:.2f} mm del margen). En un anterior es el cíngulo: reducir la "
                                   f"palatina del muñón; engrosar la corona por palatino la mete en el antagonista.")
+    # LA ESTRUCTURA (`reducir_corona`): el lugar que le queda a la cerámica de recubrimiento, de la anatómica (la de
+    # «Oclusión») a la cara de afuera del sólido, lejos del margen. Es lo que el técnico va a estratificar; con
+    # `capa_maxima` {mm, fuente} (el máximo sin apoyo que da el fabricante de la cerámica) se avisa donde lo pasa
+    if a.get("estructura") and nombre in estado.get("oclusiones", {}):
+        Wa = loc(estado["oclusiones"][nombre][0])
+        za = np.interp(np.arctan2(Wa[:, 1], Wa[:, 0]), th_m[o], Ml[o, 2], period=2 * np.pi)
+        ar = Wa[Wa[:, 2] - za > rampa + 0.5]
+        ar = ar[:: max(1, len(ar) // 4000)]
+        if len(ar):
+            dc = mas_cercano(solido, ar)[1]
+            cotas["capa_ceramica"] = {"estructura": a["estructura"], "mediana_mm": round(float(np.median(dc)), 3),
+                                      "p5_mm": round(float(np.percentile(dc, 5)), 3),
+                                      "p95_mm": round(float(np.percentile(dc, 95)), 3),
+                                      "max_mm": round(float(dc.max()), 3), "puntos": int(len(ar))}
+            cm = a.get("capa_maxima") or {}
+            if cm.get("mm") and str(cm.get("fuente", "")).strip():
+                lejos = dc > float(cm["mm"])
+                cotas["capa_ceramica"]["capa_maxima"] = {"mm": float(cm["mm"]), "fuente": cm["fuente"],
+                                                         "puntos_que_la_pasan": int(lejos.sum())}
+                if lejos.any():
+                    avisos.append(f"en {100 * lejos.mean():.0f} % de la corona la cerámica de recubrimiento quedaría más "
+                                  f"gruesa que {float(cm['mm']):.1f} mm (hasta {dc.max():.2f}): sin apoyo de la estructura "
+                                  f"se astilla. Reducir menos o subir la estructura ahí.")
     aud = a.get("auditoria") or {}
     if aud and not aud.get("valida_para_produccion", True):
         avisos.append(f"la auditoría de Apex no lo da por apto: {aud.get('aviso') or 'sin detalle'}")
@@ -2261,9 +2425,48 @@ def _modelo(estado, a):
             return {"aprueba": False, "avisos": [f"no hay encerado sobre «{nombre}»: se colocan las piezas en «Encerado»."]}
         agregados = {f: (q["V"], q["F"]) for f, q in pz.items()}
     sufijo = "encerado_" if agregados else ""
+    # `analogo`: el alojamiento del análogo del fabricante en cada implante alineado de esta malla (los del scanbody), y
+    # el scanbody restado; `mascara`: la encía alrededor como pieza aparte. Ese modelo se escribe aparte, como el del
+    # encerado: el troquel sigue trabajando sobre el de la boca
+    analogos, quitados, mascara = None, None, None
+    if a.get("analogo"):
+        from modelo_imprimible import Analogo, MascaraEncia
+        imps = estado.get("implantes", {}).get(nombre, [])
+        # `implantes` (las plataformas que la pantalla tiene marcadas): sólo esos. Los que se deshicieron en la pantalla
+        # siguen guardados acá y no tienen que salir en el modelo
+        if a.get("implantes") is not None:
+            pedidas = [np.asarray(q, float) for q in a["implantes"]]
+            imps = [i for i in imps if any(np.linalg.norm(np.asarray(i["plataforma"]) - q) < 0.5 for q in pedidas)]
+            if len(imps) != len(pedidas):
+                return {"aprueba": False, "avisos": [f"de los {len(pedidas)} implantes marcados, {len(imps)} vienen del "
+                                                     f"scanbody alineado: el modelo con análogos necesita todos alineados "
+                                                     f"con el scanbody (un clic sin scanbody no da el eje medido)."]}
+        if not imps:
+            return {"aprueba": False, "avisos": [f"no hay implantes alineados sobre «{nombre}»: se alinea el scanbody "
+                                                 f"en «Barra» (cada clic sobre un scanbody, un implante)."]}
+        if agregados:
+            return {"aprueba": False, "avisos": ["el modelo con análogos y el del encerado van por separado."]}
+        d = a["analogo"]
+        try:
+            analogos = [Analogo(plataforma=tuple(i["plataforma"]), eje=tuple(i["eje"]),
+                                diametro_mm=float(d["diametro_mm"]), profundidad_mm=float(d["profundidad_mm"]),
+                                holgura_mm=float(d.get("holgura_mm", 0.0)), fuente=str(d.get("fuente", "")),
+                                canal_tornillo_mm=float(d.get("canal_tornillo_mm") or 0.0)) for i in imps]
+            for an in analogos:
+                an.verificar()
+            quitados = {f"scanbody_{k + 1}": i["scanbody"] for k, i in enumerate(imps)}
+            if a.get("mascara"):
+                m = a["mascara"]
+                mascara = MascaraEncia(radio_mm=float(m["radio_mm"]), profundidad_mm=float(m["profundidad_mm"]),
+                                       holgura_mm=float(m.get("holgura_mm", 0.0)), fuente=str(m.get("fuente", "")))
+                mascara.verificar()
+        except (KeyError, TypeError, ValueError) as e:
+            return {"aprueba": False, "avisos": [f"el análogo o la máscara: {e}"]}
+        sufijo = "analogos_"
     try:
         base.verificar(alto)
-        r = construir(V, F, base, u, paso_mm=float(a.get("paso_mm", PASO_MM)), agregados=agregados)
+        r = construir(V, F, base, u, paso_mm=float(a.get("paso_mm", PASO_MM)), agregados=agregados,
+                      quitados=quitados, analogos=analogos, mascara=mascara)
     except ValueError as e:
         dice = str(e)
         if "lazos de borde" in dice and not a.get("tapar_grandes"):
@@ -2305,8 +2508,26 @@ def _modelo(estado, a):
                               f"{cp['contacto_mm2']:.2f} mm² (lo más cerca, {cp['distancia_min_mm'] * 1000:.0f} µm): en el "
                               f"modelo impreso va a tocar superficie que no es la boca. Ese contacto no se juzga en el "
                               f"articulador; vale el de «Oclusión», medido contra el escaneo.")
+    for k, m in enumerate(r["info"].get("analogos") or []):
+        if m["lleno_antes_pct"] < 90:
+            avisos.append(f"el alojamiento del análogo {k + 1} quedó afuera del modelo en parte (sólo el "
+                          f"{m['lleno_antes_pct']} % caía en el modelo): ¿la plataforma está por encima de la encía, o el "
+                          f"modelo es más bajo que el análogo?")
+        if m["canal_hasta_la_base"] is False:
+            avisos.append(f"el canal del tornillo del análogo {k + 1} no llega a la base: el tornillo no entra por abajo.")
+    mi = r["info"].get("mascara")
+    if mi and mi["piezas"] > len(analogos or []):
+        avisos.append(f"la máscara de encía sale en {mi['piezas']} pedazos para {len(analogos)} implante(s): el radio "
+                      f"toma algo más que la encía alrededor (¿un diente vecino?). Achicar el radio.")
+    if r.get("mascara") is not None and r["mascara"].grilla.any():
+        Vk, Fk = a_malla(r["mascara"])
+        with open(os.path.join(estado["salida"], f"mascara_encia_{nombre}.stl"), "wb") as fh:
+            fh.write(escribir_stl(Vk, Fk, f"mascara_encia_{nombre}"))
+        with open(os.path.join(estado["salida"], f"mascara_encia_{nombre}.drc"), "wb") as fh:
+            fh.write(codificar(Vk, Fk, tolerancia_mm=0.02).datos)
+        mi["stl"], mi["archivo"] = f"mascara_encia_{nombre}.stl", f"mascara_encia_{nombre}.drc"
     # para el troquel: se corta sobre ESTA grilla, con ESTE «arriba» como dirección de extracción; y nunca sobre un parche
-    if not agregados:
+    if not agregados and not analogos:
         estado.setdefault("modelos", {})[nombre] = {"solido": r["solido"], "arriba": u,
                                                     "postizo": np.array([q for g in grandes for q in g["puntos"]]).reshape(-1, 3),
                                                     "aprueba": bool(not j.aristas_borde and not j.aristas_no_manifold and j.componentes == 1),
@@ -2567,11 +2788,34 @@ def _articulador(estado, a):
     return r
 
 
+def _piezas_del_encerado(estado, nombre, enc_a):
+    """Las piezas del encerado de `nombre` para la sonrisa removible: `enc_a` true = todas, o la lista FDI. Las del Motor
+    o, si no hay, el `encerado_dentalcore.json` guardado al lado del archivo (la operación `encerado` lo abre y comprueba
+    que sea de este mismo archivo). Devuelve (lista de (V, F), None) o (None, avisos)."""
+    piezas = (estado.get("encerados", {}).get(nombre) or {}).get("piezas") or {}
+    ref_ = estado.get("rutas", {}).get(nombre)
+    guardado = ref_ and os.path.join(os.path.dirname(ref_["ruta"]), "encerado_dentalcore.json")
+    if not piezas and guardado and os.path.isfile(guardado):
+        ab = OPERACIONES["encerado"][0](estado, {"malla": nombre, "accion": "abrir", "ruta": guardado})
+        if not ab.get("aprueba", True) and ab.get("avisos"):
+            return None, ab["avisos"]
+        piezas = (estado.get("encerados", {}).get(nombre) or {}).get("piezas") or {}
+    if not piezas:
+        return None, [f"«{nombre}» no tiene encerado: armalo en «Encerado» sobre esta misma arcada y volvé (la sonrisa "
+                      f"removible toma de ahí su cara de afuera)."]
+    elegidas = sorted(piezas) if enc_a is True else [int(x) for x in enc_a]
+    faltan = [f for f in elegidas if f not in piezas]
+    if faltan:
+        return None, [f"el encerado no tiene la(s) pieza(s) {faltan}."]
+    return [(np.asarray(piezas[f]["V"], float), np.asarray(piezas[f]["F"])) for f in elegidas], None
+
+
 @operacion("ferula_propuesta", "eje de inserción y borde PROPUESTOS para una férula, para confirmar — ferula.eje_de_la_arcada · borde_propuesto")
 def _ferula_propuesta(estado, a):
     """Lo que el técnico confirma o corrige antes de diseñar: el eje (la normal del plano de la arcada, hacia el
     antagonista) y el borde (la franja de los dientes hasta `profundidad_mm` bajo las cúspides). Con un eje ya
-    confirmado (`eje`) sólo propone el borde. Sin antagonista el eje no se deduce: se pide."""
+    confirmado (`eje`) sólo propone el borde. Sin antagonista el eje no se deduce: se pide. Con `encerado` (la sonrisa
+    removible), cerca del encerado el borde baja hasta su borde cervical (`borde_propuesto`)."""
     from ferula import borde_propuesto, eje_de_la_arcada
 
     nombre = a.get("malla")
@@ -2589,12 +2833,22 @@ def _ferula_propuesta(estado, a):
                                                      "manda el eje."]}
             eje = eje_de_la_arcada(V, F, np.asarray(estado["mallas"][ant][0], float))
             de_donde = f"normal del plano de la arcada, hacia «{ant}»"
-        bp = borde_propuesto(V, F, eje, float(a.get("profundidad_mm", 3.0)))
+        piezas_e = None
+        if a.get("encerado"):
+            piezas_e, av_ = _piezas_del_encerado(estado, nombre, a["encerado"])
+            if av_:
+                return {"aprueba": False, "avisos": av_}
+        bp = borde_propuesto(V, F, eje, float(a.get("profundidad_mm", 3.0)),
+                             encerado=[v for v, _ in piezas_e] if piezas_e else None)
     except (ValueError, KeyError) as e:
         return {"aprueba": False, "avisos": [str(e)]}
-    return {"aprueba": True, "avisos": ["es una PROPUESTA: el eje y el borde se confirman o se corrigen antes de diseñar."],
+    av = ["es una PROPUESTA: el eje y el borde se confirman o se corrigen antes de diseñar."]
+    if piezas_e:
+        av.append(f"con el encerado: {bp['bajados_por_el_encerado']} puntos del borde bajan hasta su borde cervical "
+                  f"(lejos del encerado sigue {bp['profundidad_mm']:g} mm bajo las cúspides).")
+    return {"aprueba": True, "avisos": av,
             "eje": eje, "eje_de_donde": de_donde, "borde": bp["borde"], "largo_mm": bp["largo_mm"],
-            "profundidad_mm": bp["profundidad_mm"],
+            "profundidad_mm": bp["profundidad_mm"], "bajados_por_el_encerado": bp["bajados_por_el_encerado"],
             "procedencia": {"modulo": "Motor/ferula.py eje_de_la_arcada · borde_propuesto"}}
 
 
@@ -2671,11 +2925,13 @@ def _rampa_propuesta(estado, a):
                                                                 "movimiento": "Motor/articulador.py (posicion_condilos, pose, _cerrar)"}}
 
 
-@operacion("ferula", "la férula: bloqueo, separador, espesores, borde e impronta del antagonista; medida — ferula.disenar")
+@operacion("ferula", "la férula: bloqueo, separador, espesores, borde e impronta del antagonista; con `encerado`, la sonrisa removible (el encerado por fuera); medida — ferula.disenar")
 def _ferula(estado, a):
     """`ferula.disenar` sobre una malla cargada, con el eje y el borde CONFIRMADOS y las cotas declaradas (fuente
     obligatoria: sin ella `CotasFerula.verificar` se niega). El antagonista es opcional; sin él no hay impronta ni
-    apertura. Escribe el STL (para el laminador o la fresadora) y el Draco (para la vista)."""
+    apertura. Escribe el STL (para el laminador o la fresadora) y el Draco (para la vista).
+    `encerado` (true, o la lista de piezas FDI): la cara de afuera pasa a ser el encerado de esta arcada, el que está en el
+    Motor o, si no, el `encerado_dentalcore.json` guardado al lado del archivo; devuelve `encerado` con lo medido."""
     from exportar_draco import codificar
     from exportar_stl import escribir_stl
     from ferula import CotasFerula, disenar
@@ -2722,9 +2978,17 @@ def _ferula(estado, a):
             arco = {"montaje": _montaje(Vs_, Fs_, Vi_, Fi_, float(mo_.get("lado_bonwill_mm") or 0),
                                         float(mo_.get("angulo_balkwill_grados") or 0), str(mo_.get("fuente") or ""), mesa=mo_.get("mesa")),
                     "en": en_c, "apertura_incisal_mm": ci.get("apertura_incisal_mm")}
+        # LA SONRISA REMOVIBLE: `encerado` true (o la lista de piezas FDI) pone por fuera las piezas del encerado de esta
+        # arcada (las que armó la operación `encerado`, que viven en el Motor)
+        exterior, enc_a = None, a.get("encerado")
+        if enc_a:
+            exterior, av_ = _piezas_del_encerado(estado, nombre, enc_a)
+            if av_:
+                return {"aprueba": False, "avisos": av_}
         r = disenar(V, F, np.asarray(a["eje"], float), borde, cotas,
                     antagonista=tuple(np.asarray(x) for x in estado["mallas"][ant]) if ant else None,
-                    paso_mm=float(a.get("paso_mm", 0.2)), aplanar=aplanar, rampa=a.get("rampa"), arco=arco)
+                    paso_mm=float(a.get("paso_mm", 0.2)), aplanar=aplanar, rampa=a.get("rampa"), arco=arco,
+                    exterior=exterior)
     except (KeyError, TypeError) as e:
         return {"aprueba": False, "avisos": [f"faltan datos de la férula (eje, borde y cotas): {e}"]}
     except ValueError as e:
@@ -2875,12 +3139,112 @@ def _scanbody(estado, a):
     V, F = (np.asarray(x) for x in estado["mallas"][a["malla"]])
     Vs, Fs = (np.asarray(x) for x in estado["mallas"][a["scanbody"]])
     try:
-        return alinear(V, F, Vs, Fs, a["punto"], a["plataforma"], float(a["tolerancia_mm"]),
-                       str(a.get("fuente_tolerancia") or ""), recorte_mm=float(a.get("recorte_mm") or 0.0))
+        r = alinear(V, F, Vs, Fs, a["punto"], a["plataforma"], float(a["tolerancia_mm"]),
+                    str(a.get("fuente_tolerancia") or ""), recorte_mm=float(a.get("recorte_mm") or 0.0))
+        # el implante alineado queda en la malla: el modelo con análogos lo usa (y resta el scanbody en su lugar). Uno
+        # nuevo a menos de 2 mm de otro lo reemplaza (es el mismo, realineado)
+        if r.get("aprueba"):
+            M = np.asarray(r["matriz"], float)
+            Vt = Vs @ M[:3, :3].T + M[:3, 3]
+            lista = estado.setdefault("implantes", {}).setdefault(a["malla"], [])
+            p = np.asarray(r["plataforma"], float)
+            lista[:] = [x for x in lista if np.linalg.norm(np.asarray(x["plataforma"]) - p) >= 2.0]
+            lista.append({"plataforma": r["plataforma"], "eje": r["eje"], "scanbody": (Vt, Fs)})
+            r["implantes_en_la_malla"] = len(lista)
+        return r
     except (KeyError, TypeError) as e:
         return {"aprueba": False, "avisos": [f"faltan datos del scanbody: {e}"]}
     except ValueError as e:
         return {"aprueba": False, "avisos": [str(e)]}
+
+
+@operacion("pilar", "el pilar personalizado sobre ti-base en un implante alineado: emergencia, muñón, alojamiento; medido — pilar_personalizado.disenar")
+def _pilar(estado, a):
+    """El pilar a medida de un implante alineado con el scanbody (`estado["implantes"]`). Recibe `malla`, `implante` (el
+    centro de la plataforma que marcó la pantalla), `tibase` {diametro_mm, alto_mm, holgura_mm, canal_tornillo_mm,
+    fuente}, `pilar` {ancho_md_mm, ancho_vl_mm, subgingival_mm, hombro_mm, alto_munon_mm, convergencia_grados,
+    pared_minima_mm, fuente} y opcional `md` (la dirección mesiodistal; sin ella, la de la arcada alrededor).
+
+    Escribe el pilar (`pilar_<malla>.stl` y `.drc`) y la arcada para la corona de encima: el escaneo sin el scanbody y
+    con el pilar en su lugar (`arcada_con_pilar_<malla>.stl`); se abre en «Corona» y el margen se marca en el pilar.
+    Devuelve el margen del pilar, lo medido y los avisos."""
+    import trimesh
+
+    from exportar_draco import codificar
+    from exportar_stl import escribir_stl
+    from pilar_personalizado import Pilar, TiBase, disenar
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada."]}
+    try:
+        q = np.asarray(a["implante"], float)
+    except (KeyError, TypeError, ValueError):
+        return {"aprueba": False, "avisos": ["falta el implante (el centro de su plataforma)."]}
+    imps = [i for i in estado.get("implantes", {}).get(nombre, []) if np.linalg.norm(np.asarray(i["plataforma"]) - q) < 0.5]
+    if not imps:
+        return {"aprueba": False, "avisos": ["ese implante no viene del scanbody alineado: el pilar necesita el eje medido "
+                                             "y el scanbody para ver la encía alrededor."]}
+    imp = imps[0]
+    try:
+        t, p = a["tibase"], a["pilar"]
+        tb = TiBase(float(t["diametro_mm"]), float(t["alto_mm"]), float(t["holgura_mm"]), float(t["canal_tornillo_mm"]),
+                    str(t.get("fuente", "")))
+        pi = Pilar(float(p["ancho_md_mm"]), float(p["ancho_vl_mm"]), float(p["subgingival_mm"]), float(p["hombro_mm"]),
+                   float(p["alto_munon_mm"]), float(p["convergencia_grados"]), float(p["pared_minima_mm"]),
+                   str(p.get("fuente", "")))
+        V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+        r = disenar(V, imp["plataforma"], imp["eje"], tb, pi, md=a.get("md"), scanbody=imp["scanbody"])
+    except KeyError as e:
+        return {"aprueba": False, "avisos": [f"falta {e} en las medidas de la ti-base o del pilar."]}
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    sal = estado["salida"]
+    # para verificarlo después contra una preforma (`pilar_en_preforma`)
+    estado.setdefault("pilares", {})[nombre] = {"V": np.asarray(r["V"]), "plataforma": np.asarray(imp["plataforma"], float),
+                                                "eje": np.asarray(imp["eje"], float)}
+    with open(os.path.join(sal, f"pilar_{nombre}.stl"), "wb") as fh:
+        fh.write(escribir_stl(r["V"], r["F"], f"pilar_{nombre}"))
+    with open(os.path.join(sal, f"pilar_{nombre}.drc"), "wb") as fh:
+        fh.write(codificar(r["V"], r["F"], tolerancia_mm=0.01).datos)
+    # la arcada para la corona: sin las caras del scanbody (las que tienen sus tres vértices pegados a él) y con el pilar
+    from pilar_personalizado import distancia_al_scanbody
+    d = distancia_al_scanbody(*imp["scanbody"], V)
+    queda = ~(d[F] < 0.15).all(axis=1)
+    arc = trimesh.util.concatenate([trimesh.Trimesh(V, F[queda], process=False), trimesh.Trimesh(r["V"], r["F"], process=False)])
+    arc.remove_unreferenced_vertices()
+    with open(os.path.join(sal, f"arcada_con_pilar_{nombre}.stl"), "wb") as fh:
+        fh.write(escribir_stl(np.asarray(arc.vertices), np.asarray(arc.faces), f"arcada_con_pilar_{nombre}"))
+    return {"aprueba": r["aprueba"], "avisos": r["avisos"], "stl": f"pilar_{nombre}.stl", "archivo": f"pilar_{nombre}.drc",
+            "arcada": f"arcada_con_pilar_{nombre}.stl", "margen": np.round(r["margen"], 4).tolist(),
+            "caras_del_scanbody_sacadas": int((~queda).sum()), "medidas": r["medidas"],
+            "procedencia": {"modulo": "Motor/pilar_personalizado.py disenar"}}
+
+
+@operacion("pilar_en_preforma", "¿el último pilar de esta malla sale de la preforma del fabricante? El mejor giro y lo que sobra, contra el margen de fresado — preforma.verificar")
+def _pilar_en_preforma(estado, a):
+    """`malla` (la del pilar recién armado), `preforma` (la ruta del STL del fabricante: la conexión sobre z y la
+    plataforma en z = 0), `cotas` {margen_mm, fuente}."""
+    import trimesh
+
+    import preforma as pf
+    nombre = a.get("malla")
+    pz = estado.get("pilares", {}).get(nombre)
+    if pz is None:
+        return {"aprueba": False, "avisos": ["primero «Armar el pilar»: se verifica el pilar que se diseñó."]}
+    ruta = str(a.get("preforma") or "")
+    if not os.path.isfile(ruta):
+        return {"aprueba": False, "avisos": [f"no está el STL de la preforma ({os.path.basename(ruta) or 'sin archivo'})."]}
+    try:
+        m = trimesh.load(ruta, process=False, force="mesh")
+        c = a["cotas"]
+        r = pf.verificar(pz["V"], pz["plataforma"], pz["eje"], np.asarray(m.vertices), np.asarray(m.faces),
+                         pf.CotasPreforma(float(c["margen_mm"]), str(c.get("fuente", ""))))
+    except KeyError as e:
+        return {"aprueba": False, "avisos": [f"falta {e} (el margen de fresado y su fuente)."]}
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    return {**{k: v for k, v in r.items() if k != "cotas"}, "preforma": os.path.basename(ruta),
+            "procedencia": {"modulo": "Motor/preforma.py verificar", "fuente": r["cotas"].fuente}}
 
 
 @operacion("barra", "la barra sobre implantes: pilares por el eje común y segmento de sección declarada sobre la encía; medida — barra.disenar")
@@ -2965,6 +3329,120 @@ def _barra(estado, a):
                            "componentes": j.componentes, "volumen_mm3": j.volumen_mm3, "triangulos": j.triangulos},
             "procedencia": {"modulo": "Motor/barra.py disenar", "validado": "Motor/validar_malla.py"}}
 
+@operacion("perno_munon", "el perno muñón: el conducto menos el cemento y el muñón arriba, dentro del margen; con la férula medida — perno_munon.disenar")
+def _perno_munon(estado, a):
+    """`malla` (el escaneo con el conducto abierto, con su margen fijado), `perno` {cemento_mm, fuente}, `munon`
+    {alto_mm, convergencia_grados, retiro_mm, fuente}, `criterios` {ferula_min_mm, sellado_apical_min_mm, fuente};
+    opcionales `raiz_mm` (del margen al ápice, en la radiografía) y `eje` (si no, la normal del plano del margen).
+    Escribe `perno_<malla>.stl` y `.drc` y devuelve lo medido: largo y diámetro del perno, alto y convergencia del muñón,
+    cemento real, la férula por sector y el sellado apical que queda."""
+    from exportar_draco import codificar
+    from exportar_stl import escribir_stl
+    from perno_munon import Criterios, Munon, Perno, disenar
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada."]}
+    if nombre not in estado["margenes"]:
+        return {"aprueba": False, "avisos": ["falta el margen: el perno muñón se arma adentro de la línea de terminación."]}
+    try:
+        pe, mu, cr = a["perno"], a["munon"], a["criterios"]
+        V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+        r = disenar(V, F, np.asarray(estado["margenes"][nombre], float),
+                    Perno(float(pe["cemento_mm"]), str(pe.get("fuente", ""))),
+                    Munon(float(mu["alto_mm"]), float(mu["convergencia_grados"]), float(mu["retiro_mm"]), str(mu.get("fuente", ""))),
+                    Criterios(float(cr["ferula_min_mm"]), float(cr["sellado_apical_min_mm"]), str(cr.get("fuente", ""))),
+                    raiz_mm=None if a.get("raiz_mm") in (None, "") else float(a["raiz_mm"]), eje=a.get("eje"))
+    except KeyError as e:
+        return {"aprueba": False, "avisos": [f"falta {e}: el perno, el muñón y los criterios van con sus medidas y su fuente."]}
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    base = f"perno_{nombre}"
+    with open(os.path.join(estado["salida"], base + ".stl"), "wb") as fh:
+        fh.write(escribir_stl(r["V"], r["F"], base))
+    with open(os.path.join(estado["salida"], base + ".drc"), "wb") as fh:
+        fh.write(codificar(r["V"], r["F"], tolerancia_mm=0.01).datos)
+    return {"aprueba": r["aprueba"], "avisos": r["avisos"], "stl": base + ".stl", "archivo": base + ".drc",
+            "medidas": r["medidas"], "procedencia": {"modulo": "Motor/perno_munon.py disenar"}}
+
+
+@operacion("telescopica", "la corona telescópica: primaria (collar + pared fresada con conicidad) y secundaria encima, con sus espacios; medidas — telescopica.disenar")
+def _telescopica(estado, a):
+    """`malla` (el escaneo con el muñón, con su margen fijado), `primaria` {cemento_mm, alto_mm, conicidad_grados,
+    collar_mm, hombro_mm, fuente}, `secundaria` {espacio_radial_mm, espacio_oclusal_mm, espesor_mm, fuente},
+    `criterios` {espesor_primaria_min_mm, alto_retentivo_min_mm, conicidad_min_grados, conicidad_max_grados, fuente};
+    opcional `eje` (el de inserción; con varios pilares, el común). Escribe `primaria_<malla>` y `secundaria_<malla>`
+    (.stl y .drc) y devuelve lo medido: conicidad, alto de la pared, espesores, cemento, espacios y el escalón."""
+    from exportar_draco import codificar
+    from exportar_stl import escribir_stl
+    from telescopica import Criterios, Primaria, Secundaria, disenar
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada."]}
+    if nombre not in estado["margenes"]:
+        return {"aprueba": False, "avisos": ["falta el margen: la primaria arranca en la línea de terminación."]}
+    try:
+        pr, se, cr = a["primaria"], a["secundaria"], a["criterios"]
+        V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+        r = disenar(V, F, np.asarray(estado["margenes"][nombre], float),
+                    Primaria(float(pr["cemento_mm"]), float(pr["alto_mm"]), float(pr["conicidad_grados"]),
+                             float(pr["collar_mm"]), float(pr["hombro_mm"]), str(pr.get("fuente", ""))),
+                    Secundaria(float(se["espacio_radial_mm"]), float(se["espacio_oclusal_mm"]), float(se["espesor_mm"]),
+                               str(se.get("fuente", ""))),
+                    Criterios(float(cr["espesor_primaria_min_mm"]), float(cr["alto_retentivo_min_mm"]),
+                              float(cr["conicidad_min_grados"]), float(cr["conicidad_max_grados"]), str(cr.get("fuente", ""))),
+                    eje=a.get("eje"))
+    except KeyError as e:
+        return {"aprueba": False, "avisos": [f"falta {e}: las dos coronas y los criterios van con sus medidas y su fuente."]}
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    salida = {}
+    for parte in ("primaria", "secundaria"):
+        Vp, Fp = r[parte]
+        base = f"{parte}_{nombre}"
+        with open(os.path.join(estado["salida"], base + ".stl"), "wb") as fh:
+            fh.write(escribir_stl(Vp, Fp, base))
+        with open(os.path.join(estado["salida"], base + ".drc"), "wb") as fh:
+            fh.write(codificar(Vp, Fp, tolerancia_mm=0.01).datos)
+        salida[parte] = {"stl": base + ".stl", "archivo": base + ".drc"}
+    return {"aprueba": r["aprueba"], "avisos": r["avisos"], **salida, "medidas": r["medidas"],
+            "procedencia": {"modulo": "Motor/telescopica.py disenar"}}
+
+
+@operacion("maryland", "el puente adhesivo: el póntico del encerado con un ala pegada a la cara lingual del vecino y su conector; medido — maryland.disenar")
+def _maryland(estado, a):
+    """`malla` (la arcada del encerado), `pontico` (el FDI de una pieza del encerado: ésa es el póntico), `clic` (un punto
+    sobre la cara lingual o palatina del vecino), `ala` {radio_mm, espesor_mm, cemento_mm, fuente} y `conector`
+    {area_mm2, fuente}. Escribe `maryland_<malla>_<fdi>.stl` y `.drc` y devuelve lo medido: área de adhesión, espesor
+    del ala, cemento real, la sección más chica del conector, si es una pieza cerrada."""
+    from exportar_draco import codificar
+    from exportar_stl import escribir_stl
+    from maryland import Ala, Conector, disenar
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada."]}
+    piezas = estado.get("encerados", {}).get(nombre, {}).get("piezas", {})
+    try:
+        fdi = int(a["pontico"])
+        q = piezas[fdi]
+        al, co = a["ala"], a["conector"]
+        V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+        r = disenar(V, F, a["clic"], (np.asarray(q["V"], float), np.asarray(q["F"])),
+                    Ala(float(al["radio_mm"]), float(al["espesor_mm"]), float(al["cemento_mm"]), str(al.get("fuente", ""))),
+                    Conector(float(co["area_mm2"]), str(co.get("fuente", ""))))
+    except KeyError as e:
+        return {"aprueba": False, "avisos": [f"falta {e}: el póntico es una pieza del encerado (colocala primero) y el ala "
+                                             f"y el conector van con sus medidas."]}
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    base = f"maryland_{nombre}_{fdi}"
+    with open(os.path.join(estado["salida"], base + ".stl"), "wb") as fh:
+        fh.write(escribir_stl(r["V"], r["F"], base))
+    with open(os.path.join(estado["salida"], base + ".drc"), "wb") as fh:
+        fh.write(codificar(r["V"], r["F"], tolerancia_mm=0.01).datos)
+    return {"aprueba": r["aprueba"], "avisos": r["avisos"], "stl": base + ".stl", "archivo": base + ".drc",
+            "medidas": r["medidas"], "procedencia": {"modulo": "Motor/maryland.py disenar"}}
+
+
 @operacion("encerado", "el encerado diagnóstico: dientes de biblioteca en un clic, movidos a mano, con simetría bilateral y en cadena; medido — encerado")
 def _encerado(estado, a):
     """`accion`: «colocar» (`fdi`, `punto` sobre la cara incisal u oclusal; con `simetria` pone también el contralateral
@@ -2982,6 +3460,7 @@ def _encerado(estado, a):
     V, F = (np.asarray(x) for x in estado["mallas"][nombre])
     e = estado.setdefault("encerados", {}).setdefault(nombre, {"piezas": {}, "S": None, "geo": None})
     acc, avisos = a.get("accion"), []
+    from colocar_corona import carpeta_forma
 
     def geo():
         if e["geo"] is None:
@@ -3005,9 +3484,15 @@ def _encerado(estado, a):
         if acc == "colocar":
             import trimesh
             p = np.asarray(a["punto"], float)
-            _, _, tri = trimesh.proximity.closest_point(trimesh.Trimesh(V, F, process=False), [p])
+            _, _, tri = mas_cercano(trimesh.Trimesh(V, F, process=False), [p])
             n = trimesh.Trimesh(V, F, process=False).face_normals[tri[0]]
-            e["piezas"][fdi] = enc.colocar(fdi, p, n, geo())
+            # la forma es del encerado entero: la primera pieza la fija y las demás la siguen (guardar y abrir la necesitan)
+            if a.get("forma") is not None and e["piezas"] and a.get("forma") != e.get("forma"):
+                return {"aprueba": False, "avisos": [f"el encerado ya tiene piezas de la forma «{e.get('forma') or 'de siempre'}»: "
+                                                     f"para cambiarla, quitalas primero (cada pieza guarda su diente de biblioteca)."]}
+            if not e["piezas"]:
+                e["forma"] = a.get("forma")
+            e["piezas"][fdi] = enc.colocar(fdi, p, n, geo(), carpeta_forma(e.get("forma")))
             # una pieza que no asoma en ningún punto quedó entera adentro: el clic cayó en el paladar o la encía
             if enc.medir({fdi: e["piezas"][fdi]}, V, F)["piezas"][fdi]["agrega_max_mm"] <= 0:
                 avisos.append(f"la {fdi} quedó entera adentro del escaneo (no asoma en ningún punto): el clic cayó en el "
@@ -3059,7 +3544,9 @@ def _encerado(estado, a):
             ref = estado.get("rutas", {}).get(nombre)
             if ref is None:
                 return {"aprueba": False, "avisos": [f"«{nombre}» no vino de un archivo: no hay a qué atar el encerado."]}
-            doc = enc.documento(e["piezas"], {"ruta": ref["ruta"], "sha256": ref["sha256"]}, linea_media=e.get("linea_media"))
+            doc = enc.documento(e["piezas"], {"ruta": ref["ruta"], "sha256": ref["sha256"]},
+                                carpeta_forma(e.get("forma")), linea_media=e.get("linea_media"))
+            doc["forma"] = e.get("forma")
             ruta = os.path.expanduser(a.get("ruta") or os.path.join(os.path.dirname(ref["ruta"]), "encerado_dentalcore.json"))
             with open(ruta, "w", encoding="utf-8") as fh:
                 json.dump(doc, fh, ensure_ascii=False, indent=1)
@@ -3072,7 +3559,8 @@ def _encerado(estado, a):
                 return {"aprueba": False, "avisos": [
                     f"el encerado se hizo sobre otra arcada (otro archivo o el mismo cambiado): «{nombre}» no es "
                     f"{doc.get('arcada', {}).get('ruta')}. Las piezas se apoyan en esa superficie; no se abren sobre otra."]}
-            e["piezas"] = enc.restaurar(doc)
+            e["piezas"] = enc.restaurar(doc, carpeta_forma(doc.get("forma")))
+            e["forma"] = doc.get("forma")
             e["linea_media"] = None if doc.get("linea_media") is None else np.asarray(doc["linea_media"], float)
             e["S"] = None
         elif acc != "medir":
@@ -3086,7 +3574,9 @@ def _encerado(estado, a):
     out = {"aprueba": True, "avisos": avisos, "archivo": None,
            "piezas": [{"fdi": f, "origen": q["origen"], "centro": q["V"].mean(0).tolist(),
                        "marco": q["marco"].T.tolist()} for f, q in sorted(piezas.items())],
-           "procedencia": {"modulo": "Motor/encerado.py", "biblioteca": "Motor/colocar_corona.BIBLIOTECA"}}
+           "forma": e.get("forma"),
+           "procedencia": {"modulo": "Motor/encerado.py", "biblioteca": "Motor/colocar_corona.BIBLIOTECA",
+                           "forma": e.get("forma") or "la de siempre"}}
     if not piezas:
         return out
     Vt = np.vstack([q["V"] for q in piezas.values()])
@@ -3119,6 +3609,444 @@ def _encerado(estado, a):
         out["avisos"].append("las piezas van sueltas (una malla cerrada por diente), sin unir al modelo: para "
                              "imprimir el modelo con el encerado hay que unirlas en el programa de la impresora.")
     return out
+
+
+@operacion("anclaje", "el anclaje extracoronal de bola pegado a la corona sólida, en su cara mesial o distal; medido — anclaje.disenar")
+def _anclaje(estado, a):
+    """Sobre el sólido que midió `medir_solido` (`malla`): `lado` «mesial» o «distal» (por el marco de la corona: su eje
+    mesial, perpendicular al de inserción), `altura_sobre_margen_mm` (el centro de la bola, medido desde el punto más
+    bajo del margen por el eje de inserción) y `cotas` (las de `anclaje.CotasAnclaje`, con fuente). Mide contra la
+    arcada (el reborde) y, si viene, el `antagonista`. Escribe `anclaje_<malla>.stl` y `.drc`, y deja la corona con el
+    anclaje como el sólido para enviar; si se vuelve a poner, se arma sobre la corona sin anclaje."""
+    import trimesh
+    from anclaje import CotasAnclaje, disenar
+    from exportar_draco import codificar
+    from exportar_stl import escribir_stl
+
+    nombre = a.get("malla")
+    sol = estado.get("solidos", {}).get(nombre)
+    if sol is None:
+        return {"aprueba": False, "avisos": ["todavía no hay corona sólida medida: el anclaje va sobre la del paso «Sólido»."]}
+    mc = estado.get("marcos_corona", {}).get(nombre)
+    if mc is None or mc.get("mesial") is None:
+        return {"aprueba": False, "avisos": ["la corona no tiene su eje mesial (sin vecinos en la arcada no se sabe dónde es "
+                                             "mesial): no se puede elegir el lado."]}
+    previo = estado.setdefault("anclajes", {}).get(nombre)
+    Vc, Fc = previo["base"] if previo and previo["resultado"] is sol else sol
+    lado = a.get("lado")
+    if lado not in ("mesial", "distal"):
+        return {"aprueba": False, "avisos": ["`lado`: «mesial» o «distal»."]}
+    try:
+        cot = CotasAnclaje(**{k: (a.get("cotas") or {}).get(k) for k in ("diametro_bola_mm", "diametro_cuello_mm",
+                                                                         "largo_cuello_mm", "separacion_reborde_mm", "fuente")})
+        # el marco es local: mundo = local · Rᵀ + c (como en `oclusion`); Z local = el eje de inserción
+        R = np.asarray(mc["R"], float)
+        e = R[:, 2] / np.linalg.norm(R[:, 2])
+        d = (np.asarray(mc["mesial"], float) @ R.T) * (1 if lado == "mesial" else -1)
+        d = d - (d @ e) * e
+        d = d / np.linalg.norm(d)
+        M = np.asarray(mc["margen"], float) @ R.T + np.asarray(mc["c"], float)
+        h = float(a["altura_sobre_margen_mm"])
+        if not h > 0:
+            raise ValueError("la altura del centro de la bola sobre el margen tiene que ser mayor que cero.")
+        base = M[np.argmin(M @ e)]
+        centro = np.asarray(Vc, float).mean(0)
+        o = centro + ((base @ e + h) - centro @ e) * e
+        corona = trimesh.Trimesh(np.asarray(Vc, float), np.asarray(Fc), process=False)
+        hits, _, _ = corona.ray.intersects_location([o], [d])
+        if not len(hits):
+            raise ValueError(f"a {h:g} mm sobre el margen la corona no tiene cara {lado}: bajar la altura.")
+        punto = hits[np.argmax((hits - o) @ d)]
+        ant = a.get("antagonista")
+        r = disenar(Vc, Fc, punto, d, e, cot, reborde=estado["mallas"].get(nombre),
+                    antagonista=estado["mallas"].get(ant) if ant else None)
+    except (TypeError, KeyError) as ex:
+        return {"aprueba": False, "avisos": [f"faltan datos del anclaje (lado, altura y cotas): {ex}"]}
+    except ValueError as ex:
+        return {"aprueba": False, "avisos": [str(ex)]}
+    V, F = r.pop("vertices"), r.pop("caras")
+    estado["anclajes"][nombre] = {"base": (Vc, Fc), "resultado": (V, F)}
+    estado["solidos"][nombre] = estado["anclajes"][nombre]["resultado"]
+    with open(os.path.join(estado["salida"], f"anclaje_{nombre}.stl"), "wb") as fh:
+        fh.write(escribir_stl(V, F, f"anclaje_{nombre}"))
+    with open(os.path.join(estado["salida"], f"anclaje_{nombre}.drc"), "wb") as fh:
+        fh.write(codificar(V, F, tolerancia_mm=0.01).datos)
+    r.update({"archivo": f"anclaje_{nombre}.drc", "stl": f"anclaje_{nombre}.stl", "lado": lado,
+              "procedencia": {"modulo": "Motor/anclaje.py · disenar", "union": "manifold3d (Apache-2.0)"}})
+    return r
+
+
+@operacion("protesis_propuesta", "prótesis total: eje del reborde, cresta y borde de la base PROPUESTOS, para confirmar — protesis_total.borde_propuesto")
+def _protesis_propuesta(estado, a):
+    """Sobre la arcada desdentada `malla`: el eje (la normal de su plano, hacia donde miran las caras del escaneo; o el
+    `eje` que se mande), la cresta del reborde y el borde de la base: `vestibular_mm` por fuera de la cresta y, en la
+    `arcada` «inferior», `lingual_mm` por dentro; en la superior cierra detrás, cruzando el paladar. `cresta_marcada`:
+    los puntos marcados sobre la cresta (de un extremo al otro), si la automática no la encuentra."""
+    import protesis_total as pt
+
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada. Se carga con `abrir_malla`."]}
+    V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+    try:
+        eje = np.asarray(a["eje"], float) if a.get("eje") is not None else pt.eje_del_reborde(V, F)
+        eje = eje / np.linalg.norm(eje)
+        cm = a.get("cresta_marcada") or None                  # la cresta marcada a mano, si la automática no la encuentra
+        bp = pt.borde_propuesto(V, F, eje, a.get("arcada"), float(a.get("vestibular_mm", 6.0)),
+                                None if a.get("lingual_mm") is None else float(a["lingual_mm"]), cresta_marcada=cm)
+        cr = pt.cresta(V, F, eje, cm)
+    except (ValueError, KeyError) as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    return {"aprueba": True, "avisos": ["es una PROPUESTA: el eje y el borde se confirman o se corrigen antes de armar la "
+                                        "base (el borde de verdad es el fondo del vestíbulo y, arriba, el post-dam)."],
+            "eje": eje, "borde": bp["borde"], "largo_mm": bp["largo_mm"], "cresta": cr["puntos"][::10],
+            "linea_media": {k: v.tolist() for k, v in cr["linea_media"].items()},
+            "procedencia": {"modulo": "Motor/protesis_total.py eje_del_reborde · cresta · borde_propuesto"}}
+
+
+@operacion("protesis_montaje", "prótesis total: los dientes de biblioteca sobre la cresta, en contacto, con las puntas en el plano oclusal — protesis_total.montar")
+def _protesis_montaje(estado, a):
+    """`malla` (la arcada desdentada), `arcada` «superior»|«inferior», `eje` (el confirmado), `cotas` {altura_anterior_mm,
+    altura_posterior_mm, adelante_anterior_mm, fuente}, `piezas` (por lado, 1…7) y `forma` (de la biblioteca). Las piezas
+    quedan como el ENCERADO de esa arcada: se ajustan con sus herramientas (mover, esculpir, guardar)."""
+    import protesis_total as pt
+    from colocar_corona import carpeta_forma
+    from exportar_draco import codificar
+
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada. Se carga con `abrir_malla`."]}
+    V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+    try:
+        eje = np.asarray(a["eje"], float) if a.get("eje") is not None else pt.eje_del_reborde(V, F)
+        eje = eje / np.linalg.norm(eje)
+        c = a["cotas"]
+        cotas = pt.CotasMontaje(float(c["altura_anterior_mm"]), float(c["altura_posterior_mm"]),
+                                float(c["adelante_anterior_mm"]), str(c.get("fuente", "")),
+                                None if c.get("radio_compensacion_mm") in (None, "") else float(c["radio_compensacion_mm"]))
+        r = pt.montar(V, F, eje, a.get("arcada"), cotas, piezas=a.get("piezas") or pt.PIEZAS_POR_LADO,
+                      biblioteca=carpeta_forma(a.get("forma")), cresta_marcada=a.get("cresta_marcada") or None)
+    except KeyError as e:
+        return {"aprueba": False, "avisos": [f"faltan datos del montaje (arcada y cotas): {e}"]}
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    antes = (estado.setdefault("encerados", {}).get(nombre) or {}).get("version", 0)
+    e = estado["encerados"][nombre] = {"piezas": r["piezas"], "S": None, "geo": None, "forma": a.get("forma"),
+                                       "version": antes + 1}
+    estado.setdefault("protesis", {})[nombre] = {"arcada": a.get("arcada"), "eje": eje,
+                                                  "plano_normal": np.asarray(r["plano"]["normal"])}
+    P = r["piezas"]
+    Vt = np.vstack([q["V"] for q in P.values()])
+    off = np.cumsum([0] + [len(q["V"]) for q in P.values()])[:-1]
+    Ft = np.vstack([np.asarray(q["F"]) + o for q, o in zip(P.values(), off)])
+    nom = f"encerado_{nombre}_{e['version']}.drc"
+    with open(os.path.join(estado["salida"], nom), "wb") as fh:
+        fh.write(codificar(Vt, Ft, tolerancia_mm=0.01).datos)
+    return {"aprueba": not r["avisos"], "avisos": r["avisos"], "archivo": nom, "plano": r["plano"], "esfera": r["esfera"],
+            "piezas": [{"fdi": f, **m} for f, m in sorted(r["medido"].items())], "vecinas": r["vecinas"],
+            "procedencia": {"modulo": "Motor/protesis_total.py montar", "fuente": cotas.fuente}}
+
+
+@operacion("protesis_base", "prótesis total: la base con la encía debajo de los dientes del encerado, con sus alvéolos — protesis_total.disenar_base")
+def _protesis_base(estado, a):
+    """`malla`, `eje`, `borde` (el confirmado), `cotas` {espesor_mm, espesor_minimo_mm, alivio_mm, encia_cervical_mm,
+    fuente}, `paso_mm` (0,3), opcional `post_dam` {linea: puntos, profundidad_mm, ancho_mm, fuente} (superior) y `alivios`
+    [{contorno: puntos, alivio_mm, rampa_mm, fuente}]. Los dientes son los del encerado de esa arcada (el montaje, con lo que se haya ajustado).
+    Escribe la base con los alvéolos, los dientes juntos y la prótesis entera (base + dientes) en STL."""
+    import protesis_total as pt
+    from exportar_draco import codificar
+    from exportar_stl import escribir_stl
+
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada. Se carga con `abrir_malla`."]}
+    piezas = (estado.get("encerados", {}).get(nombre) or {}).get("piezas") or {}
+    if not piezas:
+        return {"aprueba": False, "avisos": ["no hay dientes montados en esta arcada: primero «Montar los dientes»."]}
+    V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+    try:
+        eje = np.asarray(a["eje"], float)
+        eje = eje / np.linalg.norm(eje)
+        c = a["cotas"]
+        cotas = pt.CotasBase(float(c["espesor_mm"]), float(c["espesor_minimo_mm"]), float(c["alivio_mm"]),
+                             float(c["encia_cervical_mm"]), str(c.get("fuente", "")))
+        normal = (estado.get("protesis", {}).get(nombre) or {}).get("plano_normal")
+        pd = a.get("post_dam")
+        if pd:
+            pd = {"linea": np.asarray(pd["linea"], float),
+                  "cotas": pt.CotasPostDam(float(pd["profundidad_mm"]), float(pd["ancho_mm"]), str(pd.get("fuente", "")))}
+        al = [{"contorno": np.asarray(z["contorno"], float),
+               "cotas": pt.CotasAlivio(float(z["alivio_mm"]), float(z["rampa_mm"]), str(z.get("fuente", "")))}
+              for z in a.get("alivios") or []]
+        r = pt.disenar_base(V, F, eje, np.asarray(a["borde"], float), cotas, piezas,
+                            eje if normal is None else normal, paso_mm=float(a.get("paso_mm", 0.3)), post_dam=pd or None,
+                            alivios=al)
+    except KeyError as e:
+        return {"aprueba": False, "avisos": [f"faltan datos de la base (eje, borde y cotas): {e}"]}
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    if "vertices" not in r:
+        return {"aprueba": False, "avisos": r["avisos"]}
+    Vt = np.vstack([q["V"] for q in piezas.values()])
+    off = np.cumsum([0] + [len(q["V"]) for q in piezas.values()])[:-1]
+    Ft = np.vstack([np.asarray(q["F"]) + o for q, o in zip(piezas.values(), off)])
+    toda = (pt._solido(r["vertices"], r["caras"], "la base") + pt._solido(Vt, Ft, "los dientes")).to_mesh()
+    Vtoda, Ftoda = np.asarray(toda.vert_properties)[:, :3], np.asarray(toda.tri_verts)
+    archivos = {}
+    for clave, (Vx, Fx) in {"base": (r["vertices"], r["caras"]), "dientes": (Vt, Ft), "entera": (Vtoda, Ftoda)}.items():
+        nom = f"protesis_{clave}_{nombre}"
+        with open(os.path.join(estado["salida"], nom + ".stl"), "wb") as fh:
+            fh.write(escribir_stl(Vx, Fx, nom))
+        archivos[clave] = nom + ".stl"
+    with open(os.path.join(estado["salida"], f"protesis_base_{nombre}.drc"), "wb") as fh:
+        fh.write(codificar(r["vertices"], r["caras"], tolerancia_mm=0.01).datos)
+    return {"aprueba": r["aprueba"], "avisos": r["avisos"], "archivo": f"protesis_base_{nombre}.drc", "stl": archivos,
+            "estanca": r["estanca"], "volumen_mm3": r["volumen_mm3"], "espesor": r["espesor"],
+            "piezas": [{"fdi": f, **m} for f, m in sorted(r["medido"].items())], "post_dam": r["post_dam"],
+            "alivios": r["alivios"], "procedencia": {"modulo": "Motor/protesis_total.py disenar_base (ferula.disenar con la encía por fuera)",
+                            "fuente": cotas.fuente}}
+
+
+@operacion("esqueletico_paralelizar", "esquelético: la vía de inserción y, en un pilar, su ecuador y la línea de socavado — esqueletico.Paralelizado")
+def _esqueletico_paralelizar(estado, a):
+    """`malla`, `eje` (opcional: si falta se propone la perpendicular al plano de la arcada), `centro` (un punto en la
+    cara de arriba del pilar; sin él sólo se propone el eje), `profundidad_mm` (la línea de socavado; 0 = sólo el ecuador)."""
+    import esqueletico as eq
+    import protesis_total as pt
+
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada. Se carga con `abrir_malla`."]}
+    V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+    eje = a.get("eje")
+    eje = pt.eje_del_reborde(V, F) if eje is None else np.asarray(eje, float) / np.linalg.norm(eje)
+    if a.get("centro") is None:
+        return {"eje": [float(x) for x in eje], "ecuador": [], "socavado": []}
+    try:
+        par = eq.Paralelizado(V, F, eje, np.asarray(a["centro"], float))
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    d = float(a.get("profundidad_mm") or 0)
+    ecu, soc = par.linea(0.0), (par.linea(d) if d > 0 else np.zeros((0, 3)))
+    cerrar = lambda L: (np.vstack([L, L[:1]]) if len(L) > 2 else L).round(4).tolist()  # noqa: E731
+    return {"eje": [float(x) for x in eje], "ecuador": cerrar(ecu), "socavado": cerrar(soc)}
+
+
+@operacion("esqueletico_armazon", "esquelético: brazos, apoyos, conectores y malla en una pieza — esqueletico.armazon")
+def _esqueletico_armazon(estado, a):
+    """`malla`, `eje`, `pilares` [{centro, apoyo, retentivo, reciproco?}] (puntos sobre el escaneo), `brazo`
+    {profundidad_socavado_mm, ancho_base_mm, ancho_punta_mm, espesor_base_mm, fuente}, `apoyo` {largo_mm, ancho_mm,
+    espesor_mm, fuente}, `conector` {espesor_mm, espesor_minimo_mm, ancho_menor_mm, fuente}, `conector_borde` (puntos),
+    `sillas` [{borde}], `silla` {alivio_mm, espesor_mm, agujero_mm, barra_mm, fuente}, `paso_mm` (0,2). Escribe el
+    esquelético en STL y Draco."""
+    import esqueletico as eq
+    from exportar_draco import codificar
+    from exportar_stl import escribir_stl
+
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada. Se carga con `abrir_malla`."]}
+    V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+    try:
+        eje = np.asarray(a["eje"], float)
+        eje = eje / np.linalg.norm(eje)
+        b, ap, c = a["brazo"], a["apoyo"], a["conector"]
+        cb = eq.CotasBrazo(float(b["profundidad_socavado_mm"]), float(b["ancho_base_mm"]), float(b["ancho_punta_mm"]),
+                           float(b["espesor_base_mm"]), str(b.get("fuente", "")))
+        ca = eq.CotasApoyo(float(ap["largo_mm"]), float(ap["ancho_mm"]), float(ap["espesor_mm"]), str(ap.get("fuente", "")))
+        cc = eq.CotasConector(float(c["espesor_mm"]), float(c["espesor_minimo_mm"]), str(c.get("fuente", "")))
+        sillas = []
+        if a.get("sillas"):
+            s = a["silla"]
+            cs = eq.CotasSilla(float(s["alivio_mm"]), float(s["espesor_mm"]), float(s["agujero_mm"]), float(s["barra_mm"]),
+                               str(s.get("fuente", "")))
+            sillas = [(np.asarray(x["borde"], float), cs) for x in a["sillas"]]
+        piezas, menores, medidos = [], [], []
+        for i, p in enumerate(a["pilares"], 1):
+            par = eq.Paralelizado(V, F, eje, np.asarray(p["centro"], float))
+            sa = eq.apoyo(par, p["apoyo"], ca)
+            sr = eq.brazo(par, p["apoyo"], p["retentivo"], cb, retentivo=True)
+            piezas += [(f"el apoyo del pilar {i}", sa["vertices"], sa["caras"]),
+                       (f"el retentivo del pilar {i}", sr["vertices"], sr["caras"])]
+            m = {"apoyo": sa["medido"], "retentivo": sr["medido"], "reciproco": None}
+            if p.get("reciproco") is not None:
+                sc = eq.brazo(par, p["apoyo"], p["reciproco"], cb, retentivo=False)
+                piezas.append((f"el recíproco del pilar {i}", sc["vertices"], sc["caras"]))
+                m["reciproco"] = sc["medido"]
+            menores.append(eq.borde_conector_menor(par, p["apoyo"], float(c["ancho_menor_mm"])))
+            medidos.append(m)
+        r = eq.armazon(V, F, eje, np.asarray(a["conector_borde"], float), cc, sillas, menores, piezas,
+                       paso_mm=float(a.get("paso_mm", 0.2)))
+    except KeyError as e:
+        return {"aprueba": False, "avisos": [f"faltan datos del esquelético (eje, pilares, medidas y bordes): {e}"]}
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    nom = f"esqueletico_{nombre}"
+    with open(os.path.join(estado["salida"], nom + ".stl"), "wb") as fh:
+        fh.write(escribir_stl(r["vertices"], r["caras"], nom))
+    with open(os.path.join(estado["salida"], nom + ".drc"), "wb") as fh:
+        fh.write(codificar(r["vertices"], r["caras"], tolerancia_mm=0.01).datos)
+    sillas_m = [v for k, v in sorted(r["medido"].items(), key=lambda kv: int(kv[0][6:]) if kv[0].startswith("silla_") else 0)
+                if k.startswith("silla_")]
+    return {"aprueba": r["aprueba"], "avisos": r["avisos"], "archivo": nom + ".drc", "stl": nom + ".stl",
+            "estanca": r["estanca"], "volumen_mm3": r["volumen_mm3"], "cuerpos": r["cuerpos"], "sueltas": r["sueltas"],
+            "medido": {"conector": r["medido"]["conector"], "pilares": medidos,
+                       "sillas": [{"agujeros": x["agujeros"], "espesor_min_mm": x["espesor_min_mm"]} for x in sillas_m]},
+            "procedencia": {"modulo": "Motor/esqueletico.py (paralelizado por cortes, brazos y apoyos exactos, cáscaras "
+                                      "de ferula.disenar en planta)",
+                            "fuente": {"brazo": cb.fuente, "apoyo": ca.fuente, "conector": cc.fuente}}}
+
+
+@operacion("cubeta_borde", "cubeta individual: la vía de salida y el borde PROPUESTOS (la huella del escaneo achicada lo declarado) — cubeta.borde_propuesto")
+def _cubeta_borde(estado, a):
+    """`malla`, `retiro_mm` (cuánto adentro de la huella del escaneo), `eje` (opcional: si falta se propone la
+    perpendicular al plano de la arcada)."""
+    import cubeta as cu
+    import protesis_total as pt
+
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada. Se carga con `abrir_malla`."]}
+    V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+    try:
+        eje = np.asarray(a["eje"], float) if a.get("eje") is not None else pt.eje_del_reborde(V, F)
+        eje = eje / np.linalg.norm(eje)
+        borde = cu.borde_propuesto(V, F, eje, float(a["retiro_mm"]))
+    except KeyError as e:
+        return {"aprueba": False, "avisos": [f"falta {e}"]}
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    return {"aprueba": True, "avisos": ["es una PROPUESTA: la vía de salida y el borde se confirman o se corrigen (el borde "
+                                        "de verdad lo pide la técnica de impresión)."],
+            "eje": [float(x) for x in eje], "borde": np.vstack([borde, borde[:1]]).round(4).tolist(),
+            "procedencia": {"modulo": "Motor/cubeta.py borde_propuesto · protesis_total.eje_del_reborde"}}
+
+
+@operacion("cubeta", "cubeta individual: cáscara con espaciador, topes, mango, perforaciones y ventanas — cubeta.disenar")
+def _cubeta(estado, a):
+    """`malla`, `eje`, `borde` (puntos), `cotas` {espaciador_mm, espesor_mm, espesor_minimo_mm, tope_mm, mango_largo_mm,
+    mango_ancho_mm, mango_espesor_mm, perforacion_mm, perforacion_paso_mm, ventana_mm, fuente}, `topes` (puntos), `mango`
+    (un punto o null), `ventanas` (un punto sobre cada transferente), `paso_mm` (0,3). Escribe la cubeta en STL y Draco."""
+    import cubeta as cu
+    from exportar_draco import codificar
+    from exportar_stl import escribir_stl
+
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada. Se carga con `abrir_malla`."]}
+    V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+    try:
+        eje = np.asarray(a["eje"], float)
+        eje = eje / np.linalg.norm(eje)
+        c = a["cotas"]
+        num = lambda k: float(c.get(k) or 0)  # noqa: E731
+        cotas = cu.CotasCubeta(num("espaciador_mm"), num("espesor_mm"), num("espesor_minimo_mm"), str(c.get("fuente", "")),
+                               tope_mm=num("tope_mm"), mango_largo_mm=num("mango_largo_mm"),
+                               mango_ancho_mm=num("mango_ancho_mm"), mango_espesor_mm=num("mango_espesor_mm"),
+                               perforacion_mm=num("perforacion_mm"), perforacion_paso_mm=num("perforacion_paso_mm"),
+                               ventana_mm=num("ventana_mm"))
+        r = cu.disenar(V, F, eje, np.asarray(a["borde"], float), cotas, topes=a.get("topes") or [],
+                       mango=a.get("mango"), ventanas=a.get("ventanas") or [], paso_mm=float(a.get("paso_mm", 0.3)))
+    except KeyError as e:
+        return {"aprueba": False, "avisos": [f"faltan datos de la cubeta (eje, borde y medidas): {e}"]}
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    nom = f"cubeta_{nombre}"
+    with open(os.path.join(estado["salida"], nom + ".stl"), "wb") as fh:
+        fh.write(escribir_stl(r["vertices"], r["caras"], nom))
+    with open(os.path.join(estado["salida"], nom + ".drc"), "wb") as fh:
+        fh.write(codificar(r["vertices"], r["caras"], tolerancia_mm=0.01).datos)
+    return {"aprueba": r["aprueba"], "avisos": r["avisos"], "archivo": nom + ".drc", "stl": nom + ".stl",
+            "estanca": r["estanca"], "volumen_mm3": r["volumen_mm3"], "cuerpos": r["cuerpos"], "medido": r["medido"],
+            "procedencia": {"modulo": "Motor/cubeta.py (cáscara de ferula.disenar en planta con el espaciador; topes, "
+                                      "mango, perforaciones y ventanas exactos)", "fuente": cotas.fuente}}
+
+
+@operacion("llave_reduccion", "llave de reducción: cáscara sobre el objetivo con ranuras; mide lo tallado — llave_reduccion.disenar")
+def _llave_reduccion(estado, a):
+    """`malla` (el objetivo: el encerado sobre la arcada, o el diente sano), `eje`, `borde` (puntos), `cotas`
+    {holgura_mm, espesor_mm, espesor_minimo_mm, ranura_mm, fuente, reduccion_minima_mm?, fuente_reduccion?},
+    `ranuras` [{punto, lado}], `tallada` (opcional: la malla con los dientes ya tallados, en el mismo lugar), `paso_mm`
+    (0,2). Escribe la llave en STL y Draco."""
+    import llave_reduccion as lr
+    from exportar_draco import codificar
+    from exportar_stl import escribir_stl
+
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada. Se carga con `abrir_malla`."]}
+    V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+    tallada = a.get("tallada")
+    if tallada and tallada not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{tallada}» (lo tallado) no está cargada."]}
+    try:
+        eje = np.asarray(a["eje"], float)
+        eje = eje / np.linalg.norm(eje)
+        c = a["cotas"]
+        num = lambda k: float(c.get(k) or 0)  # noqa: E731
+        cotas = lr.CotasLlave(num("holgura_mm"), num("espesor_mm"), num("espesor_minimo_mm"), num("ranura_mm"),
+                              str(c.get("fuente", "")), reduccion_minima_mm=num("reduccion_minima_mm"),
+                              fuente_reduccion=str(c.get("fuente_reduccion", "")))
+        r = lr.disenar(V, F, eje, np.asarray(a["borde"], float), cotas, ranuras=a.get("ranuras") or [],
+                       tallada=tuple(np.asarray(x) for x in estado["mallas"][tallada]) if tallada else None,
+                       paso_mm=float(a.get("paso_mm", 0.2)))
+    except KeyError as e:
+        return {"aprueba": False, "avisos": [f"faltan datos de la llave (eje, borde, medidas y ranuras): {e}"]}
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    nom = f"llave_{nombre}"
+    with open(os.path.join(estado["salida"], nom + ".stl"), "wb") as fh:
+        fh.write(escribir_stl(r["vertices"], r["caras"], nom))
+    with open(os.path.join(estado["salida"], nom + ".drc"), "wb") as fh:
+        fh.write(codificar(r["vertices"], r["caras"], tolerancia_mm=0.01).datos)
+    return {"aprueba": r["aprueba"], "avisos": r["avisos"], "archivo": nom + ".drc", "stl": nom + ".stl",
+            "estanca": r["estanca"], "volumen_mm3": r["volumen_mm3"], "cuerpos": r["cuerpos"], "medido": r["medido"],
+            "procedencia": {"modulo": "Motor/llave_reduccion.py (cáscara de ferula.disenar en planta con la holgura; "
+                                      "ranuras exactas; reducción medida contra lo tallado)", "fuente": cotas.fuente}}
+
+
+@operacion("encia_puente", "la encía artificial del puente (fijo, sobre implantes) debajo de los dientes del encerado, con las troneras llenas y la separación al reborde medida — encia_puente.disenar")
+def _encia_puente(estado, a):
+    """`malla` (el reborde), `eje` (del reborde hacia la boca), `cotas` {cubre_mm, separacion_mm, fuente}, `paso_mm`
+    (0,2). Las unidades son las del encerado de esa arcada (el montaje de la prótesis o el encerado diagnóstico). Escribe
+    la encía sola, los dientes y el puente entero con su encía en STL."""
+    import encia_puente as ep
+    from exportar_draco import codificar
+    from exportar_stl import escribir_stl
+
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada. Se carga con `abrir_malla`."]}
+    piezas = (estado.get("encerados", {}).get(nombre) or {}).get("piezas") or {}
+    if not piezas:
+        return {"aprueba": False, "avisos": ["no hay dientes en esta arcada: primero «Montar los dientes» (o el encerado)."]}
+    V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+    try:
+        eje = np.asarray(a["eje"], float)
+        c = a["cotas"]
+        cotas = ep.CotasEncia(float(c["cubre_mm"]), float(c["separacion_mm"]), str(c.get("fuente", "")))
+        r = ep.disenar(V, F, eje / np.linalg.norm(eje), piezas, cotas, paso_mm=float(a.get("paso_mm", 0.2)))
+    except KeyError as e:
+        return {"aprueba": False, "avisos": [f"faltan datos de la encía (eje y cotas): {e}"]}
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    Vt = np.vstack([np.asarray(q["V"]) for q in piezas.values()])
+    off = np.cumsum([0] + [len(q["V"]) for q in piezas.values()])[:-1]
+    Ft = np.vstack([np.asarray(q["F"]) + o for q, o in zip(piezas.values(), off)])
+    archivos = {}
+    for clave, (Vx, Fx) in {"encia": (r["vertices"], r["caras"]), "dientes": (Vt, Ft), "entera": r["entera"]}.items():
+        nom = f"encia_{clave}_{nombre}"
+        with open(os.path.join(estado["salida"], nom + ".stl"), "wb") as fh:
+            fh.write(escribir_stl(Vx, Fx, nom))
+        archivos[clave] = nom + ".stl"
+    with open(os.path.join(estado["salida"], f"encia_puente_{nombre}.drc"), "wb") as fh:
+        fh.write(codificar(r["vertices"], r["caras"], tolerancia_mm=0.01).datos)
+    m = r["medido"]
+    return {"aprueba": r["aprueba"], "avisos": r["avisos"], "archivo": f"encia_puente_{nombre}.drc", "stl": archivos,
+            "estanca": r["estanca"], "entera_estanca": r["entera_estanca"], "volumen_mm3": r["volumen_mm3"],
+            "medido": {**m, "piezas": [{"fdi": f, **x} for f, x in sorted(m["piezas"].items())]},
+            "procedencia": {"modulo": "Motor/encia_puente.py disenar (cápsulas cervicales, troneras, reborde + separación)",
+                            "fuente": cotas.fuente}}
 
 
 @operacion("guardar_caso", "escribe el documento del caso: mallas con hash y, por pieza, marco y margen — caso")

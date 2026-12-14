@@ -11,9 +11,9 @@
  *
  * La pantalla no decide nada: muestra lo que devuelve el Motor, avisos incluidos.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { VolverAlDiseno } from '../navegacion/pantallas';
-import { archivoDelMotor, pedir, subirAlMotor, type Catalogo, type Encerado, type MallaAbierta, type ModeloImprimible, type PiezaCaso } from '../../motor';
+import { archivoDelMotor, pedir, subirAlMotor, type Biblioteca, type Catalogo, type Encerado, type MallaAbierta, type Maryland, type ModeloImprimible, type PiezaCaso } from '../../motor';
 import { CasoCAD } from '../diseno/CasoCAD';
 import { LienzoCAD } from '../diseno/LienzoCAD';
 import { BotonGuia, GuiaTrabajo, useGuiaAbierta } from '../tour/GuiaTrabajo';
@@ -54,10 +54,22 @@ export function PantallaEncerado() {
 
     const piezas = useMemo(() => (catalogo ? [...catalogo.identificadas, ...catalogo.sin_identificar] : []), [catalogo]);
     const puestas = encerado?.piezas ?? [];
+    // las formas de la biblioteca (el mismo manifiesto que lee el Motor); la forma es del encerado entero
+    const [formas, setFormas] = useState<NonNullable<Biblioteca['formas']>>([]);
+    const [forma, setForma] = useState('');
+    // el puente adhesivo: el póntico es una pieza del encerado; el ala, sobre el clic en la cara lingual del vecino
+    const [my, setMy] = useState({ pontico: 0, radio: '', espesor: '', cemento: '', fuenteAla: '', area: '', fuenteCon: '' });
+    const [clicAla, setClicAla] = useState<[number, number, number] | null>(null);
+    const [marcandoAla, setMarcandoAla] = useState(false);
+    const [maryland, setMaryland] = useState<Maryland | null>(null);
+    useEffect(() => {
+        fetch('/coronas/coronas.json').then((r) => (r.ok ? r.json() : Promise.reject()))
+            .then((b: Biblioteca) => setFormas(b.formas ?? []), () => setFormas([]));
+    }, []);
     const [guia, setGuia] = useGuiaAbierta('encerado');
     const progresoGuia: ProgresoEncerado = {
         archivos: piezas.length > 0, arcada: !!arcada, antagonista: !!antagonista, piezas: puestas.length,
-        medido: !!encerado?.medidas, modelo: !!modelo, modeloAprueba: !!modelo?.aprueba,
+        medido: !!encerado?.medidas, modelo: !!modelo, modeloAprueba: !!modelo?.aprueba, maryland: !!maryland, marylandAprueba: !!maryland?.aprueba,
     };
 
     const catalogar = async (dir = carpeta) => {
@@ -105,6 +117,19 @@ export function PantallaEncerado() {
         if (r.ok) setAntagonista(r.resultado); else { setAviso([r.error]); setRutaAntagonista(''); setAntagonista(null); }
     };
 
+    const armarMaryland = async () => {
+        if (!arcada || !clicAla) return;
+        const n = (t: string) => Number(t.replace(',', '.'));
+        setOcupado('Armando el puente adhesivo: ala, conector y póntico (medio minuto)…'); setMaryland(null);
+        const r = await pedir<Maryland>('maryland', {
+            malla: arcada.malla.malla, pontico: my.pontico || puestas[0]?.fdi, clic: clicAla,
+            ala: { radio_mm: n(my.radio), espesor_mm: n(my.espesor), cemento_mm: n(my.cemento), fuente: my.fuenteAla },
+            conector: { area_mm2: n(my.area), fuente: my.fuenteCon },
+        });
+        setOcupado(null);
+        if (!r.ok) { setAviso([r.error]); return; }
+        setMaryland(r.resultado);
+    };
     const encerar = async (args: Record<string, unknown>, que: string) => {
         if (!arcada) return;
         setOcupado(que);
@@ -112,11 +137,11 @@ export function PantallaEncerado() {
         setOcupado(null);
         if (!r.ok) { setAviso([r.error]); return; }
         setAviso(r.resultado.avisos);
-        if (r.resultado.aprueba || args.accion === 'medir') setEncerado(r.resultado);
+        if (r.resultado.aprueba || args.accion === 'medir') { setEncerado(r.resultado); setForma(r.resultado.forma ?? ''); }
     };
     const colocar = (p: [number, number, number]) => {
         setColocando(false);
-        void encerar({ accion: 'colocar', fdi, punto: p },
+        void encerar({ accion: 'colocar', fdi, punto: p, ...(forma ? { forma } : {}) },
             simetria ? 'Colocando la pieza y su contralateral (la primera vez registra el espejo de la arcada: unos segundos)…' : 'Colocando la pieza…');
     };
     const d = () => Number(paso.replace(',', '.')) || 0;
@@ -166,6 +191,17 @@ export function PantallaEncerado() {
                             })}
                         </div>
                         <div className="text-muted text-[11px]">Arriba las superiores, abajo las inferiores: elegí las de la arcada que cargaste.</div>
+                        {formas.length > 1 && (
+                            <select id="encerado-forma" value={forma} onChange={(e) => setForma(e.target.value)} disabled={puestas.length > 0}
+                                    title={puestas.length ? 'La forma es del encerado entero: para cambiarla, quitá las piezas.' : 'La misma pieza con otro contorno. Al lado, el 11 de cada forma: ancho mesiodistal × alto.'}
+                                    className="w-full h-8 px-2 rounded-md border border-line bg-app disabled:opacity-60">
+                                {formas.map((f, i) => (
+                                    <option key={f.id} value={i === 0 ? '' : f.id}>
+                                        {f.nombre} · 11: {f.incisivo_11_mm.mesiodistal.toFixed(1).replace('.', ',')} × {f.incisivo_11_mm.alto.toFixed(1).replace('.', ',')} mm
+                                    </option>
+                                ))}
+                            </select>
+                        )}
                         <label className="flex items-center gap-1.5">
                             <input id="encerado-simetria" type="checkbox" checked={simetria} onChange={(e) => setSimetria(e.target.checked)} />
                             Simetría bilateral (el contralateral por el espejo de la arcada)
@@ -322,6 +358,60 @@ export function PantallaEncerado() {
                         )}
                     </div>
                 )}
+                {arcada && puestas.length > 0 && (
+                    <div id="encerado-maryland" className="p-3 rounded-xl bg-surface border border-line space-y-1.5">
+                        <div className="font-bold">6 · Puente adhesivo (Maryland)</div>
+                        <div className="text-muted">Una pieza del encerado hace de póntico y se pega con un ala a la cara lingual o palatina del vecino, sin tallarlo.</div>
+                        <div className="flex gap-1.5 items-center">
+                            <span className="text-muted flex-1">Póntico</span>
+                            <select id="maryland-pontico" value={my.pontico || puestas[0]?.fdi} onChange={(e) => { setMy((m) => ({ ...m, pontico: Number(e.target.value) })); setMaryland(null); }}
+                                    className="h-7 rounded-md bg-app border border-line px-1.5">
+                                {puestas.map((p) => <option key={p.fdi} value={p.fdi}>{p.fdi}</option>)}
+                            </select>
+                        </div>
+                        <button id="maryland-marcar" disabled={!!ocupado} onClick={() => { setMarcandoAla(!marcandoAla); setColocando(false); setPincel(null); setMarcandoLM(false); }}
+                                className={`w-full h-7 rounded-md border ${marcandoAla ? 'border-acento text-acento font-bold' : 'border-line'}`}>
+                            {marcandoAla ? 'Clic en la cara lingual del vecino…' : clicAla ? 'Ala marcada · volver a marcar' : 'Marcar dónde va el ala'}
+                        </button>
+                        {([['radio', 'Extensión del ala', 'mm desde el clic'], ['espesor', 'Espesor del ala', 'mm'], ['cemento', 'Cemento', 'mm']] as const).map(([k, et, u]) => (
+                            <div key={k} className="flex gap-1.5 items-center">
+                                <span className="text-muted flex-1">{et}</span>
+                                <input id={`maryland-${k}`} value={my[k]} onChange={(e) => { setMy((m) => ({ ...m, [k]: e.target.value })); setMaryland(null); }}
+                                       className="w-16 h-7 rounded-md bg-app border border-line px-1.5 text-right tabular-nums" />
+                                <span className="text-muted w-20">{u}</span>
+                            </div>
+                        ))}
+                        <input id="maryland-fuente-ala" value={my.fuenteAla} placeholder="Fuente del ala (material, literatura)"
+                               onChange={(e) => { setMy((m) => ({ ...m, fuenteAla: e.target.value })); setMaryland(null); }}
+                               className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
+                        <div className="flex gap-1.5 items-center">
+                            <span className="text-muted flex-1">Sección del conector</span>
+                            <input id="maryland-area" value={my.area} onChange={(e) => { setMy((m) => ({ ...m, area: e.target.value })); setMaryland(null); }}
+                                   className="w-16 h-7 rounded-md bg-app border border-line px-1.5 text-right tabular-nums" />
+                            <span className="text-muted w-20">mm²</span>
+                        </div>
+                        <input id="maryland-fuente-conector" value={my.fuenteCon} placeholder="Fuente del conector"
+                               onChange={(e) => { setMy((m) => ({ ...m, fuenteCon: e.target.value })); setMaryland(null); }}
+                               className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
+                        <button id="maryland-armar" disabled={!!ocupado || !clicAla || !my.radio || !my.espesor || !my.cemento || !my.area || !my.fuenteAla.trim() || !my.fuenteCon.trim()}
+                                onClick={() => void armarMaryland()}
+                                className="w-full h-8 rounded-md bg-acento text-white font-bold disabled:opacity-50">Armar el puente adhesivo</button>
+                        {maryland && (
+                            <div id="maryland-medidas" className="text-[12px] space-y-0.5 tabular-nums">
+                                <div className="font-semibold">{maryland.aprueba ? 'Aprueba' : 'NO aprueba'}</div>
+                                {maryland.avisos.map((t) => <div key={t} className="text-aviso">· {t}</div>)}
+                                <div>Superficie de adhesión: {maryland.medidas.area_adhesion_mm2.toFixed(1)} mm²</div>
+                                <div>Ala: {mm(maryland.medidas.espesor_ala_mm)} · cemento real {mm(maryland.medidas.cemento_minimo_mm)}</div>
+                                {maryland.medidas.conector_seccion_min_mm2 != null && (
+                                    <div>Conector: {maryland.medidas.conector_seccion_min_mm2.toFixed(1)} mm² en su parte más angosta (pedido {maryland.medidas.conector_pedido_mm2} mm²)</div>
+                                )}
+                                <div>{maryland.medidas.cerrada ? 'Cerrada' : 'NO cerrada'} · {maryland.medidas.piezas === 1 ? 'una pieza' : `${maryland.medidas.piezas} piezas`} · {maryland.medidas.volumen_mm3.toFixed(0)} mm³</div>
+                                <a id="maryland-stl" href={archivoDelMotor(maryland.stl)} download className="text-acento font-bold">Descargar STL</a>
+                                <div className="text-muted text-[11px]">Medido por Motor/maryland.py.</div>
+                            </div>
+                        )}
+                    </div>
+                )}
             </div>
 
             {guia && <GuiaTrabajo titulo="Encerado" lecciones={LECCIONES_ENCERADO} progreso={progresoGuia} sugerido={pasoEncerado(progresoGuia)}
@@ -330,8 +420,8 @@ export function PantallaEncerado() {
             <div className="flex-1 relative">
                 {arcada ? (
                     <LienzoCAD url={archivoDelMotor(arcada.malla.archivo)} antagonista={antagonista ? archivoDelMotor(antagonista.archivo) : null}
-                               pieza={encerado?.archivo ? archivoDelMotor(encerado.archivo) : null}
-                               onClic={pincel ? tocar : colocando ? colocar : marcandoLM ? (p) => { setMarcandoLM(false); void encerar({ accion: 'linea_media', punto: p }, 'Corriendo el espejo a la línea media…'); } : null} clicSoloEscaneo={!pincel} />
+                               pieza={maryland ? archivoDelMotor(maryland.archivo) : encerado?.archivo ? archivoDelMotor(encerado.archivo) : null}
+                               onClic={marcandoAla ? (p) => { setMarcandoAla(false); setClicAla(p); setMaryland(null); } : pincel ? tocar : colocando ? colocar : marcandoLM ? (p) => { setMarcandoLM(false); void encerar({ accion: 'linea_media', punto: p }, 'Corriendo el espejo a la línea media…'); } : null} clicSoloEscaneo={!pincel} />
                 ) : (
                     <CasoCAD angosta={false} carpeta={carpeta} onCarpeta={setCarpeta} catalogo={catalogo} error={errorCaso}
                              cargando={leyendo} subiendo={subiendo} abierta={null}

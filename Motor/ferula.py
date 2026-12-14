@@ -29,6 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from distancia import mas_cercano
 
 
 #: Hasta dónde, afuera del borde en planta, la férula sigue lo que no baja de su altura (el ecuador de un diente sobre un
@@ -36,6 +37,14 @@ import numpy as np
 #: que sube por encima del borde (001, arcada inferior: llegaba al límite de la grilla).
 ALCANCE_XY_MM = 3.0
 #: El borde propuesto cierra las troneras con un disco de este radio. De CONSTRUCCIÓN: el borde se confirma a mano.
+# con la sonrisa removible, los puntos del borde a menos de esto (en planta) del encerado bajan hasta su borde cervical:
+# el contorno de la franja pasa por el ecuador del encerado en planta (lo más ancho), y su borde cervical queda más
+# adentro: en la prueba analítica 1 mm (radio 4,8 contra 3,8), y con 1 mm de alcance el borde no llegaba. 1,5 mm toma
+# toda la cara y es menos que medio diente: no agarra el centro del vecino sin encerar
+ALCANCE_ENCERADO_MM = 1.5
+# y a los costados del encerado vuelve a la profundidad declarada en rampa: 2 mm de altura por mm de borde (9 mm en
+# 4,5 mm, menos que el ancho de un incisivo lateral). Es geometría del corte, no un valor clínico
+PENDIENTE_BORDE_ENCERADO = 2.0
 CIERRE_TRONERAS_MM = 2.0
 #: Para el aplanado: una punta de cúspide es lo más alto en este radio (media cúspide de un premolar). De CONSTRUCCIÓN.
 RADIO_CUSPIDE_MM = 1.5
@@ -102,6 +111,10 @@ def columnas(V: np.ndarray, F: np.ndarray, x0: np.ndarray, paso: float, nx: int,
     T, n_z = T[np.abs(n_z) > 1e-12], n_z[np.abs(n_z) > 1e-12]
     lo = np.floor((T[:, :, :2].min(1) - x0 - paso / 2) / paso).astype(int) + 1
     hi = np.floor((T[:, :, :2].max(1) - x0 - paso / 2) / paso).astype(int)
+    # sólo los triángulos que caen en la grilla, y su caja recortada a ella: el resultado es el mismo (afuera de la
+    # grilla no se guarda nada), pero un triángulo enorme ya no obliga a recorrer su caja entera
+    en = (hi[:, 0] >= 0) & (hi[:, 1] >= 0) & (lo[:, 0] < nx) & (lo[:, 1] < ny)
+    T, n_z, lo, hi = T[en], n_z[en], np.maximum(lo[en], 0), np.minimum(hi[en], [nx - 1, ny - 1])
     tam = np.maximum(hi - lo + 1, 0)
     salida = []
     for kx in range(int(tam[:, 0].max(initial=0)) + 1):
@@ -197,15 +210,21 @@ def compensar_fresa(adentro_mm: np.ndarray, radio_mm: float, paso_mm: float) -> 
 
 
 def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFerula, antagonista=None,
-            paso_mm: float = 0.2, aplanar: dict | None = None, rampa: dict | None = None, arco: dict | None = None) -> dict:
+            paso_mm: float = 0.2, aplanar: dict | None = None, rampa: dict | None = None, arco: dict | None = None,
+            exterior: list | None = None, solo_en_planta: bool = False) -> dict:
     """La férula sobre la arcada `V, F` (escaneo abierto), con el eje de inserción `eje` (de los dientes hacia la
     férula), el `borde` (puntos, ≥ 3, en orden) y las `cotas`. `antagonista`: (V, F) de la arcada de enfrente, en la
     posición del escaneo. `aplanar`: {"puntos": [p1, p2], "hacia": v} aplana la cara de arriba del lado de la recta p1-p2
     hacia donde apunta `v` (el posterior): la sube hasta un plano perpendicular al eje a la altura de su punto más alto
     (rellena, nunca adelgaza). `arco`: {"montaje" (de `articulador.montaje`), "en": «maxilar»|«mandibula»,
     "apertura_incisal_mm" (opcional)}: el antagonista se cierra GIRANDO sobre el eje de los cóndilos en vez de bajar
-    recto —hasta que la férula entra `impronta_mm` en él, o hasta la apertura incisal pedida—. Devuelve la malla, lo
-    medido y los avisos."""
+    recto —hasta que la férula entra `impronta_mm` en él, o hasta la apertura incisal pedida—. `exterior`: lista de
+    sólidos cerrados (V, F) —las piezas del encerado— que pasan a ser la cara de afuera donde dejan más que el espesor:
+    la SONRISA REMOVIBLE (cáscara estética que entra a presión). Se suman a la cáscara de espesor mínimo antes de los
+    cortes (base, borde y huella), así que nunca la adelgazan ni entran al diente. `solo_en_planta`: el borde es un
+    contorno en planta (el conector o la silla de un esquelético, dibujados sobre la mucosa) y no una línea de altura
+    sobre los dientes: la cáscara queda adentro del polígono, sin el corte por la altura del borde ni lo que sobresale de
+    él. Devuelve la malla, lo medido y los avisos."""
     from scipy import ndimage
     from scipy.spatial import cKDTree
     from skimage.measure import marching_cubes
@@ -230,7 +249,12 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
     if not en_xy.any():
         raise ValueError("el borde no cae sobre la arcada.")
     z_lo = float(Bd[:, 2].min()) - cotas.espesor_periferico_mm - 1.0
+    if solo_en_planta:                        # la mucosa adentro del contorno puede quedar más abajo que él
+        z_lo = min(z_lo, float(Vl[en_xy, 2].min()) - cotas.espesor_periferico_mm - 1.0)
     z_hi = float(Vl[en_xy, 2].max()) + cotas.espesor_oclusal_mm + cotas.separador_mm + max(cotas.impronta_mm, 0) + 1.0
+    ext_l = [(np.asarray(Ve, float) @ R.T, np.asarray(Fe, np.int64)) for Ve, Fe in (exterior or [])]
+    if ext_l:                                 # un encerado que alarga el borde incisal sube por encima de los dientes
+        z_hi = max(z_hi, max(float(v[:, 2].max()) for v, _ in ext_l) + 1.0)
     if rampa is not None:                     # lo que sube la rampa tiene que caber en la grilla
         _pr = np.asarray(rampa.get("puntos", [[0, 0, 0], [0, 0, 0]]), float).reshape(2, 3)
         z_hi += np.tan(np.radians(min(float(rampa.get("angulo_grados") or 0), 60.0))) * float(np.linalg.norm(_pr[1] - _pr[0]))
@@ -286,11 +310,17 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
     d_b = np.where(arriba, np.minimum(d_b, dz), np.where(np.isfinite(dz), np.maximum(d_b, dz), d_b))
     # y en una banda angosta afuera, la distancia EXACTA al escaneo donde el escaneo es la superficie bloqueada (si el
     # escaneo queda más lejos que el bloqueo, hay una retención bloqueada en el medio y manda el bloqueo)
-    banda = (d_b > 0) & (d_b < cotas.separador_mm + 1.5 * paso_mm)
+    # sin fresa, sólo importa cerca del intradós (d_b = separador): más adentro el vóxel queda adentro con o sin la
+    # corrección, y los campos que usan `separador − d_b` lejos de ahí no cambian de signo. Con un separador de 1 mm la
+    # banda entera son decenas de miles de puntos (minutos); ésta, la tercera parte
+    piso = 0.0 if cotas.fresa_mm > 0 else max(0.0, cotas.separador_mm - 1.5 * paso_mm)
+    banda = (d_b > piso) & (d_b < cotas.separador_mm + 1.5 * paso_mm)
     if banda.any():
         idx = np.nonzero(banda)
         P = x0 + (np.c_[idx] + 0.5) * paso_mm
-        d_m = trimesh.proximity.closest_point(trimesh.Trimesh(Vl, F, process=False), P)[1]
+        # exacta hasta el borde de la banda (más allá no se usa): 4 veces más rápida que contra los triángulos de los 48
+        # vértices más cercanos, que además podía dar de más (14/12, base de prótesis: 7,3 → 1,8 s, mismas distancias)
+        d_m = mas_cercano((Vl, F), P, hasta=cotas.separador_mm + 2 * paso_mm)[1]
         usar = d_m < d_b[idx] + paso_mm / 2
         d_b[tuple(i[usar] for i in idx)] = d_m[usar]
     S = d_b <= cotas.separador_mm
@@ -304,7 +334,14 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
     gx = x0[0] + (np.arange(dims[0]) + 0.5) * paso_mm
     gy = x0[1] + (np.arange(dims[1]) + 0.5) * paso_mm
     GX, GY = np.meshgrid(gx, gy, indexing="ij")
-    z_b = Bd[cKDTree(Bd[:, :2]).query(np.c_[GX.ravel(), GY.ravel()])[1], 2].reshape(dims[:2])
+    # cada 0,05 mm para la altura: cada columna toma la del punto más cercano, y entre dos puntos la frontera es radial,
+    # paralela a las paredes entre dientes; con 0,25 mm un borde que baja rápido (el de la sonrisa removible, 9 mm en
+    # pocos mm) dejaba escalones que cortaban esas paredes a lo largo (002: aletas de 0,10 mm entre el 11 y el 21)
+    Bz = np.vstack([Bl[i] + seg[i] * t[:, None] for i in range(len(Bl))
+                    for t in [np.linspace(0, 1, max(2, int(np.linalg.norm(seg[i, :2]) / 0.05) + 1), endpoint=False)]])
+    z_b = Bz[cKDTree(Bz[:, :2]).query(np.c_[GX.ravel(), GY.ravel()])[1], 2].reshape(dims[:2])
+    if solo_en_planta:                        # sin corte por la altura del borde: delimita el polígono
+        z_b = np.full(dims[:2], z_lo - 1.0)
     gz = z_lo + (np.arange(dims[2]) + 0.5) * paso_mm
     # el campo con signo (negativo adentro): afuera de la base, adentro de la cara externa, arriba del borde
     # la cara externa sale de la distancia al bloqueado BINARIO, que pierde hasta medio vóxel contra la base: medido en
@@ -344,9 +381,38 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
     lejos_poli = ndimage.distance_transform_edt(~dentro, sampling=paso_mm)
     altas = (z_top >= z_b) & (lejos_poli <= ALCANCE_XY_MM)
     et, _ = ndimage.label(altas | dentro)
-    huella = np.isin(et, np.unique(et[dentro & (et > 0)]))
+    huella = dentro if solo_en_planta else np.isin(et, np.unique(et[dentro & (et > 0)]))
     afuera_xy = ndimage.distance_transform_edt(~huella, sampling=paso_mm) - (cotas.separador_mm + cotas.espesor_periferico_mm + paso_mm)
     campo = np.maximum(campo, afuera_xy[:, :, None].astype(campo.dtype))
+    # 5a. EL ENCERADO POR FUERA (sonrisa removible): el sólido del encerado se suma a la cáscara de espesor mínimo,
+    # recortado igual (afuera de la base, arriba del borde, en planta adentro de la huella más lo que el encerado se
+    # sale de ella por vestibular). El campo del encerado es la distancia con signo binaria corregida, en una banda
+    # angosta, por la EXACTA a su superficie: así la cara de afuera copia el encerado por debajo del vóxel
+    d_w = None
+    if ext_l:
+        W = np.zeros(dims, bool)
+        for Ve, Fe in ext_l:
+            jx, jy, zw, sw = columnas(Ve, Fe, x0[:2], paso_mm, dims[0], dims[1])
+            if len(zw):
+                W |= ocupacion(jx, jy, zw, sw, z_lo, paso_mm, dims)
+        if not (W & (gz[None, None, :] >= z_b[:, :, None])).any():
+            raise ValueError("el encerado no cae sobre la arcada, arriba del borde: revisar que sea el de esta arcada.")
+        d_w = con_signo(W, paso_mm)
+        banda = np.abs(d_w) < 2 * paso_mm
+        idx = np.nonzero(banda)
+        sup_w = trimesh.util.concatenate([trimesh.Trimesh(v, f, process=False) for v, f in ext_l])
+        # contra la misma superficie con los triángulos partidos a 2 mm: la encía de la prótesis son cápsulas convexas de
+        # triángulos largos, que entran todos en la bola de cada punto (14/12: 117 000 puntos, 8,0 → 3,1 s, mismas
+        # distancias a 1e-14). `sup_w` sigue entera abajo, donde se usan sus índices de triángulo
+        fina = trimesh.remesh.subdivide_to_size(sup_w.vertices, sup_w.faces, max_edge=2.0)
+        dd = mas_cercano(fina, x0 + (np.c_[idx] + 0.5) * paso_mm)[1]
+        d_w[idx] = np.where(W[idx], -dd, dd)
+        huella_w = huella | W.any(2)
+        afuera_w = ndimage.distance_transform_edt(~huella_w, sampling=paso_mm) - (cotas.separador_mm + paso_mm)
+        campo_w = np.maximum.reduce([d_w, cotas.separador_mm - d_b,
+                                     np.broadcast_to(z_b[:, :, None] - gz[None, None, :], campo.shape),
+                                     np.broadcast_to(afuera_w[:, :, None], campo.shape)])
+        campo = np.minimum(campo, campo_w.astype(campo.dtype))
     if cotas.suavizado_superior_mm > 0:
         # cierre de la férula: rellena los valles de la cara de arriba donde no entra la bola. Es binario (medio vóxel
         # de error), así que se corre un vóxel hacia adentro: sólo cuenta lo que rellena más que eso. Y después se
@@ -627,6 +693,15 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
     t_corte = np.minimum(t_xy, np.abs(Vm[:, 2] - ndimage.map_coordinates(z_b, q[:2], order=1)))
     es_base = (t_base < t_ext) & (t_base < t_corte) & lejos_borde
     es_ext = (t_ext <= t_base) & (t_ext < t_corte) & lejos_borde
+    es_w = np.zeros(len(Vm), bool)
+    if d_w is not None:                       # la cara que copia el encerado: ni base ni la cáscara mínima
+        t_w = np.abs(ndimage.map_coordinates(d_w, q, order=1))
+        # y lejos de la base: donde una pieza del encerado se mete en el diente, su superficie cruza la base y los
+        # vértices de la base quedaban contados como «copia el encerado» (en 002, un espesor de 0,06 que no existe:
+        # la cáscara mínima está siempre, así que la cara del encerado queda al menos a la pared de la base)
+        es_w = (t_w < np.minimum(t_base, t_ext)) & (t_w < t_corte) & lejos_borde & (t_base > pared / 2)
+        es_ext &= ~es_w
+        es_base &= ~es_w
     if antagonista is not None and imprimir is not None:
         t_ant = np.abs(Vm[:, 2] - imprimir[pos[:, 0], pos[:, 1]])
         es_ext |= (t_ant < np.minimum(t_base, t_ext)) & lejos_borde
@@ -648,7 +723,7 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
         for _ in range(2):                 # en un rincón el más cercano puede pasar a ser otra cara: una vuelta más
             if not len(cand):
                 break
-            cp, dist, _tri = trimesh.proximity.closest_point(escaneo, Vm[cand])
+            cp, dist, _tri = mas_cercano(escaneo, Vm[cand])
             dentro = M[tuple(np.clip(((Vm[cand] - x0) / paso_mm).astype(int), 0, np.array(dims) - 1).T)] & (dist > paso_mm / 2)
             corto = (dist < cotas.separador_mm - 0.005) & ~dentro & (dist > 1e-9)
             if min_antes is None:
@@ -681,7 +756,7 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
     sep = None
     ib = muestra(np.nonzero(es_base)[0])
     if len(ib):
-        d_sep = trimesh.proximity.closest_point(escaneo, Vm[ib])[1]
+        d_sep = mas_cercano(escaneo, Vm[ib])[1]
         # solo donde la base apoya (sobre los dientes, no donde bloqueó una retención)
         apoya = d_sep < cotas.separador_mm + 2 * paso_mm
         # adentro del diente de verdad: en un vóxel lleno Y a más de medio vóxel de la superficie (más cerca es la
@@ -694,11 +769,11 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
         if adentro.any():
             avisos.append(f"{int(adentro.sum())} puntos de la base quedan adentro del diente: la férula no asienta.")
     esp_min, bajo, esp_med = None, 0, None
-    ie = muestra(np.nonzero(es_ext)[0])
+    ie = muestra(np.nonzero(es_ext | es_w)[0])
     caras_base = np.nonzero(es_base[m.faces].all(1))[0]
     if len(ie) and len(caras_base):
         base = trimesh.Trimesh(Vm, m.faces[caras_base], process=False)
-        esp = trimesh.proximity.closest_point(base, Vm[ie])[1]
+        esp = mas_cercano(base, Vm[ie])[1]
         esp_min, esp_med = float(esp.min()), float(np.median(esp))
         # normales de nuevo desde el orden de las caras (las de `m` quedan cacheadas de antes de invertir)
         arriba_n = trimesh.Trimesh(Vm, m.faces, process=False).vertex_normals[ie, 2] > 0.9
@@ -707,8 +782,38 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
         bajo = int((esp < cotas.espesor_minimo_mm - 0.02).sum())
     if bajo:
         avisos.append(f"el espesor de la férula baja a {esp_min:.2f} mm en {bajo} puntos (de {len(ie)} medidos), por debajo "
-                      f"del mínimo del material ({cotas.espesor_minimo_mm} mm): se rompe ahí (la impronta del antagonista es "
-                      f"lo que más adelgaza).")
+                      f"del mínimo del material ({cotas.espesor_minimo_mm} mm): se rompe ahí "
+                      + ("(con el encerado por fuera: si es en su borde cervical, que termina en filo, la cáscara termina igual "
+                         "de fina ahí)." if ext_l else "(la impronta del antagonista es lo que más adelgaza)."))
+    enc = None
+    if d_w is not None:
+        # cuánto copia el encerado la cara de afuera (donde manda él) y cuánto lo pasa la cáscara mínima (donde el
+        # encerado deja menos que el espesor): la distancia exacta a la superficie del encerado
+        iw = muestra(np.nonzero(es_w)[0])
+        copia = mas_cercano(sup_w, Vm[iw])[1] if len(iw) else np.zeros(0)
+        en_w = W.any(2)[pos[:, 0], pos[:, 1]]
+        ix_s = muestra(np.nonzero(es_ext & en_w)[0])
+        pasa = np.zeros(0)
+        if len(ix_s):
+            cp_s, d_s, tri_s = mas_cercano(sup_w, Vm[ix_s])
+            afuera_s = ((Vm[ix_s] - cp_s) * sup_w.face_normals[tri_s]).sum(1) > 0
+            # sólo donde el encerado AGREGA sobre el diente (su punto más cercano está afuera del escaneo): por palatino
+            # la pieza de biblioteca queda adentro del diente y la cáscara lo cubre igual; eso no es pasar el encerado
+            # (en 002 daba 2,5 mm por el paladar)
+            k_cp = np.clip(((cp_s - x0) / paso_mm).astype(int), 0, np.array(dims) - 1)
+            agrega = ~M[tuple(k_cp.T)]
+            pasa = d_s[afuera_s & agrega]
+        enc = {"piezas": len(ext_l), "copia_p95_mm": round(float(np.percentile(copia, 95)), 4) if len(copia) else None,
+               "copia_max_mm": round(float(copia.max()), 4) if len(copia) else None,
+               "sobresale_max_mm": round(float(pasa.max()), 3) if len(pasa) else 0.0,
+               "sobresale_mediana_mm": round(float(np.median(pasa)), 3) if len(pasa) else 0.0}
+        if not len(copia):
+            avisos.append("el encerado no pasa en ningún lado del espesor mínimo: la cáscara sale como una férula, sin su "
+                          "forma (el encerado es más fino que el separador más el espesor).")
+        elif len(pasa) and pasa.max() > 2 * paso_mm:
+            avisos.append(f"donde el encerado deja menos que el separador más el espesor mínimo, la cáscara lo pasa hasta "
+                          f"{pasa.max():.2f} mm (sobre todo en las retenciones bloqueadas, cerca del borde): ahí se ve más "
+                          f"gruesa que el encerado.")
     if not m.is_watertight:
         avisos.append("la férula NO es estanca: no se puede fabricar.")
     if sueltas:
@@ -726,6 +831,7 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
         "vertices": Vw, "caras": np.asarray(m.faces),
         "estanca": bool(m.is_watertight),
         "volumen_mm3": float(m.volume) if m.is_watertight else None,
+        "sueltas_area_mm2": [round(float(p.area), 2) for p in sueltas],
         "paso_mm": paso_mm,
         "retencion": {"retentivo_antes_mm3": float(ret_antes.sum() * area_col * paso_mm),
                       "entra_mm": entra, "permitida_mm": cotas.retencion_mm},
@@ -738,18 +844,26 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
         "antagonista": None if apertura is None else {"apertura_mm": apertura, "impronta_mm": cotas.impronta_mm,
                                                       "modo": "arco" if arco_info else "vertical", "arco": arco_info},
         "fresa": fresa,
+        "encerado": enc,
         "fuente": cotas.fuente,
     }
 
 
 def borde_propuesto(V: np.ndarray, F: np.ndarray, eje, profundidad_mm: float, paso_mm: float = 0.3,
-                    radio_cuspides_mm: float = 4.0) -> dict:
+                    radio_cuspides_mm: float = 4.0, encerado: list | None = None) -> dict:
     """Una PROPUESTA de borde, para confirmar: la franja de los dientes desde las cúspides hasta `profundidad_mm` más
     abajo (la declara el profesional), siguiendo la curva de la arcada. Sin segmentación: la envolvente de las cúspides
     es el máximo de la altura en `radio_cuspides_mm` alrededor (un diente entero), suavizado; la franja es lo que queda
     a menos de `profundidad_mm` de ella, la componente más grande, y el borde es su contorno (a la altura de la
-    envolvente menos la profundidad). Lo que no es diente (paladar, encía) queda más abajo y afuera."""
+    envolvente menos la profundidad). Lo que no es diente (paladar, encía) queda más abajo y afuera.
+
+    `encerado` (las mallas de las piezas, vértices en el marco del escaneo): la SONRISA REMOVIBLE. Una profundidad pareja
+    bajo las cúspides no sigue la encía: en el caso 002, con 8 mm la cáscara copiaba la mitad del 11 encerado, y el resto
+    quedaba arriba del borde, cortado. Con el encerado, su huella en planta se suma a la franja y, a menos de
+    `ALCANCE_ENCERADO_MM` de él (en planta), el borde baja hasta su punto más bajo (su borde cervical); lejos de él sigue
+    la profundidad declarada."""
     from scipy import ndimage
+    from scipy.spatial import cKDTree
     from skimage.measure import find_contours
 
     if not 0.5 <= profundidad_mm <= 10:
@@ -774,6 +888,13 @@ def borde_propuesto(V: np.ndarray, F: np.ndarray, eje, profundidad_mm: float, pa
     rc = max(1, int(round(CIERRE_TRONERAS_MM / paso_mm)))
     disco_c = np.hypot(*np.mgrid[-rc:rc + 1, -rc:rc + 1]) <= rc
     franja = hay & ndimage.binary_closing(np.pad(franja, rc), structure=disco_c)[rc:-rc, rc:-rc]
+    Wl = None
+    if encerado:
+        Wl = np.vstack([np.asarray(v, float) @ R.T for v in encerado])
+        iw = np.clip(((Wl[:, :2] - lo) / paso_mm).astype(int), 0, n - 1)
+        hw = np.zeros(n, bool)
+        hw[iw[:, 0], iw[:, 1]] = True
+        franja |= ndimage.binary_closing(np.pad(hw, 2), iterations=2)[2:-2, 2:-2]
     et, k = ndimage.label(franja)
     if not k:
         raise ValueError("no apareció una franja de dientes con esa profundidad.")
@@ -788,9 +909,20 @@ def borde_propuesto(V: np.ndarray, F: np.ndarray, eje, profundidad_mm: float, pa
     xy = np.c_[np.interp(t, largo, xy[:, 0]), np.interp(t, largo, xy[:, 1])]
     ii = np.clip(((xy - lo) / paso_mm).astype(int), 0, n - 1)
     zb = env[ii[:, 0], ii[:, 1]] - profundidad_mm
+    bajo = 0
+    if Wl is not None:
+        cerca = cKDTree(Wl[:, :2]).query_ball_point(xy, r=ALCANCE_ENCERADO_MM)
+        zl = np.array([Wl[js, 2].min() if js else np.inf for js in cerca])
+        bajo = int((zl < zb).sum())
+        if bajo:
+            # en rampa, no en escalón: a cada lado sube con pendiente PENDIENTE_BORDE_ENCERADO (la menor de las alturas
+            # bajadas más la pendiente por la distancia a lo largo del borde, que es cerrado)
+            ab = np.abs(t[:, None] - t[None, :])
+            ab = np.minimum(ab, t[-1] + 1.0 - ab)
+            zb = np.minimum(zb, (zl[None, :] + PENDIENTE_BORDE_ENCERADO * ab).min(1))
     pts = np.c_[xy, zb] @ R
     return {"borde": pts, "largo_mm": float(largo[-1]), "area_franja_mm2": float(franja.sum() * paso_mm ** 2),
-            "profundidad_mm": profundidad_mm}
+            "profundidad_mm": profundidad_mm, "bajados_por_el_encerado": bajo}
 
 
 def eje_de_la_arcada(V: np.ndarray, F: np.ndarray, antagonista_V: np.ndarray) -> np.ndarray:

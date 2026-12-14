@@ -13,6 +13,10 @@ import { useEffect, useState } from 'react';
 export const TRABAJOS = [
     { id: 'ferula', titulo: 'Férula', detalle: 'De la arcada escaneada a la férula estanca', icono: 'shield' },
     { id: 'barra', titulo: 'Barra sobre implantes', detalle: 'Del escaneo con los implantes a la barra', icono: 'linear_scale' },
+    { id: 'esqueletico', titulo: 'Esquelético', detalle: 'Parcial removible: apoyos, retenedores, conectores y malla', icono: 'hub' },
+    { id: 'cubeta', titulo: 'Cubeta individual', detalle: 'La cubeta de impresión con espaciador, topes, mango y perforaciones', icono: 'inventory_2' },
+    { id: 'llave', titulo: 'Llave de reducción', detalle: 'La guía impresa para tallar, con ranuras y la reducción medida', icono: 'vertical_split' },
+    { id: 'protesis', titulo: 'Prótesis total', detalle: 'Dientes sobre el reborde desdentado y la base con su encía', icono: 'sentiment_satisfied' },
     { id: 'encerado', titulo: 'Encerado diagnóstico', detalle: 'Dientes de biblioteca sobre la arcada', icono: 'auto_fix_high' },
     { id: 'disco', titulo: 'Disco de fresado', detalle: 'Los casos enviados, acomodados en el disco', icono: 'album' },
 ] as const;
@@ -51,6 +55,10 @@ export const VolverAlDiseno: React.FC<{ actual: string }> = ({ actual }) => (
             Diseño
         </button>
         <div className="flex-1" />
+        <button onClick={() => window.dispatchEvent(new Event('dentalcore-buscar'))} title="Buscar en los menús (⌘K / Ctrl+K)"
+                className="grid place-items-center w-7 h-7 rounded-full text-muted hover:text-acento hover:bg-sky-50">
+            <span className="material-symbols-outlined text-[17px]">search</span>
+        </button>
         {TRABAJOS.filter((t) => t.id !== actual).map((t) => (
             <button key={t.id} onClick={() => irA(t.id)} title={t.titulo}
                     className="grid place-items-center w-7 h-7 rounded-full text-muted hover:text-acento hover:bg-sky-50">

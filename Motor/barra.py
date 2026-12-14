@@ -31,6 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from distancia import mas_cercano
 
 from ferula import marco
 
@@ -354,7 +355,7 @@ def disenar(V: np.ndarray, F: np.ndarray, implantes: list[dict], cotas: CotasBar
         muestra = np.nonzero(abajo)[0]
         if len(muestra) > 6000:
             muestra = muestra[np.linspace(0, len(muestra) - 1, 6000).astype(int)]
-        _, dist, _ = trimesh.proximity.closest_point(encia, Vm[muestra])
+        _, dist, _ = mas_cercano(encia, Vm[muestra])
         sep_min = float(dist.min())
     else:
         sep_min = None
@@ -507,7 +508,7 @@ def _secundaria(campo, lo, paso, C, base, zc, b, a, P, rp, barra, hol, esp, fuen
     Vs = np.asarray(m.vertices)
     # la holgura real: de los vértices de la secundaria a la barra
     mu = np.arange(len(Vs)) if len(Vs) <= 8000 else np.linspace(0, len(Vs) - 1, 8000).astype(int)
-    _, dist, _ = trimesh.proximity.closest_point(barra, Vs[mu])
+    _, dist, _ = mas_cercano(barra, Vs[mu])
     hol_min = float(dist.min())
     # que salga hacia arriba: ningún vértice de la secundaria con barra encima (en su columna)
     Vb = np.asarray(barra.vertices)

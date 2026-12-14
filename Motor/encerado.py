@@ -124,7 +124,7 @@ def colocar(fdi: int, punto, normal_clic, geo: dict, biblioteca: str | None = No
     d = p - W.mean(0)
     W = W + (d - float(d @ z) * z)                              # centrada en el clic, de costado
     W = W + (float(p @ z) - float((W @ z).max())) * z           # la punta a la altura del clic
-    return {"V": W, "F": np.asarray(F), "marco": P, "origen": "biblioteca",
+    return {"V": W, "F": np.asarray(F), "marco": P, "origen": "biblioteca", "biblioteca": carpeta,
             "procedencia": {"metodo": "biblioteca en el clic", "fdi": int(fdi), "escala": 1.0,
                             "oclusal": "normal de la arcada con el signo de la superficie del clic",
                             "vestibular": "contorno de la arcada frente al clic"}}
@@ -135,7 +135,7 @@ def espejar(pieza: dict, S: np.ndarray, fdi_origen: int) -> dict:
     V = _transformar(S, pieza["V"])
     F = np.asarray(pieza["F"])[:, ::-1].copy()
     P = S[:3, :3] @ pieza["marco"]                              # el mesial reflejado ya apunta a mesial del otro lado
-    out = {"V": V, "F": F, "marco": P, "origen": f"espejo de {fdi_origen}",
+    out = {"V": V, "F": F, "marco": P, "origen": f"espejo de {fdi_origen}", "biblioteca": pieza.get("biblioteca"),
            "procedencia": {"metodo": "espejo registrado de la arcada (caso.espejo_de_arcada)", "de": int(fdi_origen)}}
     if "afin" in pieza:                                         # esculpida: el espejo lleva el mismo esculpido
         out["afin"], out["esculpida"] = S @ pieza["afin"], True
@@ -218,7 +218,7 @@ def esculpir(pieza: dict, fdi: int, punto, modo: str, radio_mm: float, fuerza_mm
     if not m.any():
         return 0
     if "afin" not in pieza:                      # la afín de antes del primer toque: desde acá se guarda el esculpido
-        T, res = afin_de_biblioteca(pieza, fdi)
+        T, res = afin_de_biblioteca(pieza, fdi, pieza.get("biblioteca"))
         if res > RESIDUO_MAX_MM:
             raise ValueError(f"la pieza {fdi} no es una afín de su biblioteca ({res:.1e} mm): no se puede seguir su esculpido.")
         pieza["afin"] = T
@@ -350,7 +350,7 @@ def restaurar(doc: dict, biblioteca: str | None = None) -> dict:
         esc = q.get("esculpido")
         if esc:
             V_l[np.asarray(esc["indices"], int)] += np.asarray(esc["desplazamiento_mm"], float)
-        p = {"V": _transformar(T, V_l), "F": F, "marco": np.asarray(q["marco"], float),
+        p = {"V": _transformar(T, V_l), "F": F, "marco": np.asarray(q["marco"], float), "biblioteca": biblioteca,
              "origen": q["origen"], "procedencia": {"metodo": "abierto de un documento de encerado",
                                                     "de": int(q.get("biblioteca_fdi", q["fdi"]))}}
         if esc:

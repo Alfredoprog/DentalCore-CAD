@@ -100,6 +100,68 @@ class Base:
                     "filtra y deforma la pieza, y en pantalla se ve idéntico a uno bueno.")
 
 
+#: hasta dónde se busca la pared alrededor de un alojamiento: más lejos que esto, la pared sobra
+PARED_ANALOGO_BUSCA_MM = 8.0
+
+
+@dataclass
+class Analogo:
+    """El alojamiento del ANÁLOGO DE IMPLANTE en el modelo impreso: donde el implante está en la boca (la plataforma y el
+    eje del scanbody alineado), un agujero para el análogo digital del fabricante.
+
+    El análogo y su alojamiento los define el fabricante del análogo (diámetro, profundidad, holgura para la resina) y
+    se declaran con su fuente: sin ella no se agujerea. `canal_tornillo_mm` > 0 abre un canal desde el fondo del
+    alojamiento hasta la base, por donde entra el tornillo que lo fija (0 = sin canal). La traba antirrotacional del
+    análogo no se dibuja todavía: necesita la forma del fabricante (deuda)."""
+    plataforma: tuple
+    eje: tuple                     #: hacia la prótesis (el del scanbody)
+    diametro_mm: float
+    profundidad_mm: float
+    holgura_mm: float
+    fuente: str
+    canal_tornillo_mm: float = 0.0
+
+    def verificar(self) -> None:
+        f = str(self.fuente).strip().lower()
+        if not f or "supuest" in f:
+            raise ValueError("el alojamiento del análogo va con su fuente (el fabricante del análogo): sin ella no se "
+                             "agujerea el modelo.")
+        if not (1.0 <= self.diametro_mm <= 8.0):
+            raise ValueError(f"diámetro del análogo de {self.diametro_mm} mm: fuera de rango (1 a 8 mm).")
+        if not (2.0 <= self.profundidad_mm <= 25.0):
+            raise ValueError(f"profundidad del alojamiento de {self.profundidad_mm} mm: fuera de rango (2 a 25 mm).")
+        if not (0.0 <= self.holgura_mm <= 0.5):
+            raise ValueError(f"holgura de {self.holgura_mm} mm: fuera de rango (0 a 0,5 mm).")
+        if self.canal_tornillo_mm and not (0.5 <= self.canal_tornillo_mm <= self.diametro_mm):
+            raise ValueError(f"canal del tornillo de {self.canal_tornillo_mm} mm: entre 0,5 mm y el diámetro del análogo.")
+
+
+@dataclass
+class MascaraEncia:
+    """LA MÁSCARA DE ENCÍA: alrededor de cada implante, la encía del modelo sale como pieza aparte (se imprime en material
+    blando y se saca para ver el perfil de emergencia y el asiento del pilar sobre el análogo).
+
+    Es lo que el modelo tiene dentro de `radio_mm` del eje del implante y por encima de `profundidad_mm` bajo la
+    plataforma (sin el alojamiento del análogo). El modelo queda con ese bolsillo agrandado `holgura_mm` para que la
+    máscara entre y salga. Radio, profundidad y holgura los declara el técnico con su fuente (el material blando y la
+    impresora): sin ella no se corta."""
+    radio_mm: float
+    profundidad_mm: float
+    holgura_mm: float
+    fuente: str
+
+    def verificar(self) -> None:
+        f = str(self.fuente).strip().lower()
+        if not f or "supuest" in f:
+            raise ValueError("la máscara de encía va con su fuente (material e impresora): sin ella no se corta.")
+        if not (2.0 <= self.radio_mm <= 10.0):
+            raise ValueError(f"radio de la máscara de {self.radio_mm} mm: fuera de rango (2 a 10 mm).")
+        if not (0.5 <= self.profundidad_mm <= 8.0):
+            raise ValueError(f"profundidad de la máscara de {self.profundidad_mm} mm: fuera de rango (0,5 a 8 mm).")
+        if not (0.0 <= self.holgura_mm <= 0.5):
+            raise ValueError(f"holgura de la máscara de {self.holgura_mm} mm: fuera de rango (0 a 0,5 mm).")
+
+
 def _borde(vertices: np.ndarray, caras: np.ndarray) -> np.ndarray:
     """Las aristas del BORDE abierto: las que pertenecen a una sola cara.
 
@@ -133,7 +195,8 @@ def _altura(ejes, u):
 
 def construir(vertices: np.ndarray, caras: np.ndarray, base: Base,
               direccion_arriba: np.ndarray, paso_mm: float = PASO_MM,
-              agregados: dict | None = None) -> dict:
+              agregados: dict | None = None, quitados: dict | None = None,
+              analogos: list | None = None, mascara: "MascaraEncia | None" = None) -> dict:
     """El escaneo cerrado contra un plano: un sólido que se puede imprimir.
 
     `direccion_arriba` es obligatoria y no se deduce. El plano de la base es perpendicular a
@@ -144,6 +207,11 @@ def construir(vertices: np.ndarray, caras: np.ndarray, base: Base,
     para imprimir la llave del mock-up). Cada una se rasteriza en la misma grilla, se rellena
     sola y se suma antes del ahuecado (las paredes del hueco se miden contra la forma final).
     Una pieza que no encierra volumen se niega: unida, dejaría una cáscara abierta pegada.
+
+    `quitados`: {nombre: (V, F)} piezas CERRADAS que se restan (el scanbody alineado: en el escaneo sale de la encía y
+    en el modelo va el análogo). `analogos`: lista de `Analogo`, el alojamiento de cada uno, restado después.
+    `mascara`: con análogos, la encía alrededor de cada uno sale como pieza aparte (`MascaraEncia`); vuelve en
+    `"mascara"` (un `Solido`) y el modelo queda con el bolsillo.
     """
     from scipy import ndimage
 
@@ -234,7 +302,12 @@ def construir(vertices: np.ndarray, caras: np.ndarray, base: Base,
     Fc = np.concatenate(caps_f)
 
     agregados = agregados or {}
-    todo = np.concatenate([V, Vc] + [np.asarray(x[0], float) for x in agregados.values()])
+    quitados = quitados or {}
+    analogos = analogos or []
+    for an in analogos:
+        an.verificar()
+    todo = np.concatenate([V, Vc] + [np.asarray(x[0], float) for x in agregados.values()]
+                          + [np.asarray(x[0], float) for x in quitados.values()])
     lo = todo.min(0) - BORDE_VOX * paso
     hi = todo.max(0) + BORDE_VOX * paso
     dims = tuple(int(x) for x in np.ceil((hi - lo) / paso).astype(int) + 1)
@@ -288,8 +361,101 @@ def construir(vertices: np.ndarray, caras: np.ndarray, base: Base,
         sumado[str(k)] = round(float(nuevo.sum()) * paso ** 3, 2)
         lleno |= llena & (altura >= np.float32(h_base))
 
+    restado = {}
+    abierto = np.zeros(dims, bool)      # lo que se sacó a propósito: no es «afuera» para medir la pared del análogo
+    for k, (Vq, Fq) in quitados.items():
+        gq = np.zeros(dims, bool)
+        rasterizar(np.asarray(Vq, float), np.asarray(Fq), lo, paso, salida=gq)
+        llena = ndimage.binary_fill_holes(gq)
+        if llena.sum() <= gq.sum() * 1.05:
+            raise ValueError(f"la pieza {k} no encierra volumen: no se puede restar del modelo. Tiene que ser estanca.")
+        # crecida un vóxel: la superficie escaneada de la pieza cae hasta un vóxel afuera de la pieza rellena (12/12:
+        # sin esto, del scanbody quedaban 70 astillas sueltas pegadas al modelo, de hasta 9,6 mm)
+        # (con los 26 vecinos: con los 6 de las caras quedaba un vóxel suelto en la esquina del borde de arriba)
+        llena = ndimage.binary_dilation(llena, structure=np.ones((3, 3, 3), bool))
+        restado[str(k)] = round(float((llena & lleno).sum()) * paso ** 3, 2)
+        lleno &= ~llena
+        abierto |= llena
+
+    # LOS ANÁLOGOS: por cada uno, el cilindro del alojamiento a lo largo de su eje, de la plataforma hacia abajo, más el
+    # canal del tornillo hasta la base. Se mide sobre la grilla lo que quedó: el diámetro y la profundidad del agujero,
+    # y la pared más fina alrededor (si el implante está cerca del borde del modelo, el alojamiento se rompe)
+    medidos_an = []
+    if mascara is not None:
+        if not analogos:
+            raise ValueError("la máscara de encía va alrededor de los análogos: sin análogos no hay dónde cortarla.")
+        mascara.verificar()
+    zona_masc = np.zeros(dims, bool) if mascara is not None else None
+    zona_hueco = np.zeros(dims, bool) if mascara is not None else None
+    if analogos:
+        X = [ejes[0][:, None, None].astype(np.float32), ejes[1][None, :, None].astype(np.float32),
+             ejes[2][None, None, :].astype(np.float32)]
+        for an in analogos:
+            o, e = np.asarray(an.plataforma, float), np.asarray(an.eje, float)
+            e = e / np.linalg.norm(e)
+            sa = (X[0] - o[0]) * e[0] + (X[1] - o[1]) * e[1] + (X[2] - o[2]) * e[2]
+            r2 = sum((X[i] - o[i] - sa * e[i]) ** 2 for i in range(3))
+            radio = an.diametro_mm / 2 + an.holgura_mm
+            aloj = (sa <= paso) & (sa >= -an.profundidad_mm) & (r2 <= radio ** 2)
+            canal = np.zeros_like(aloj)
+            if an.canal_tornillo_mm:
+                canal = (sa < -an.profundidad_mm + paso) & (r2 <= (an.canal_tornillo_mm / 2) ** 2)
+            if mascara is not None:
+                # la encía alrededor: dentro del radio y por encima de la profundidad; el hueco, lo mismo agrandado
+                zona_masc |= (r2 <= mascara.radio_mm ** 2) & (sa >= -mascara.profundidad_mm) & ~aloj
+                rh = mascara.radio_mm + mascara.holgura_mm
+                zona_hueco |= (r2 <= rh ** 2) & (sa >= -mascara.profundidad_mm - mascara.holgura_mm)
+            antes = lleno.copy()
+            lleno &= ~(aloj | canal)
+            hecho = antes & aloj
+            # la pared: del borde del alojamiento al exterior del modelo (lo que no es modelo ni el agujero), en una caja
+            # alrededor del alojamiento (la transformada de distancia sobre el modelo entero son cientos de MB)
+            pared = None
+            if aloj.any():
+                k = int(np.ceil(PARED_ANALOGO_BUSCA_MM / paso))
+                ix = [np.nonzero(aloj.any(axis=tuple(j for j in range(3) if j != i)))[0] for i in range(3)]
+                cj = tuple(slice(max(0, w.min() - k), min(dims[i], w.max() + k + 1)) for i, w in enumerate(ix))
+                Lc, Ac, Cc, Sc = lleno[cj], aloj[cj], canal[cj], np.broadcast_to(sa, dims)[cj]
+                Oc = abierto[cj]
+                borde_aloj = ndimage.binary_dilation(Ac, iterations=1) & Lc & (Sc >= -an.profundidad_mm) & (Sc <= -paso)
+                # (el aire por encima de la plataforma no cuenta: el alojamiento se abre ahí a propósito; tampoco el hueco
+                # del scanbody, que crecido un vóxel baja hasta 0,15 mm de la plataforma: medida contra él, la «pared»
+                # daba 0,15 en los tres análogos del video)
+                exterior = ~Lc & ~Ac & ~Cc & ~Oc & (Sc < -paso)
+                if borde_aloj.any() and exterior.any():
+                    d_ext = ndimage.distance_transform_edt(~exterior, sampling=(paso,) * 3)
+                    pared = float(d_ext[borde_aloj].min())
+            # lo MEDIDO sobre lo que se sacó: la profundidad desde la plataforma, y el diámetro por el área de la sección
+            # (volumen del tramo / su largo: el punto más lejano lo exagera en medio vóxel)
+            prof_med = float(-sa[hecho].min() + paso / 2) if hecho.any() else None
+            tramo = hecho & (sa <= -paso) & (sa >= -an.profundidad_mm + paso)
+            largo = an.profundidad_mm - 2 * paso
+            diam_med = float(2 * np.sqrt(tramo.sum() * paso ** 3 / largo / np.pi)) if tramo.any() and largo > 0 else None
+            fondo_atraviesa = bool((canal & antes).any()) and bool((canal & (altura <= np.float32(h_base + paso))).any())
+            medidos_an.append({"diametro_pedido_mm": round(2 * radio, 3), "profundidad_pedida_mm": an.profundidad_mm,
+                               "diametro_mm": None if diam_med is None else round(diam_med, 3),
+                               "profundidad_mm": None if prof_med is None else round(prof_med, 3),
+                               "vol_quitado_mm3": round(float(hecho.sum()) * paso ** 3, 2),
+                               "lleno_antes_pct": round(100 * float(hecho.sum()) / max(1, int(aloj.sum())), 1),
+                               "pared_min_mm": None if pared is None else round(pared, 2),
+                               "canal_hasta_la_base": fondo_atraviesa if an.canal_tornillo_mm else None,
+                               "fuente": an.fuente})
+
+    masc_solido, masc_info = None, None
+    if mascara is not None:
+        # la máscara es el modelo dentro de la zona (encía, y lo que haya: si un diente cae adentro, sale con él y se
+        # dice); el modelo pierde la zona agrandada por la holgura, menos lo que la holgura comería del alojamiento
+        mz = lleno & zona_masc
+        lab, n = ndimage.label(mz)
+        lleno &= ~zona_hueco
+        masc_solido = Solido(grilla=mz, origen=lo, paso=paso)
+        masc_info = {"volumen_mm3": round(float(mz.sum()) * paso ** 3, 2), "piezas": int(n),
+                     "radio_mm": mascara.radio_mm, "profundidad_mm": mascara.profundidad_mm,
+                     "holgura_mm": mascara.holgura_mm, "fuente": mascara.fuente,
+                     "alto_mm": round(float((altura[mz].max() - altura[mz].min())) + paso, 2) if mz.any() else 0.0}
+
     macizo = lleno.copy()
-    info = {"alto_escaneo_mm": alto_escaneo, "altura_total_mm": base.altura_total_mm,
+    info = {"quitados_mm3": restado, "analogos": medidos_an, "mascara": masc_info,"alto_escaneo_mm": alto_escaneo, "altura_total_mm": base.altura_total_mm,
             "altura_base_mm": base.altura_total_mm - alto_escaneo,
             "paso_mm": paso, "dims": list(dims),
             "volumen_macizo_mm3": float(macizo.sum()) * paso ** 3,
@@ -305,7 +471,7 @@ def construir(vertices: np.ndarray, caras: np.ndarray, base: Base,
         info["ahorro_pct"] = round(
             100 * (1 - info["volumen_hueco_mm3"] / info["volumen_macizo_mm3"]), 1)
 
-    return {"solido": Solido(grilla=lleno, origen=lo, paso=paso, procedencia=info),
+    return {"solido": Solido(grilla=lleno, origen=lo, paso=paso, procedencia=info), "mascara": masc_solido,
             "macizo": Solido(grilla=macizo, origen=lo, paso=paso),
             "info": info}
 

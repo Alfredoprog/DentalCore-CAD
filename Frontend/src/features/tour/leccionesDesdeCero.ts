@@ -7,7 +7,7 @@ import type { PasoGuia } from './leccionesCad';
  * No hay nada que tildar solo (no depende del estado de ninguna pantalla), y las mismas reglas que `leccionesCad.ts`:
  * ningún número clínico, lo que depende del material «lo declara el fabricante», y ningún nombre de otro programa.
  *
- * Los `videos` quedan vacíos hasta que se graben; el comentario de cada lección dice qué clips hacen falta.
+ * Los `videos` son clips grabados con la app (scripts/grabar_tour.mjs); créditos en public/tour/CREDITOS.md.
  */
 
 export const DESDE_CERO: PasoGuia<null>[] = [
@@ -19,7 +19,8 @@ export const DESDE_CERO: PasoGuia<null>[] = [
         queHacer: [
             { texto: 'Leé «Para qué sirve»: en tres líneas está todo el camino de un trabajo.' },
             { texto: 'Mirá la barra de arriba de la pantalla de diseño: los pasos (Caso, Margen, Corona, Oclusión, Sólido, Modelo, Enviar) se hacen de izquierda a derecha.' },
-            { texto: 'Abrí el menú «Trabajos» (arriba) para ver las otras pantallas: Férula, Barra sobre implantes, Encerado diagnóstico y Disco de fresado. Desde cada una, «Diseño» te devuelve.' },
+            { texto: 'Abrí el menú «Trabajos» (arriba) para ver las otras pantallas: Férula, Barra sobre implantes, Esquelético, Cubeta individual, Prótesis total, Encerado diagnóstico y Disco de fresado. Desde cada una, «Diseño» te devuelve.' },
+            { texto: '¿No sabés dónde está algo? «Buscar» (o ⌘K / Ctrl+K, desde cualquier pantalla): escribí «cubeta», «carilla» o «margen» y Enter te lleva al trabajo, al tipo de diseño o al capítulo del manual.' },
             { texto: 'En cada pantalla, el botón «Guía» abre los pasos de esa pantalla. Las casillas de color se tildan solas cuando hacés lo que piden.' },
         ],
         paraQue: [
@@ -75,6 +76,7 @@ export const DESDE_CERO: PasoGuia<null>[] = [
             { texto: 'Trackpad: apretá y arrastrá con un dedo = girar. Dos dedos hacia arriba o abajo, o pellizcar = acercar y alejar. Mantené Mayúscula (Shift) apretada y arrastrá = desplazar.' },
             { texto: 'Un clic SIN arrastrar marca un punto (un anclaje del margen, un implante, el borde de la férula), sólo cuando la pantalla está esperando puntos. Arrastrar nunca marca: siempre gira.' },
             { texto: 'Con «Capas» (arriba a la derecha del lienzo) ocultás o volvés transparente el escaneo, el antagonista o la pieza. Sólo cambia lo que ves, no ninguna medida.' },
+            { texto: 'En «Capas», el sombreado: «Suave» para trabajar, «Facetas» y «Malla» para ver el triangulado, y «Realista» —esmalte con brillo y encía rosa— para mostrarle el diseño al paciente o al laboratorio. Tampoco cambia ninguna medida.' },
             { texto: 'En la pantalla de diseño, a la izquierda del lienzo: la regla mide (dos clics, distancia; tres, el ángulo del medio) y la tijera corta la vista con un plano para mirar adentro.' },
         ],
         paraQue: [
@@ -101,7 +103,7 @@ export const DESDE_CERO: PasoGuia<null>[] = [
             { texto: 'Corona, carilla, incrustación y onlay: pantalla de diseño, eligiendo el tipo arriba a la izquierda de los pasos.' },
             { texto: 'Puente: pantalla de diseño, con «Corona»; cada pilar se diseña como una corona y en «Sólido» se arma el puente.' },
             { texto: 'Modelo y troquel: pantalla de diseño, paso «Modelo».' },
-            { texto: 'Férula, barra sobre implantes, encerado diagnóstico y disco de fresado: menú «Trabajos», arriba.' },
+            { texto: 'Férula, barra sobre implantes, esquelético, cubeta, llave de reducción, prótesis total, encerado diagnóstico y disco de fresado: menú «Trabajos», arriba (o «Buscar», ⌘K).' },
             { texto: 'Mirá la pestaña «Conceptos» de esta lección: hay una línea por trabajo.' },
         ],
         paraQue: [
@@ -178,6 +180,9 @@ export const DESDE_CERO: PasoGuia<null>[] = [
             { termino: 'IFU', def: 'Instrucciones de uso del fabricante de un material.' },
             { termino: 'Intradós', def: 'La cara interna de una pieza, la que apoya sobre el diente.' },
             { termino: 'Malla', def: 'Superficie 3D hecha de triángulos.' },
+            { termino: 'Lienzo', def: 'El área grande del centro de la pantalla, donde se ve y se gira el modelo 3D.' },
+            { termino: 'Interproximal', def: 'Entre dos dientes vecinos, donde se tocan. Es la zona más difícil de escanear y de marcar.' },
+            { termino: 'Cáscara', def: 'La corona ya como pieza sólida, con cara de afuera y de adentro: lo que se mide, se retoca y se fabrica.' },
             { termino: 'Margen', def: 'La línea donde termina la preparación y donde tiene que terminar la pieza.' },
             { termino: 'Mesial / distal', def: 'Hacia la línea media de la arcada / hacia atrás.' },
             { termino: 'Muñón', def: 'Lo que queda del diente después de tallarlo para una corona.' },

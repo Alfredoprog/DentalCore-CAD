@@ -23,6 +23,7 @@ Cómo:
 from __future__ import annotations
 
 import numpy as np
+from distancia import mas_cercano
 from scipy.spatial import cKDTree
 
 GIROS = 12
@@ -155,7 +156,7 @@ def alinear(V_esc, F_esc, V_sb, F_sb, punto, plataforma: dict, tolerancia_mm: fl
     cerca_sup = d < 1.0
     if cerca_sup.any():
         sub = trimesh.Trimesh(V_esc, F_esc[cerca[F_esc].all(1)], process=False)
-        d[cerca_sup] = trimesh.proximity.closest_point(sub, X[cerca_sup])[1]
+        d[cerca_sup] = mas_cercano(sub, X[cerca_sup])[1]
     plat = R @ p0 + t
     eje = R @ e0
     ref = np.cross(e0, [1.0, 0, 0] if abs(e0[0]) < 0.9 else [0, 1.0, 0]); ref /= np.linalg.norm(ref)
