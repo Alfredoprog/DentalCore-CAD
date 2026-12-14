@@ -8,6 +8,10 @@ cemento; la sección más chica del conector es π r² = 6; una pieza cerrada. C
 2 · Un diente redondo (cilindro de radio 4) con el póntico en la arcada, a 1 mm: el área es ∬ 4 dφ dz sobre el
 cilindro; un clic junto a la tapa no sube el ala a la tapa; el conector de 12 mm² rodea el ángulo del diente y conserva
 su sección (contraprueba: la recta del ala al póntico pasa por adentro del cilindro).
+1e · Lo tallado: el diente en caja con un surco de 1 × 2 × 0,6 mm en la cara lingual, dentro del ala. El ala lo copia:
+el área suma las paredes del surco (π·9 + 2·(1 + 2)·0,6 = 31,87) y la pieza entra en el surco hasta el fondo − cemento
+(y = −3,45), sin tocar sus paredes + cemento. Contraprueba: sin incluir lo tallado, el área es π·9 − 2 (el surco queda
+afuera) y la pieza no entra.
 3 · Un caso real (Teeth3DS OJKNS9DO, sin el 12, hueco de 5,1 mm), por las operaciones del servidor.
 """
 import os
@@ -149,6 +153,27 @@ ok(rs["medidas"]["alas"][0]["se_ve_de_frente_mm2"] == 0,
    f"{rs['medidas']['se_ve_de_frente_mm2']}")
 ok(m["alas"][0]["se_ve_de_frente_mm2"] == 0 and all(x["se_ve_de_frente_mm2"] == 0 for x in m2["alas"]),
    "caja (un ala y dos): no se ve de frente", f"{m['alas'][0]['se_ve_de_frente_mm2']} · {[x['se_ve_de_frente_mm2'] for x in m2['alas']]}")
+
+# 1e · LO TALLADO: un surco de 1 (x: 0,8–1,8) × 2 (z: 4–6) × 0,6 mm (y: −4 a −3,4) en la cara lingual, dentro del ala
+surco = trimesh.creation.box(extents=[1.0, 1.2, 2.0])
+surco.apply_translation([1.3, -4.0, 5.0])  # y de −4,6 a −3,4: atraviesa la cara y entra 0,6
+tallado = con_losa(caja.difference(surco))
+ct, _ = superficie_ala(tallado.vertices, tallado.faces, CLIC, 3.0)
+cs, _ = superficie_ala(tallado.vertices, tallado.faces, CLIC, 3.0, incluir_tallado=False)
+at, asin = float(tallado.area_faces[ct].sum()), float(tallado.area_faces[cs].sum())
+ok(abs(at - (np.pi * 9 + 3.6)) / (np.pi * 9 + 3.6) < 0.03, "lo tallado: el área suma las paredes del surco (π·9 + 3,6 = 31,87)", f"{at:.2f}")
+ok(abs(asin - (np.pi * 9 - 2)) / (np.pi * 9 - 2) < 0.03, "contraprueba: sin incluir lo tallado, el surco queda afuera (π·9 − 2 = 26,27)", f"{asin:.2f}")
+rt = disenar(tallado.vertices, tallado.faces, CLIC, esfera([3.0, -13.0, 5.0]), Ala(3.0, 0.7, 0.05, BANCO), Conector(A, BANCO))
+Mt = trimesh.Trimesh(rt["V"], rt["F"])
+en_surco = (np.abs(Mt.vertices[:, 0] - 1.3) < 0.5) & (np.abs(Mt.vertices[:, 2] - 5.0) < 1.0) & (Mt.vertices[:, 1] > -3.9)
+ymax = float(Mt.vertices[en_surco, 1].max()) if en_surco.any() else -9.0
+ok(abs(ymax - (-3.45)) <= 0.04, "la pieza entra en el surco hasta el fondo − cemento (y = −3,45)", f"y máx {ymax:.3f}")
+fuera_surco = (Mt.vertices[:, 1] > -4.02) & (np.abs(Mt.vertices[:, 2] - 5.0) < 4.8) & (np.abs(Mt.vertices[:, 0]) < 3.9)
+pared = np.max(np.abs(Mt.vertices[fuera_surco, 0] - 1.3)) if fuera_surco.any() else 9.0
+pz = np.max(np.abs(Mt.vertices[fuera_surco, 2] - 5.0)) if fuera_surco.any() else 9.0
+ok(pared <= 0.45 + 0.03 and pz <= 0.95 + 0.03, "y no toca las paredes del surco + cemento (|x − 1,3| ≤ 0,45, |z − 5| ≤ 0,95)", f"{pared:.3f} · {pz:.3f}")
+ok(rt["aprueba"] and rt["medidas"]["piezas"] == 1, "aprueba: una pieza cerrada", f"{rt['avisos']}")
+ok(abs(rt["medidas"]["cemento_minimo_mm"] - 0.05) <= 0.03, "el cemento se respeta también en el surco (0,05)", f"{rt['medidas']['cemento_minimo_mm']}")
 
 # 2 · EL DIENTE REDONDO: cilindro de radio 4 con el póntico en la arcada, a 1 mm. El área de adhesión es la del cilindro a
 # menos de 3 del clic (∬ 4 dφ dz); el ala no sube a la tapa; y el conector de 12 mm² rodea el ángulo del diente: la

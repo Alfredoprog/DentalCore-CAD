@@ -2988,7 +2988,7 @@ def _ferula(estado, a):
         r = disenar(V, F, np.asarray(a["eje"], float), borde, cotas,
                     antagonista=tuple(np.asarray(x) for x in estado["mallas"][ant]) if ant else None,
                     paso_mm=float(a.get("paso_mm", 0.2)), aplanar=aplanar, rampa=a.get("rampa"), arco=arco,
-                    exterior=exterior)
+                    exterior=exterior, contra_antagonista=str(a.get("contra_antagonista") or "abrir"))
     except (KeyError, TypeError) as e:
         return {"aprueba": False, "avisos": [f"faltan datos de la férula (eje, borde y cotas): {e}"]}
     except ValueError as e:

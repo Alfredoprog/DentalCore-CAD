@@ -211,7 +211,7 @@ def compensar_fresa(adentro_mm: np.ndarray, radio_mm: float, paso_mm: float) -> 
 
 def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFerula, antagonista=None,
             paso_mm: float = 0.2, aplanar: dict | None = None, rampa: dict | None = None, arco: dict | None = None,
-            exterior: list | None = None, solo_en_planta: bool = False) -> dict:
+            exterior: list | None = None, solo_en_planta: bool = False, contra_antagonista: str = "abrir") -> dict:
     """La férula sobre la arcada `V, F` (escaneo abierto), con el eje de inserción `eje` (de los dientes hacia la
     férula), el `borde` (puntos, ≥ 3, en orden) y las `cotas`. `antagonista`: (V, F) de la arcada de enfrente, en la
     posición del escaneo. `aplanar`: {"puntos": [p1, p2], "hacia": v} aplana la cara de arriba del lado de la recta p1-p2
@@ -224,13 +224,18 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
     cortes (base, borde y huella), así que nunca la adelgazan ni entran al diente. `solo_en_planta`: el borde es un
     contorno en planta (el conector o la silla de un esquelético, dibujados sobre la mucosa) y no una línea de altura
     sobre los dientes: la cáscara queda adentro del polígono, sin el corte por la altura del borde ni lo que sobresale de
-    él. Devuelve la malla, lo medido y los avisos."""
+    él. `contra_antagonista` (sólo con `exterior`): qué pasa si la sonrisa choca con el antagonista en la mordida
+    escaneada. «abrir»: la mordida se abre hasta que entre (y el antagonista marca su impronta). «cortar»: el encerado se
+    corta contra el antagonista en la mordida escaneada, sin tocar la cáscara de espesor mínimo; la mordida sólo se abre si
+    la cáscara mínima choca igual. Devuelve la malla, lo medido y los avisos."""
     from scipy import ndimage
     from scipy.spatial import cKDTree
     from skimage.measure import marching_cubes
     import trimesh
 
     cotas.verificar()
+    if contra_antagonista not in ("abrir", "cortar"):
+        raise ValueError("contra el antagonista, la sonrisa se «abrir» (abre la mordida) o se «cortar» (corta el encerado).")
     if not 0.05 <= paso_mm <= 0.5:
         raise ValueError(f"paso de grilla de {paso_mm} mm: fuera de rango (0,05 a 0,5).")
     B = np.asarray(borde, float)
@@ -389,6 +394,8 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
     # sale de ella por vestibular). El campo del encerado es la distancia con signo binaria corregida, en una banda
     # angosta, por la EXACTA a su superficie: así la cara de afuera copia el encerado por debajo del vóxel
     d_w = None
+    # la cáscara de espesor mínimo, antes del encerado: el corte contra el antagonista nunca baja de ella
+    campo_min = campo.copy() if ext_l and contra_antagonista == "cortar" and antagonista is not None else None
     if ext_l:
         W = np.zeros(dims, bool)
         for Ve, Fe in ext_l:
@@ -507,25 +514,47 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
     #    eje de los cóndilos: hasta ese contacto, o hasta la apertura incisal pedida)
     apertura, imprimir, arco_info = None, None, None
     mordida = None                     # el choque en la mordida escaneada, antes de abrirla (la sonrisa removible lo dice)
+    cortado = None                     # lo que se cortó del encerado contra el antagonista («cortar»)
     if antagonista is not None:
         Va_w = np.asarray(antagonista[0], float)
         Fa = np.asarray(antagonista[1], np.int64)
-        lleno = campo < 0
-        # lo más alto de la férula en cada columna: el cruce por cero del campo entre el último vóxel lleno y el de arriba
-        # (interpolado; el centro del vóxel la dejaba medio paso abajo: el hueco con el antagonista salía 0,05 corrido
-        # a paso 0,1, 14/12)
-        k_ = dims[2] - 1 - np.argmax(lleno[:, :, ::-1], axis=2)
-        k1_ = np.minimum(k_ + 1, dims[2] - 1)
-        ix_, iy_ = np.indices(dims[:2])
-        c0_, c1_ = campo[ix_, iy_, k_].astype(float), campo[ix_, iy_, k1_].astype(float)
-        frac = np.where((k1_ > k_) & (c1_ > c0_), np.clip(-c0_ / np.where(c1_ > c0_, c1_ - c0_, 1.0), 0.0, 1.0), 0.0)
-        techo = np.where(lleno.any(2), gz[k_] + frac * (gz[1] - gz[0]), -np.inf)
+        def techo_de(campo_):
+            # lo más alto de la férula en cada columna: el cruce por cero del campo entre el último vóxel lleno y el de
+            # arriba (interpolado; el centro del vóxel la dejaba medio paso abajo: el hueco con el antagonista salía 0,05
+            # corrido a paso 0,1, 14/12)
+            lleno_ = campo_ < 0
+            k_ = dims[2] - 1 - np.argmax(lleno_[:, :, ::-1], axis=2)
+            k1_ = np.minimum(k_ + 1, dims[2] - 1)
+            ix_, iy_ = np.indices(dims[:2])
+            c0_, c1_ = campo_[ix_, iy_, k_].astype(float), campo_[ix_, iy_, k1_].astype(float)
+            frac = np.where((k1_ > k_) & (c1_ > c0_), np.clip(-c0_ / np.where(c1_ > c0_, c1_ - c0_, 1.0), 0.0, 1.0), 0.0)
+            return np.where(lleno_.any(2), gz[k_] + frac * (gz[1] - gz[0]), -np.inf)
+
+        techo = techo_de(campo)
 
         def piso_de(Vw_):
             jx, jy, za, _ = columnas(Vw_ @ R.T, Fa, x0[:2], paso_mm, dims[0], dims[1])
             p_ = np.full(dims[:2], np.inf)
             np.minimum.at(p_, (jx, jy), za)
             return p_
+
+        # LA SONRISA CORTADA CONTRA EL ANTAGONISTA: en la mordida escaneada, lo que el encerado pasa del antagonista se
+        # corta a su altura (columna por columna, en el eje), pero nunca por debajo de la cáscara de espesor mínimo
+        if campo_min is not None:
+            p_s = piso_de(Va_w)
+            c_s = np.isfinite(p_s) & np.isfinite(techo)
+            if c_s.any() and float((p_s - techo)[c_s].min()) < 0:
+                mordida_antes = {"hueco_min_mm": round(float((p_s - techo)[c_s].min()), 3),
+                                 "columnas_que_chocan": int(((p_s - techo)[c_s] < 0).sum()),
+                                 "area_que_choca_mm2": round(float(((p_s - techo)[c_s] < 0).sum()) * paso_mm ** 2, 2)}
+                antes = techo
+                corte = np.where(np.isfinite(p_s), p_s, np.inf)
+                campo = np.minimum(np.maximum(campo, (gz[None, None, :] - corte[:, :, None]).astype(campo.dtype)), campo_min)
+                techo = techo_de(campo)
+                bajo_ = np.where(c_s & np.isfinite(techo), antes - techo, 0.0)
+                cortado = {"mm_max": round(float(bajo_.max()), 3),
+                           "area_mm2": round(float((bajo_ > 1e-6).sum()) * paso_mm ** 2, 2), "en_mordida": mordida_antes}
+        del campo_min
 
         if arco is None:
             piso = piso_de(Va_w)
@@ -604,6 +633,17 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
                              "no_llega_mm": (round(hueco + cotas.impronta_mm, 3)
                                              if pedida is not None and hueco + cotas.impronta_mm > paso_mm / 2 else None),
                              "fuente_montaje": mo.get("fuente")}
+        if cortado is not None:
+            # lo que choca, antes de cortar; y la mordida se queda como la escaneada salvo que la cáscara mínima choque
+            mordida = cortado["en_mordida"]
+            p_s = piso_de(Va_w)
+            c_s = np.isfinite(p_s) & np.isfinite(techo)
+            sigue = float((p_s - techo)[c_s].min()) if c_s.any() else 0.0
+            cortado["minimo_choca_mm"] = round(max(0.0, -sigue), 3)
+            if sigue >= 0 or arco is None:
+                arco_info = None
+                apertura = max(0.0, -sigue)
+                imprimir = p_s + apertura
         if imprimir is not None:
             campo = np.maximum(campo, (gz[None, None, :] - imprimir[:, :, None]).astype(campo.dtype))
 
@@ -837,7 +877,15 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
         avisos.append(f"quedaron {len(sueltas)} pedazo(s) sueltos de la férula (el borde la corta en partes): revisar el borde.")
     if antagonista is not None and apertura is None:
         avisos.append("el antagonista no queda enfrente de la férula: no hay impronta.")
-    if ext_l and mordida is not None and mordida["hueco_min_mm"] < 0:
+    if cortado is not None:
+        def coma(x):
+            return f"{x:.2f}".replace(".", ",")
+        avisos.append(f"la sonrisa chocaba con el antagonista en la mordida escaneada: el encerado se cortó contra él hasta "
+                      f"{coma(cortado['mm_max'])} mm, en {cortado['area_mm2']:.1f} mm² (revisar la forma en «Encerado»)"
+                      .replace(f"{cortado['area_mm2']:.1f}", f"{cortado['area_mm2']:.1f}".replace(".", ","))
+                      + (f". La cáscara de espesor mínimo choca igual: la mordida se abre {coma(apertura)} mm"
+                         if cortado["minimo_choca_mm"] > 0 and apertura is not None else ""))
+    elif ext_l and mordida is not None and mordida["hueco_min_mm"] < 0:
         # la sonrisa removible: lo que agrega (el encerado, y la pared mínima sobre los dientes sin encerar) contra la
         # mordida del escaneo. Para que entre, la mordida se abre (`apertura_mm`) y el antagonista deja su impronta en el
         # encerado: eso cambia la oclusión del paciente y la forma de los dientes, y se dice
@@ -871,7 +919,7 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
         "rampa": rampa_info,
         "antagonista": None if apertura is None else {"apertura_mm": apertura, "impronta_mm": cotas.impronta_mm,
                                                       "modo": "arco" if arco_info else "vertical", "arco": arco_info,
-                                                      "en_mordida": mordida},
+                                                      "en_mordida": mordida, "cortado": cortado},
         "fresa": fresa,
         "encerado": enc,
         "fuente": cotas.fuente,

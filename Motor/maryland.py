@@ -89,8 +89,13 @@ class Conector:
         return r, r
 
 
-def superficie_ala(V, F, clic, radio_mm, angulo_grados=ANGULO_ALA_GRADOS):
+def superficie_ala(V, F, clic, radio_mm, angulo_grados=ANGULO_ALA_GRADOS, incluir_tallado=True):
     """Las caras de la superficie de adhesión: conectadas a la del clic, dentro del radio y sin girar más del ángulo.
+    Con `incluir_tallado`, además, lo que el odontólogo talló ADENTRO del contorno del ala (un surco, una caja, un apoyo
+    en el cíngulo): sus paredes giran más que el ángulo y quedaban afuera, y el ala dejaba un agujero ahí. Se suma todo
+    pedazo de superficie que queda encerrado por el ala (sus caras no tocan otra cosa que el ala, ni un borde abierto del
+    escaneo, no salen del radio y quedan hundidos debajo del ala que los rodea): el ala copia lo tallado, como un retenedor copia la preparación. Lo tallado que sale
+    al borde del contorno no queda encerrado y no se suma.
     Devuelve (índices de caras, normal de referencia)."""
     import trimesh
     from scipy.sparse import coo_matrix
@@ -112,7 +117,40 @@ def superficie_ala(V, F, clic, radio_mm, angulo_grados=ANGULO_ALA_GRADOS):
     g = coo_matrix((np.ones(len(adj)), (adj[:, 0], adj[:, 1])), shape=(n, n))
     _, lab = connected_components(g, directed=False)
     semilla = int(np.argmin(np.where(ok, d, np.inf)))
-    caras = np.nonzero(ok & (lab == lab[semilla]))[0]
+    dentro = ok & (lab == lab[semilla])
+    if incluir_tallado:
+        # los pedazos del resto (lo que no es ala) que quedan encerrados por el ala
+        resto = ~dentro
+        adj_t = m.face_adjacency
+        ar = adj_t[resto[adj_t[:, 0]] & resto[adj_t[:, 1]]]
+        _, lr = connected_components(coo_matrix((np.ones(len(ar)), (ar[:, 0], ar[:, 1])), shape=(n, n)), directed=False)
+        # un pedazo no está encerrado si llega más allá del radio o toca un borde abierto del escaneo
+        abiertos = np.zeros(n, bool)
+        aristas_borde = trimesh.grouping.group_rows(m.edges_sorted, require_count=1)
+        abiertos[m.edges_face[aristas_borde]] = True
+        afuera = np.zeros(lr.max() + 1, bool)
+        np.logical_or.at(afuera, lr[resto], (d[resto] > radio_mm) | abiertos[resto])
+        # y tiene que tocar el ala (si no, es otra parte del escaneo)
+        toca = np.zeros(lr.max() + 1, bool)
+        for x, y in ((0, 1), (1, 0)):
+            e = adj_t[resto[adj_t[:, x]] & dentro[adj_t[:, y]]]
+            toca[lr[e[:, x]]] = True
+        # y tiene que estar HUNDIDO: lo tallado queda por debajo del ala que lo rodea (el plano de su anillo, con la
+        # normal hacia afuera); un islote de la rugosidad del escaneo o una lomita junto al borde incisal no lo está
+        cand = np.unique(lr[resto & ~afuera[lr] & toca[lr]])
+        for c_ in cand:
+            isla = resto & (lr == c_)
+            e = adj_t[(isla[adj_t[:, 0]] & dentro[adj_t[:, 1]]) | (isla[adj_t[:, 1]] & dentro[adj_t[:, 0]])]
+            anillo = np.unique(np.where(isla[e[:, 0]], e[:, 1], e[:, 0]))
+            pa = cen[anillo]
+            if len(pa) < 3:
+                continue
+            o = pa.mean(0)
+            nn = np.linalg.svd(pa - o, full_matrices=False)[2][-1]
+            nn = nn if nn @ n0 >= 0 else -nn
+            if float(((cen[isla] - o) @ nn).mean()) < 0:
+                dentro |= isla
+    caras = np.nonzero(dentro)[0]
     if len(caras) < 20:
         raise ValueError("la superficie del ala sale casi vacía: el clic tiene que caer sobre la cara lingual del vecino.")
     return caras, n0

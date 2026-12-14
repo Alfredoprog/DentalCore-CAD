@@ -213,5 +213,38 @@ ok(rs["antagonista"]["en_mordida"]["hueco_min_mm"] < 0 and not any("la sonrisa c
    "contraprueba: sin encerado la férula también toca el plano, pero el aviso de la sonrisa no sale",
    f"{rs['antagonista']['en_mordida']}")
 
+# ══ 5. CORTAR EL ENCERADO CONTRA EL ANTAGONISTA (en vez de abrir la mordida) ══
+# Plano a 8,7: el encerado (8,8) se corta a 8,7 donde lo pasa, el disco de radio 3,8·√(1 − (2,7/2,8)²) = 1,007 (3,19 mm²),
+# hasta 0,1; la cáscara mínima (8,6) no choca: la mordida no se abre y la sonrisa no pasa de 8,7. Plano a 8,5: el
+# encerado se corta, pero la cáscara mínima (8,6) choca igual 0,1: la mordida se abre 0,1 y lo dice.
+# Contraprueba: con «abrir», el plano a 8,7 abre 0,1 y no corta nada
+rk = disenar(V, F, [0, 0, 1], borde, cotas(), paso_mm=PASO, exterior=[encerado()], antagonista=placa(8.7),
+             contra_antagonista="cortar")
+ck = rk["antagonista"]["cortado"]
+r_k = 3.8 * np.sqrt(1 - (2.7 / 2.8) ** 2)
+ok(ck is not None and abs(ck["mm_max"] - 0.1) <= 0.02 and abs(ck["area_mm2"] - np.pi * r_k ** 2) <= 2 * np.pi * r_k * PASO / 2 + PASO ** 2,
+   "cortar contra un plano a 8,7: el encerado baja hasta 0,1 en el disco de radio 1,01 (3,19 mm²)", f"{ck}")
+ok(rk["antagonista"]["apertura_mm"] <= 0.01 and float(rk["vertices"][:, 2].max()) <= 8.7 + 0.02,
+   "la mordida no se abre y la sonrisa no pasa del antagonista (z ≤ 8,7)",
+   f"apertura {rk['antagonista']['apertura_mm']:.3f} · z máx {float(rk['vertices'][:, 2].max()):.3f}")
+ok(any("se cortó contra él" in x for x in rk["avisos"]) and not any("se abre" in x for x in rk["avisos"]),
+   "lo avisa (cortó, sin abrir)", f"{[x[:70] for x in rk['avisos'] if 'sonrisa' in x]}")
+ok(rk["aprueba"] and rk["espesor"]["bajo_minimo"] == 0, "y aprueba, sin nada bajo el espesor mínimo",
+   f"{rk['espesor']['bajo_minimo']} · {rk['avisos']}")
+rk5 = disenar(V, F, [0, 0, 1], borde, cotas(), paso_mm=PASO, exterior=[encerado()], antagonista=placa(8.5),
+              contra_antagonista="cortar")
+ok(abs(rk5["antagonista"]["apertura_mm"] - 0.1) <= 0.02 and rk5["antagonista"]["cortado"]["minimo_choca_mm"] > 0.08
+   and any("choca igual" in x for x in rk5["avisos"]),
+   "contra un plano a 8,5 la cáscara mínima (8,6) choca igual: la mordida se abre 0,1 y lo dice",
+   f"{rk5['antagonista']['apertura_mm']:.3f} · {rk5['antagonista']['cortado']}")
+ra = disenar(V, F, [0, 0, 1], borde, cotas(), paso_mm=PASO, exterior=[encerado()], antagonista=placa(8.7))
+ok(abs(ra["antagonista"]["apertura_mm"] - 0.1) <= 0.02 and ra["antagonista"]["cortado"] is None,
+   "contraprueba: con «abrir» el plano a 8,7 abre 0,1 y no corta", f"{ra['antagonista']['apertura_mm']:.3f}")
+try:
+    disenar(V, F, [0, 0, 1], borde, cotas(), paso_mm=PASO, exterior=[encerado()], antagonista=placa(8.7), contra_antagonista="x")
+    ok(False, "contraprueba: un modo que no existe se rechaza")
+except ValueError:
+    ok(True, "contraprueba: un modo que no existe se rechaza")
+
 print("TODO OK" if not fallos else f"{fallos} FALLAS")
 sys.exit(1 if fallos else 0)
