@@ -10,7 +10,7 @@
  */
 import { useMemo, useState } from 'react';
 import { VolverAlDiseno } from '../navegacion/pantallas';
-import { archivoDelMotor, pedir, subirAlMotor, type Catalogo, type Cubeta, type CubetaBorde, type MallaAbierta, type PiezaCaso } from '../../motor';
+import { archivoDelMotor, pedir, subirAlMotor, type Catalogo, type Cubeta, type CubetaBorde, type CubetaBordeSurco, type MallaAbierta, type PiezaCaso } from '../../motor';
 import { CasoCAD } from '../diseno/CasoCAD';
 import { LienzoCAD } from '../diseno/LienzoCAD';
 import { BotonGuia, GuiaTrabajo, useGuiaAbierta } from '../tour/GuiaTrabajo';
@@ -40,7 +40,7 @@ const PERFORACION = [
     { k: 'perforacion_paso_mm', etiqueta: 'Cada', ayuda: 'de centro a centro' },
 ] as const;
 
-type Modo = 'borde' | 'topes' | 'mango' | 'ventanas' | 'apoyos' | null;
+type Modo = 'borde' | 'surco' | 'topes' | 'mango' | 'ventanas' | 'apoyos' | null;
 
 export function PantallaCubeta() {
     const [carpeta, setCarpeta] = useState(() => localStorage.getItem('cad.carpeta') ?? '');
@@ -53,6 +53,10 @@ export function PantallaCubeta() {
     const [retiro, setRetiro] = useState('');
     const [eje, setEje] = useState<[number, number, number] | null>(null);
     const [borde, setBorde] = useState<number[][]>([]);
+    const [surco, setSurco] = useState<number[][]>([]);
+    const [corto, setCorto] = useState('');
+    const [fuenteSurco, setFuenteSurco] = useState('');
+    const [delSurco, setDelSurco] = useState<CubetaBordeSurco['medido'] | null>(null);
     const [modo, setModo] = useState<Modo>(null);
     const [c, setC] = useState<Record<string, string>>({});
     const [fuente, setFuente] = useState('');
@@ -101,6 +105,17 @@ export function PantallaCubeta() {
         setAviso(r.resultado.avisos);
         if (r.resultado.aprueba && r.resultado.eje && r.resultado.borde) { setEje(r.resultado.eje); setBorde(r.resultado.borde); setModo(null); }
     };
+    const subirAlBorde = async () => {
+        if (!arcada || surco.length < 3) return;
+        setOcupado('Subiendo el fondo del surco al borde…'); setCubeta(null);
+        const r = await pedir<CubetaBordeSurco>('cubeta_borde_surco', { malla: arcada.malla.malla, eje: eje ?? undefined, surco, corto_mm: num(corto), fuente: fuenteSurco });
+        setOcupado(null);
+        if (!r.ok) { setAviso([r.error]); return; }
+        setAviso(r.resultado.avisos);
+        if (r.resultado.aprueba && r.resultado.eje && r.resultado.borde) {
+            setEje(r.resultado.eje); setBorde(r.resultado.borde); setDelSurco(r.resultado.medido ?? null); setModo(null);
+        }
+    };
     const armar = async () => {
         if (!arcada || !eje) return;
         setOcupado('Armando la cubeta (alrededor de un minuto)…');
@@ -135,11 +150,12 @@ export function PantallaCubeta() {
         </div>
     );
     const boton = (m: Exclude<Modo, null>, id: string, texto: string) => (
-        <button id={id} onClick={() => { setModo(modo === m ? null : m); setCubeta(null); if (m === 'borde' && modo !== 'borde') setBorde([]); }}
+        <button id={id} onClick={() => { setModo(modo === m ? null : m); setCubeta(null); if (m === 'borde' && modo !== 'borde') setBorde([]); if (m === 'surco' && modo !== 'surco') { setSurco([]); setDelSurco(null); } }}
                 className={`h-7 px-2 rounded-md border ${modo === m ? 'border-acento text-acento font-bold' : 'border-line'}`}>{modo === m ? 'Listo' : texto}</button>
     );
     const clic = (p: number[]) => {
         if (modo === 'borde') setBorde((b) => [...b, p]);
+        else if (modo === 'surco') setSurco((b) => [...b, p]);
         else if (modo === 'topes') setTopes((t) => [...t, p]);
         else if (modo === 'ventanas') setVentanas((v) => [...v, p]);
         else if (modo === 'apoyos') setApoyos((v) => [...v, p]);
@@ -191,6 +207,24 @@ export function PantallaCubeta() {
                             {modo === 'borde' && borde.length > 0 && <button onClick={() => setBorde((b) => b.slice(0, -1))} className="h-7 px-2 rounded-md border border-line">Deshacer</button>}
                         </div>
                         {modo === 'borde' && <div className="text-muted">Clic sobre el escaneo, en orden, dando la vuelta: el borde se cierra solo.</div>}
+                        <div className="pt-1 border-t border-line text-muted">O desde el fondo del surco: marcalo sobre el escaneo y el programa sube cada punto por la pendiente lo que pidas, como la línea que se dibuja en el yeso antes del fondo.</div>
+                        <div className="flex gap-1.5 items-center">
+                            <span className="text-muted">Fondo del surco: {surco.length ? `${surco.length} puntos` : 'sin marcar'}</span>
+                            <span className="ml-auto" />
+                            {boton('surco', 'cubeta-marcar-surco', 'Marcar el fondo')}
+                            {modo === 'surco' && surco.length > 0 && <button onClick={() => setSurco((b) => b.slice(0, -1))} className="h-7 px-2 rounded-md border border-line">Deshacer</button>}
+                        </div>
+                        {modo === 'surco' && <div className="text-muted">Clic en el fondo del surco, en orden, dando la vuelta. En el paladar, por la línea de vibración: ahí no hay pendiente y el borde queda donde marcás.</div>}
+                        <div className="flex gap-1.5 items-center" title="cuánto antes del fondo del surco termina la cubeta (para el recortado muscular), medido a lo largo de la vía de salida">
+                            <span className="text-muted flex-1">Antes del fondo</span>
+                            <input id="cubeta-corto" value={corto} placeholder="mm" onChange={(e) => setCorto(e.target.value)}
+                                   className="w-16 h-7 rounded-md bg-app border border-line px-1.5 tabular-nums" />
+                        </div>
+                        <input id="cubeta-fuente-surco" value={fuenteSurco} placeholder="Fuente (técnica de impresión, literatura…)" onChange={(e) => setFuenteSurco(e.target.value)}
+                               className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
+                        <button id="cubeta-surco-al-borde" disabled={!!ocupado || surco.length < 3 || !lleno(corto) || !fuenteSurco.trim()} onClick={() => void subirAlBorde()}
+                                className="w-full h-7 rounded-md bg-acento text-white font-bold disabled:opacity-50">Borde desde el surco</button>
+                        {delSurco && <div id="cubeta-surco-medido" className="tabular-nums">Llegaron {delSurco.llegaron} de {delSurco.puntos}; subieron {delSurco.subio_mm ? `${delSurco.subio_mm.min.toFixed(2)} a ${delSurco.subio_mm.max.toFixed(2)} mm (mediana ${delSurco.subio_mm.mediana.toFixed(2)})` : '—'}; lo más que se corrió en planta, {delSurco.corrido_max_mm.toFixed(1)} mm</div>}
                     </div>
                 )}
 
@@ -283,7 +317,7 @@ export function PantallaCubeta() {
             <div className="flex-1 relative">
                 {arcada ? (
                     <LienzoCAD url={archivoDelMotor(arcada.malla.archivo)} pieza={cubeta?.archivo ? archivoDelMotor(cubeta.archivo) : null} margen={curva}
-                               anclajes={modo === 'borde' ? borde : [...topes, ...ventanas, ...apoyos, ...(mango ? [mango] : [])]} onClic={modo ? clic : null} clicSoloEscaneo />
+                               anclajes={modo === 'borde' ? borde : modo === 'surco' ? surco : [...topes, ...ventanas, ...apoyos, ...(mango ? [mango] : [])]} onClic={modo ? clic : null} clicSoloEscaneo />
                 ) : (
                     <CasoCAD angosta={false} carpeta={carpeta} onCarpeta={setCarpeta} catalogo={catalogo} error={errorCaso}
                              cargando={leyendo} subiendo={subiendo} abierta={null}

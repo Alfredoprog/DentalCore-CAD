@@ -576,6 +576,10 @@ export interface ProtesisBase {
 
 /** `cubeta_borde`: la vía de salida y el borde propuestos. */
 export interface CubetaBorde { aprueba: boolean; avisos: string[]; eje?: [number, number, number]; borde?: number[][] }
+/** `cubeta_borde_surco`: el borde desde el fondo del surco, lo declarado más arriba por la pendiente. */
+export interface CubetaBordeSurco extends CubetaBorde {
+    medido?: { llegaron: number; puntos: number; subio_mm: { min: number; mediana: number; max: number } | null; corrido_max_mm: number };
+}
 /** `cubeta`: la cubeta individual, lo medido por Motor/cubeta.py y los archivos. */
 export interface Cubeta {
     aprueba: boolean; avisos: string[]; archivo?: string; stl?: string; estanca: boolean; volumen_mm3: number; cuerpos: number;

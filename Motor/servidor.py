@@ -3984,6 +3984,35 @@ def _cubeta_borde(estado, a):
             "procedencia": {"modulo": "Motor/cubeta.py borde_propuesto · protesis_total.eje_del_reborde"}}
 
 
+@operacion("cubeta_borde_surco", "cubeta individual: el borde desde el FONDO DEL SURCO marcado sobre el escaneo, lo declarado más arriba por la pendiente — cubeta.borde_desde_el_surco")
+def _cubeta_borde_surco(estado, a):
+    """`malla`, `surco` (puntos sobre el escaneo, en orden, en el fondo del surco), `corto_mm` y `fuente`, `eje`
+    (opcional: si falta se propone la perpendicular al plano de la arcada)."""
+    import cubeta as cu
+    import protesis_total as pt
+
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada. Se carga con `abrir_malla`."]}
+    V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+    try:
+        eje = np.asarray(a["eje"], float) if a.get("eje") is not None else pt.eje_del_reborde(V, F)
+        eje = eje / np.linalg.norm(eje)
+        r = cu.borde_desde_el_surco(V, F, eje, np.asarray(a["surco"], float), float(a["corto_mm"]), str(a.get("fuente", "")))
+    except KeyError as e:
+        return {"aprueba": False, "avisos": [f"falta {e}"]}
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    sube = r["subio_mm"][r["estado"] == 1]
+    return {"aprueba": True, "avisos": r["avisos"], "eje": [float(x) for x in eje],
+            "borde": np.asarray(r["borde"]).round(4).tolist(),
+            "medido": {"llegaron": int((r["estado"] == 1).sum()), "puntos": int(len(r["estado"])),
+                       "subio_mm": {"min": round(float(sube.min()), 3), "mediana": round(float(np.median(sube)), 3),
+                                    "max": round(float(sube.max()), 3)} if len(sube) else None,
+                       "corrido_max_mm": round(float(r["corrido_mm"].max()), 2)},
+            "procedencia": {"modulo": "Motor/cubeta.py borde_desde_el_surco", **r["procedencia"]}}
+
+
 @operacion("cubeta", "cubeta individual: cáscara con espaciador, topes, mango (plano o en L), apoyos para los dedos, perforaciones y ventanas — cubeta.disenar")
 def _cubeta(estado, a):
     """`malla`, `eje`, `borde` (puntos), `cotas` {espaciador_mm, espesor_mm, espesor_minimo_mm, tope_mm, mango_largo_mm,

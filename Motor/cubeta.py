@@ -16,8 +16,9 @@ por el **espaciador** (el lugar del material de impresión) y con su **espesor**
 - las **ventanas** de la cubeta abierta para implantes: un agujero por la vía de salida sobre cada transferente, para
   que su tornillo salga por arriba y se desatornille antes de retirar la impresión.
 
-El borde se dibuja en planta (o se propone: la huella del escaneo achicada lo declarado, lo que en el yeso es dibujar
-la cubeta unos milímetros antes del fondo del surco). Todas las medidas —espaciador, pared, el mínimo del material, el
+El borde se dibuja en planta, se propone (la huella del escaneo achicada lo declarado) o sale del FONDO DEL SURCO
+marcado sobre el escaneo (`borde_desde_el_surco`): cada punto sube por la pendiente hasta quedar lo declarado más arriba,
+que es lo que en el yeso es dibujar la cubeta unos milímetros antes del fondo del surco. Todas las medidas —espaciador, pared, el mínimo del material, el
 diámetro del tope, el mango y las perforaciones— son del profesional con su fuente: la literatura no se pone de acuerdo
 (de 1 a 5 mm de material según el estudio) y el mínimo de pared es del fabricante de la resina.
 """
@@ -129,6 +130,99 @@ def borde_propuesto(V, F, eje, retiro_mm: float, paso_mm: float = 0.3) -> np.nda
     z = _alturas(escaneo, R, np.c_[xy, np.zeros(len(xy))])
     z[np.isnan(z)] = np.nanmin(z) if np.isfinite(z).any() else 0.0
     return np.c_[xy, z] @ R
+
+
+def borde_desde_el_surco(V, F, eje, surco, corto_mm: float, fuente: str, paso_mm: float = 0.1,
+                         hasta_mm: float = 8.0) -> dict:
+    """El borde de la cubeta desde el FONDO DEL SURCO marcado sobre el escaneo (`surco`: puntos 3D, en orden): cada
+    punto sube por la pendiente del tejido hasta quedar `corto_mm` más arriba a lo largo de la vía de salida, como se
+    dibuja en el yeso la línea unos milímetros antes del fondo del surco (para el recortado muscular). Sube por la
+    pendiente de lo más alto del escaneo (la cáscara es en planta: lo que mira es lo que ve la vía de salida), con la
+    dirección del gradiente medida a 0,3, 1 y 2 mm (la menor que no dé plano: al pie de una pared, la pared), de a
+    `paso_mm`, y el último tramo por bisección. Donde no hay pendiente en `hasta_mm` (el paladar, la línea de vibración)
+    el punto queda donde se marcó; donde una pared vertical no deja parar a esa altura, queda arriba de la pared. Las dos
+    cosas se dicen. Devuelve el borde (puntos sobre el escaneo) y lo medido por punto."""
+    from distancia import lo_mas_alto
+    _fuente(fuente)
+    if not (np.isfinite(corto_mm) and 0.5 <= corto_mm <= 5.0):
+        raise ValueError("lo que el borde queda antes del fondo del surco va de 0,5 a 5 mm")
+    Sm = np.asarray(surco, float)
+    if Sm.ndim != 2 or len(Sm) < 3:
+        raise ValueError("el fondo del surco necesita al menos tres puntos")
+    V, F = np.asarray(V, float), np.asarray(F)
+    R = ferula.marco(np.asarray(eje, float))
+    malla = trimesh.Trimesh(V, F, process=False)
+    S = Sm @ R.T
+
+    def h(P):
+        return lo_mas_alto(V, F, R, np.asarray(P, float), malla)
+
+    meta = S[:, 2] + corto_mm
+    pos = S[:, :2].copy()
+    hp = h(pos)
+    n = len(S)
+    estado = np.where(hp >= meta, 1, 0)                  # 0 subiendo, 1 llegó, 2 sin pendiente, 3 sin escaneo
+    andado = np.zeros(n)
+    for _ in range(int(np.ceil(hasta_mm / paso_mm))):
+        act = np.flatnonzero(estado == 0)
+        if not len(act):
+            break
+        g = np.zeros((len(act), 2))
+        for d in (0.3, 1.0, 2.0):
+            falta = np.linalg.norm(g, axis=1) < 1e-9
+            if not falta.any():
+                break
+            P = pos[act[falta]]
+            q = h(np.vstack([P + [d, 0], P - [d, 0], P + [0, d], P - [0, d]]))
+            q = np.where(np.isfinite(q), q, -1e9).reshape(4, -1)
+            gx, gy = (q[0] - q[1]) / (2 * d), (q[2] - q[3]) / (2 * d)
+            gg = np.c_[gx, gy]
+            gg[np.linalg.norm(gg, axis=1) < 1e-6] = 0.0
+            g[falta] = gg
+        plano = np.linalg.norm(g, axis=1) < 1e-9
+        estado[act[plano]] = 2
+        act, g = act[~plano], g[~plano]
+        if not len(act):
+            continue
+        nueva = pos[act] + paso_mm * g / np.linalg.norm(g, axis=1)[:, None]
+        hn = h(nueva)
+        sin = ~np.isfinite(hn)
+        estado[act[sin]] = 3
+        cruza = ~sin & (hn >= meta[act])
+        ic = act[cruza]
+        a_, b_ = pos[ic].copy(), nueva[cruza].copy()
+        for _ in range(12):                              # bisección: el primer punto del tramo a la altura pedida
+            m = (a_ + b_) / 2
+            arriba = h(m) >= meta[ic]
+            b_[arriba], a_[~arriba] = m[arriba], m[~arriba]
+        pos[ic] = b_
+        estado[ic] = 1
+        sigue = act[~sin & ~cruza]
+        pos[sigue] = nueva[~sin & ~cruza]
+        andado[act[~sin]] += paso_mm
+    hf = h(pos)
+    hf = np.where(np.isfinite(hf), hf, S[:, 2])
+    borde = np.c_[pos, hf] @ R
+    subio = hf - S[:, 2]
+    corrido = np.linalg.norm(pos - S[:, :2], axis=1)
+    avisos = []
+    plano = np.flatnonzero(estado == 2)
+    if len(plano):
+        avisos.append(f"en {len(plano)} punto(s) el tejido no sube a menos de {hasta_mm:g} mm (el paladar, la línea de "
+                      f"vibración): el borde queda donde se marcó".replace(".", ","))
+    alto = np.flatnonzero((estado == 1) & (subio > corto_mm + 0.1))
+    if len(alto):
+        avisos.append(f"en {len(alto)} punto(s) una pared vertical no deja parar a {corto_mm:g} mm: el borde queda arriba "
+                      f"de la pared, hasta {subio[alto].max():.1f} mm del fondo".replace(".", ","))
+    lejos = np.flatnonzero(estado == 0)
+    if len(lejos):
+        avisos.append(f"en {len(lejos)} punto(s) la pendiente sigue después de {hasta_mm:g} mm sin llegar a la altura: "
+                      f"el borde queda ahí; revisar que esos puntos estén en el fondo del surco".replace(".", ","))
+    if (estado == 3).any():
+        avisos.append(f"en {int((estado == 3).sum())} punto(s) el camino sale del escaneo: el borde queda en su orilla")
+    return {"borde": borde, "subio_mm": subio, "corrido_mm": corrido, "estado": estado, "avisos": avisos,
+            "procedencia": {"metodo": "fondo del surco + corto por la pendiente (cubeta.borde_desde_el_surco)",
+                            "corto_mm": float(corto_mm), "fuente": fuente}}
 
 
 def _parejo(escaneo, paso_mm):

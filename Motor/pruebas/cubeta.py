@@ -309,5 +309,51 @@ if os.path.exists(REAL):
 else:
     print("(sin el caso real 012: se salta)")
 
+# ══ 8. El borde desde el fondo del surco ══════════════════════════════════════════════════════════════════════════
+# un reborde de revolución: meseta de radio 10 en z = 0, pendiente de 45° hasta el fondo del surco (radio 16, z = −6) y
+# piso plano. Con 2 mm, cada punto del fondo sube por la pendiente hasta z = −4: radio 14 exacto. En el piso (radio 22)
+# no hay pendiente a menos de 8 mm en ninguna escala: queda. Al pie de una pared vertical (meseta de radio 10 sin
+# pendiente) no se puede parar a −4: queda arriba de la pared (z = 0), y lo dice
+import manifold3d as mf  # noqa: E402,F811
+piso = mf.Manifold.cylinder(4, 25, 25, 256).translate([0, 0, -10])
+tronco = mf.Manifold.cylinder(6, 16, 10, 256).translate([0, 0, -6])
+Vr, Fr = malla(piso, tronco)
+ang = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+fondo = np.c_[16 * np.cos(ang), 16 * np.sin(ang), np.full(24, -6.0)]
+bs = cu.borde_desde_el_surco(Vr, Fr, Z, fondo, 2.0, FU)
+rad = np.hypot(bs["borde"][:, 0], bs["borde"][:, 1])
+ok(np.abs(rad - 14).max() < 0.03 and np.abs(bs["borde"][:, 2] + 4).max() < 0.01 and (bs["estado"] == 1).all()
+   and not bs["avisos"], "surco: los 24 puntos del fondo suben 2 mm por la pendiente de 45°: radio 14, z = −4",
+   f"radio {rad.min():.3f}–{rad.max():.3f} · z {bs['borde'][:, 2].min():.3f}–{bs['borde'][:, 2].max():.3f}")
+ok(np.abs(bs["subio_mm"] - 2).max() < 0.01 and np.abs(bs["corrido_mm"] - 2).max() < 0.03,
+   "surco: cada punto subió 2,0 y se corrió 2,0 en planta (45°)", f"{bs['subio_mm'].round(3).min()}–{bs['subio_mm'].round(3).max()}")
+llano = np.c_[22 * np.cos(ang[:3]), 22 * np.sin(ang[:3]), np.full(3, -6.0)]
+bl = cu.borde_desde_el_surco(Vr, Fr, Z, llano, 2.0, FU)
+ok((bl["estado"] == 2).all() and np.abs(bl["borde"] - llano).max() < 1e-6 and any("no sube" in x for x in bl["avisos"]),
+   "contraprueba: en el piso plano (radio 22) no hay pendiente: el punto queda donde se marcó y lo dice", bl["avisos"][0][:70])
+pared = mf.Manifold.cylinder(6, 10, 10, 256).translate([0, 0, -6])
+Vp, Fp = malla(piso, pared)
+pie = np.c_[10.5 * np.cos(ang[:4]), 10.5 * np.sin(ang[:4]), np.full(4, -6.0)]
+bp_ = cu.borde_desde_el_surco(Vp, Fp, Z, pie, 2.0, FU)
+ok(np.abs(bp_["borde"][:, 2]).max() < 0.01 and np.abs(np.hypot(bp_["borde"][:, 0], bp_["borde"][:, 1]) - 10).max() < 0.05
+   and any("pared vertical" in x for x in bp_["avisos"]),
+   "al pie de una pared vertical no se para a −4: queda arriba de la pared (z = 0, radio 10) y lo dice",
+   bp_["avisos"][0][:80] if bp_["avisos"] else "")
+for mal, frase in (((2.0, "valores supuestos"), "fuente"), ((6.0, FU), "va de 0,5 a 5")):
+    try:
+        cu.borde_desde_el_surco(Vr, Fr, Z, fondo, *mal)
+        ok(False, f"se niega: {frase}")
+    except ValueError as e:
+        ok(frase in str(e), f"se niega: {frase}", str(e)[:60])
+# la cubeta con ese borde: su punto más bajo es el intradós sobre el borde, el espaciador perpendicular a la pendiente de
+# 45° más arriba: −4 + 2·√2 = −1,17 (no el fondo, −6)
+cs = cu.CotasCubeta(2.0, 2.5, 2.0, FU)
+rc = cu.disenar(Vr, Fr, Z, bs["borde"], cs)
+mc = trimesh.Trimesh(*rc["malla"]) if "malla" in rc else trimesh.Trimesh(rc["vertices"], rc["caras"])
+zmin = float(mc.vertices[:, 2].min())
+ok(rc["aprueba"] and abs(zmin - (-4.0 + 2.0 * np.sqrt(2))) < 0.15,
+   "la cubeta con el borde del surco termina sobre el borde: su punto más bajo es −4 + 2·√2 = −1,17",
+   f"z mín {zmin:.2f} · {rc['avisos']}")
+
 print("\nTODO OK" if not FALLAS else f"\n{len(FALLAS)} FALLAS")
 sys.exit(1 if FALLAS else 0)

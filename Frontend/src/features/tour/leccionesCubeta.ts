@@ -50,6 +50,7 @@ export const LECCIONES_CUBETA: PasoGuia<ProgresoCubeta>[] = [
         queHacer: [
             { texto: 'Escribí cuántos mm adentro del borde del escaneo termina la cubeta y tocá «Proponer». El programa dibuja el contorno: la huella del escaneo, achicada eso.', hecho: (p) => p.eje },
             { texto: 'Girá el modelo y mirá el contorno: tiene que cubrir los dientes y la encía que hace falta copiar, sin llegar al fondo del surco. Si no, «Marcar a mano»: clic por clic, en orden, dando la vuelta.', hecho: (p) => p.puntosBorde >= 3 },
+            { texto: 'Si el escaneo llega al fondo del surco, el borde puede salir de ahí: «Marcar el fondo», clic en el fondo del surco dando la vuelta, escribí cuántos mm antes del fondo termina y su fuente, y tocá «Borde desde el surco». Cada punto sube por la pendiente esos mm, medidos a lo largo de la vía de salida. En el paladar no hay pendiente: ahí el borde queda donde marcás (la línea de vibración). Si un punto choca contra una pared (el recorte del modelo), lo avisa.' },
             { texto: 'La vía de salida es hacia dónde se saca la cubeta de la boca (hacia oclusal). En un modelo cerrado sin base plana el programa la saca del lado áspero (dientes y cúspides; abajo queda la tapa lisa). Si igual quedó dado vuelta, «Invertir».' },
         ],
         paraQue: [
@@ -59,8 +60,9 @@ export const LECCIONES_CUBETA: PasoGuia<ProgresoCubeta>[] = [
         conceptos: [
             { termino: 'Vía de salida', def: 'La dirección en la que la cubeta sale de la boca. Todo lo que quedaría trabado en esa dirección se rellena.' },
             { termino: 'Socavado', def: 'La zona del diente debajo de su parte más ancha, vista desde la vía de salida.' },
+            { termino: 'Fondo del surco', def: 'El punto más profundo del vestíbulo, donde la encía del reborde se da vuelta hacia el labio o la mejilla. La cubeta termina unos milímetros antes, para que el material y el recortado muscular copien el borde.' },
         ],
-        errores: ['Un retiro tan grande que el contorno deja afuera las caras de los dientes: la cubeta tiene que pasar por la encía para que el material las copie.'],
+        errores: ['Marcar el fondo del surco sobre un modelo recortado al ras: el escaneo no tiene el surco y el punto choca contra la pared del recorte (lo avisa).', 'Un retiro tan grande que el contorno deja afuera las caras de los dientes: la cubeta tiene que pasar por la encía para que el material las copie.'],
     },
     {
         titulo: 'Espaciador y pared',
