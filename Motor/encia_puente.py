@@ -100,6 +100,95 @@ def _malla(m):
     return np.asarray(s.vert_properties)[:, :3].astype(float), np.asarray(s.tri_verts).astype(np.int64)
 
 
+def festoneado(piezas: dict, R, alto_mm: float) -> dict:
+    """Lo que hace falta para festonear la encía de una fila de dientes (`piezas` {fdi: {V, F}}) en el marco `R` (z local
+    hacia oclusal): por cada diente, lo más cervical, su centro en planta, la dirección de la arcada (hacia sus vecinas,
+    números de pieza consecutivos) y hasta dónde llega de cada lado a lo largo de ella —hasta su propia cara en el punto
+    de contacto con la vecina, o el borde de su franja cervical de `alto_mm` si no tiene—; y el punto de contacto de
+    cada par de vecinas."""
+    from scipy.spatial import cKDTree
+    loc = {int(f): np.asarray(p["V"], float) @ R.T for f, p in piezas.items()}
+    orden = sorted(loc, key=_lugar)
+    pares = [(a, b) for a, b in zip(orden, orden[1:])
+             if _lugar(a)[0] == _lugar(b)[0] and _lugar(b)[1] - _lugar(a)[1] == 1]
+    minimos = {f: float(L[:, 2].min()) for f, L in loc.items()}
+    franjas = {f: L[L[:, 2] <= minimos[f] + alto_mm][:, :2] for f, L in loc.items()}
+    contactos = {}         # (a, b): (el punto de contacto, lo más cerca de a, lo más cerca de b) en el marco local
+    for a_f, b_f in pares:
+        d_, i_ = cKDTree(loc[b_f]).query(loc[a_f])
+        # lo más cerca; si hay empate (dos caras paralelas), lo más oclusal de lo que está a la distancia mínima
+        cand = np.flatnonzero(d_ <= d_.min() + 0.05)
+        k_ = int(cand[np.argmax(loc[a_f][cand, 2])])
+        pa, pb = loc[a_f][k_], loc[b_f][i_[k_]]
+        contactos[(a_f, b_f)] = ((pa + pb) / 2, pa, pb)
+    marcos = {}
+    for fdi in orden:
+        c_ = loc[fdi][:, :2].mean(0)
+        vec = [f for f in orden if _lugar(f)[0] == _lugar(fdi)[0] and abs(_lugar(f)[1] - _lugar(fdi)[1]) == 1]
+        if vec:
+            cs = [loc[f][:, :2].mean(0) for f in vec]
+            tg = (cs[-1] - cs[0]) if len(cs) == 2 else (cs[0] - c_)
+        else:
+            q = franjas[fdi] - c_
+            tg = np.linalg.eigh(q.T @ q)[1][:, -1]
+        tg = tg / max(np.linalg.norm(tg), 1e-12)
+        s_ = (franjas[fdi] - c_) @ tg
+        w_ = float(np.abs((franjas[fdi] - c_) @ np.array([-tg[1], tg[0]])).max())
+        lados = [float(-s_.min()), float(s_.max())]
+        for (a_f, b_f), (_, pa, pb) in contactos.items():
+            if fdi in (a_f, b_f):
+                t_ = float(((pa if fdi == a_f else pb)[:2] - c_) @ tg)       # hasta su propia cara en el contacto
+                lados[1 if t_ > 0 else 0] = max(abs(t_), 0.5)
+        marcos[fdi] = (c_, tg, lados, w_)
+    return {"minimos": minimos, "marcos": marcos, "contactos": contactos, "pares": pares}
+
+
+def u_festoneado(f: dict, fdi: int, P2, recortar: bool = True):
+    """Dónde cae cada punto en planta a lo largo del diente: 0 en su centro, 1 en su contacto (de cada lado)."""
+    c_, tg, (a0, a1), _ = f["marcos"][fdi]
+    t_ = (np.asarray(P2) - c_) @ tg
+    u_ = np.where(t_ < 0, -t_ / a0, t_ / a1)
+    return np.clip(u_, 0.0, 1.0) if recortar else u_
+
+
+def debajo_festoneado(f: dict, cubre_mm: float, papila_mm: float, paso_mm: float, lo, hi, piso: float, techo: float, R):
+    """El sólido (en el mundo) debajo de la línea festoneada, en la grilla de `lo` a `hi` (en planta, marco local): sobre
+    cada diente, una parábola a lo largo de la arcada que cubre `cubre_mm` en el medio y sube `papila_mm` en cada
+    contacto; donde se pisan dos, la más baja. Cada parábola manda sólo en la zona de su diente (hasta media vez más allá
+    del contacto, 2 mm afuera de su ancho); fuera de toda zona el sólido llega a `techo` (no recorta)."""
+    X, Y = np.meshgrid(np.arange(lo[0], hi[0] + paso_mm, paso_mm), np.arange(lo[1], hi[1] + paso_mm, paso_mm),
+                       indexing="ij")
+    P2 = np.c_[X.ravel(), Y.ravel()]
+    Zt = np.full(len(P2), np.inf)
+    for fdi, (c_, tg, _, w_) in f["marcos"].items():
+        z_ = f["minimos"][fdi] + cubre_mm + papila_mm * u_festoneado(f, fdi, P2) ** 2
+        suya = (u_festoneado(f, fdi, P2, False) <= 1.5) & (np.abs((P2 - c_) @ np.array([-tg[1], tg[0]])) <= w_ + 2.0)
+        Zt = np.where(suya, np.minimum(Zt, z_), Zt)
+    Zt = np.minimum(Zt, techo)
+    return _debajo_de(X, Y, Zt.reshape(X.shape), R, piso)
+
+
+def medir_papilas(f: dict, Le, cubre_mm: float, papila_mm: float):
+    """La punta de cada papila en la encía terminada (`Le`: sus vértices en el marco local): lo más alto cerca del
+    punto de contacto, sobre el cuello más bajo de las dos más lo que cubre. Si los dientes se tocan más abajo que la
+    punta pedida, la papila llega hasta el contacto: se avisa. Devuelve (papilas, avisos)."""
+    papilas, avisos = [], []
+    pedida = f"{papila_mm:g}".replace(".", ",")
+    for (a_f, b_f), (pc, _, _) in f["contactos"].items():
+        base = min(f["minimos"][a_f], f["minimos"][b_f]) + cubre_mm
+        cerca_ = np.linalg.norm(Le[:, :2] - pc[:2], axis=1) < 1.5
+        pico = float(Le[cerca_, 2].max()) - base if cerca_.any() else 0.0
+        al_contacto = float(pc[2]) - base
+        papilas.append({"entre": [int(a_f), int(b_f)], "sube_mm": round(pico, 3), "contacto_mm": round(al_contacto, 3)})
+        if pico < min(papila_mm, al_contacto) - 0.2:
+            avisos.append(f"la papila entre la {a_f} y la {b_f} sube {pico:.2f} mm, menos que lo pedido "
+                          f"({pedida} mm).".replace(".", ",", 1))
+        elif al_contacto < papila_mm - 0.2:
+            avisos.append(f"entre la {a_f} y la {b_f} los dientes se tocan a {al_contacto:.2f} mm sobre la línea de "
+                          f"la encía: la papila llega hasta el contacto, no a los {pedida} mm pedidos.".replace(".", ",", 1))
+    return papilas, avisos
+
+
 def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, paso_mm: float = 0.2) -> dict:
     """La encía (ver el docstring del módulo). `V, F`: el escaneo del reborde; `eje`: del reborde hacia la boca;
     `piezas`: {fdi: {V, F}} (las unidades del puente, del encerado)."""
@@ -144,62 +233,12 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
         s = _solido(c.vertices, c.faces)
         encia = s if encia is None else encia + s
 
-    # el festoneado: por cada unidad, su centro, la dirección de la arcada (hacia sus vecinas) y hasta dónde llega de
-    # cada lado a lo largo de ella: hasta el punto de contacto con la vecina, o el borde de su franja si no tiene
-    pz_por = {int(k): v for k, v in piezas.items()}
-    loc = {f: np.asarray(pz_por[f]["V"], float) @ R.T for f in orden}
-    contactos = {}         # (a, b): (el punto de contacto, lo más cerca de a, lo más cerca de b) en el marco local
-    for a_f, b_f in pares:
-        d_, i_ = cKDTree(loc[b_f]).query(loc[a_f])
-        # lo más cerca; si hay empate (dos caras paralelas), lo más oclusal de lo que está a la distancia mínima
-        cand = np.flatnonzero(d_ <= d_.min() + 0.05)
-        k_ = int(cand[np.argmax(loc[a_f][cand, 2])])
-        pa, pb = loc[a_f][k_], loc[b_f][i_[k_]]
-        contactos[(a_f, b_f)] = ((pa + pb) / 2, pa, pb)
-    marco_u = {}
-    for fdi in orden:
-        c_ = loc[fdi][:, :2].mean(0)
-        vec = [f for f in orden if _lugar(f)[0] == _lugar(fdi)[0] and abs(_lugar(f)[1] - _lugar(fdi)[1]) == 1]
-        if vec:
-            cs = [loc[f][:, :2].mean(0) for f in vec]
-            tg = (cs[-1] - cs[0]) if len(cs) == 2 else (cs[0] - c_)
-        else:
-            q = franjas[fdi][:, :2] - c_
-            tg = np.linalg.eigh(q.T @ q)[1][:, -1]
-        tg = tg / max(np.linalg.norm(tg), 1e-12)
-        s_ = (franjas[fdi][:, :2] - c_) @ tg
-        w_ = np.abs((franjas[fdi][:, :2] - c_) @ np.array([-tg[1], tg[0]])).max()
-        lados = [float(-s_.min()), float(s_.max())]
-        for (a_f, b_f), (_, pa, pb) in contactos.items():
-            if fdi in (a_f, b_f):
-                t_ = float(((pa if fdi == a_f else pb)[:2] - c_) @ tg)       # hasta su propia cara en el contacto
-                lados[1 if t_ > 0 else 0] = max(abs(t_), 0.5)
-        marco_u[fdi] = (c_, tg, lados, float(w_))
-
-    def _u(fdi, P2, recortar=True):
-        c_, tg, (a0, a1), _ = marco_u[fdi]
-        t_ = (P2 - c_) @ tg
-        u_ = np.where(t_ < 0, -t_ / a0, t_ / a1)
-        return np.clip(u_, 0.0, 1.0) if recortar else u_
-
-    def _suya(fdi, P2):
-        """Los puntos (en planta) que caen en la zona de la unidad: hasta media vez más allá de su contacto a lo largo de
-        la arcada y hasta 2 mm afuera de su ancho; fuera de ahí su línea de encía no manda."""
-        c_, tg, _, w_ = marco_u[fdi]
-        return (_u(fdi, P2, False) <= 1.5) & (np.abs((P2 - c_) @ np.array([-tg[1], tg[0]])) <= w_ + 2.0)
-
+    fest = festoneado(piezas, R, cotas.cubre_mm + cotas.papila_mm)
     if cotas.papila_mm:
         todo = np.vstack(capsulas)
-        lo_, hi_ = todo[:, :2].min(0) - 2.0, todo[:, :2].max(0) + 2.0
-        X, Y = np.meshgrid(np.arange(lo_[0], hi_[0] + paso_mm, paso_mm), np.arange(lo_[1], hi_[1] + paso_mm, paso_mm),
-                           indexing="ij")
-        P2 = np.c_[X.ravel(), Y.ravel()]
-        Zt = np.full(len(P2), np.inf)
-        for fdi in marco_u:
-            z_ = minimos[fdi] + cotas.cubre_mm + cotas.papila_mm * _u(fdi, P2) ** 2
-            Zt = np.where(_suya(fdi, P2), np.minimum(Zt, z_), Zt)
-        Zt = np.where(np.isfinite(Zt), Zt, float(todo[:, 2].max()) + 5.0)          # fuera de toda unidad no se recorta
-        Vb, Fb = _debajo_de(X, Y, Zt.reshape(X.shape), R, float(todo[:, 2].min()) - 5.0)
+        Vb, Fb = debajo_festoneado(fest, cotas.cubre_mm, cotas.papila_mm, paso_mm, todo[:, :2].min(0) - 2.0,
+                                   todo[:, :2].max(0) + 2.0, float(todo[:, 2].min()) - 5.0,
+                                   float(todo[:, 2].max()) + 5.0, R)
         encia = encia ^ _solido(Vb, Fb)
 
     # por abajo: el reborde más la separación, en planta donde está la encía
@@ -250,7 +289,7 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
         Vp = np.asarray(pz["V"], float)
         h = Vp @ n
         en_encia = mas_cercano(me, Vp, hasta=SOBRE_MM)[1] < SOBRE_MM
-        u = _u(int(fdi), (Vp @ R.T)[:, :2])
+        u = u_festoneado(fest, int(fdi), (Vp @ R.T)[:, :2])
         medio = en_encia & (u < 0.15)
         cubre = float(h[medio].max() - h.min()) if medio.any() else (float(h[en_encia].max() - h.min()) if en_encia.any() else 0.0)
         sube = float(h[en_encia].max() - h.min()) - cubre if en_encia.any() else 0.0
@@ -264,27 +303,10 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
         if al < cotas.separacion_mm:
             avisos.append(f"la {fdi} queda a {al:.2f} mm del reborde, menos que la separación pedida: el diente mismo "
                           f"está más cerca que la encía. Subirlo o desgastarlo por cervical.".replace(".", ",", 1))
-    # la punta de cada papila: lo más alto de la encía cerca del punto de contacto, sobre el cuello más bajo de las dos
-    # más lo que cubre. Si los dientes se tocan más abajo que la punta pedida, la papila llega hasta el contacto.
     papilas = []
     if cotas.papila_mm:
-        Le = np.asarray(me.vertices) @ R.T
-        for (a_f, b_f), (pc, _, _) in contactos.items():
-            base = min(minimos[a_f], minimos[b_f]) + cotas.cubre_mm
-            cerca_ = np.linalg.norm(Le[:, :2] - pc[:2], axis=1) < 1.5
-            pico = float(Le[cerca_, 2].max()) - base if cerca_.any() else 0.0
-            al_contacto = float(pc[2]) - base
-            papilas.append({"entre": [int(a_f), int(b_f)], "sube_mm": round(pico, 3),
-                            "contacto_mm": round(al_contacto, 3)})
-            esperado = min(cotas.papila_mm, al_contacto)
-            pedida = f"{cotas.papila_mm:g}".replace(".", ",")
-            if pico < esperado - 0.2:
-                avisos.append(f"la papila entre la {a_f} y la {b_f} sube {pico:.2f} mm, menos que lo pedido "
-                              f"({pedida} mm).".replace(".", ",", 1))
-            elif al_contacto < cotas.papila_mm - 0.2:
-                avisos.append(f"entre la {a_f} y la {b_f} los dientes se tocan a {al_contacto:.2f} mm sobre la línea de "
-                              f"la encía: la papila llega hasta el contacto, no a los {pedida} mm pedidos."
-                              .replace(".", ",", 1))
+        papilas, av = medir_papilas(fest, np.asarray(me.vertices) @ R.T, cotas.cubre_mm, cotas.papila_mm)
+        avisos += av
     ok = bool(me.is_watertight and len(pedazos) == 1 and separacion is not None
               and separacion["min_mm"] >= cotas.separacion_mm - paso_mm / 2
               and all(m["encia_sobre_el_cuello_mm"] >= cotas.cubre_mm - 0.1 and m["al_reborde_mm"] >= cotas.separacion_mm

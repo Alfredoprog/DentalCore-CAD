@@ -317,6 +317,20 @@ ok(not any("encerado deja menos" in x for x in b["avisos"]), "sin el aviso de la
 dent = [m["al_reborde_mm"] for m in b["medido"].values()]
 ok(b["aprueba"] and min(dent) >= 1.5, "con el plano a 14/11 mm debajo de cada diente entra el mínimo: aprueba",
    f"al reborde mín {min(dent):.2f} mm")
+# festoneada: papila de 2 mm sobre la línea de 1,5 de la encía; en el medio de cada diente sigue 1,5
+cbf = pt.CotasBase(espesor_mm=2.0, espesor_minimo_mm=1.5, alivio_mm=0.0, encia_cervical_mm=1.5, fuente=FU, papila_mm=2.0)
+bf = pt.disenar_base(Vs, Fs, eje, bp, cbf, P, n, paso_mm=0.3)
+cubf = [m["encia_sobre_el_cuello_mm"] for m in bf["medido"].values()]
+papf = [(p["entre"], p["sube_mm"], p["contacto_mm"]) for p in bf["papilas"]]
+esp = [min(2.0, p["contacto_mm"]) for p in bf["papilas"]]
+ok(bf["estanca"] and bf["aprueba"] and min(cubf) > 1.5 - 0.35 and max(cubf) < 1.5 + 0.35 and len(papf) == len(P) - 1
+   and all(abs(p[1] - e) < 0.35 for p, e in zip(papf, esp)),
+   "base festoneada: estanca, aprueba, 1,5 en el medio de cada cuello y la papila sube 2 (o hasta el contacto) en cada tronera",
+   f"medio {min(cubf):.2f} a {max(cubf):.2f} · {papf} · {bf['avisos']}")
+solf = max((pt._solido(bf["vertices"], bf["caras"], "base") ^ pt._solido(P[f]["V"], P[f]["F"], "")).volume() for f in P)
+ok(solf < 0.05 and abs(bf["volumen_mm3"] - b["volumen_mm3"]) > 5,
+   "festoneada: los dientes siguen en sus alvéolos y la base cambió (la encía sube entre los dientes)",
+   f"solape {solf:.4f} · volumen {b['volumen_mm3']:.0f} → {bf['volumen_mm3']:.0f} mm³")
 # contraprueba: con el plano 2 mm más bajo que lo que miden los dientes, alguno toca el reborde y no aprueba
 rb = pt.montar(Vs, Fs, eje, "superior", pt.CotasMontaje(altura_anterior_mm=3.0, altura_posterior_mm=2.5,
                                                          adelante_anterior_mm=2.0, fuente=FU))

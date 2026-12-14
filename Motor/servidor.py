@@ -3753,7 +3753,7 @@ def _protesis_montaje(estado, a):
 @operacion("protesis_base", "prótesis total: la base con la encía debajo de los dientes del encerado, con sus alvéolos — protesis_total.disenar_base")
 def _protesis_base(estado, a):
     """`malla`, `eje`, `borde` (el confirmado), `cotas` {espesor_mm, espesor_minimo_mm, alivio_mm, encia_cervical_mm,
-    fuente}, `paso_mm` (0,3), opcional `post_dam` {linea: puntos, profundidad_mm, ancho_mm, fuente} (superior) y `alivios`
+    papila_mm? (el festoneado), fuente}, `paso_mm` (0,3), opcional `post_dam` {linea: puntos, profundidad_mm, ancho_mm, fuente} (superior) y `alivios`
     [{contorno: puntos, alivio_mm, rampa_mm, fuente}]. Los dientes son los del encerado de esa arcada (el montaje, con lo que se haya ajustado).
     Escribe la base con los alvéolos, los dientes juntos y la prótesis entera (base + dientes) en STL."""
     import protesis_total as pt
@@ -3772,7 +3772,8 @@ def _protesis_base(estado, a):
         eje = eje / np.linalg.norm(eje)
         c = a["cotas"]
         cotas = pt.CotasBase(float(c["espesor_mm"]), float(c["espesor_minimo_mm"]), float(c["alivio_mm"]),
-                             float(c["encia_cervical_mm"]), str(c.get("fuente", "")))
+                             float(c["encia_cervical_mm"]), str(c.get("fuente", "")),
+                             papila_mm=float(c.get("papila_mm") or 0.0))
         normal = (estado.get("protesis", {}).get(nombre) or {}).get("plano_normal")
         pd = a.get("post_dam")
         if pd:
@@ -3806,7 +3807,7 @@ def _protesis_base(estado, a):
     return {"aprueba": r["aprueba"], "avisos": r["avisos"], "archivo": f"protesis_base_{nombre}.drc", "stl": archivos,
             "estanca": r["estanca"], "volumen_mm3": r["volumen_mm3"], "espesor": r["espesor"],
             "piezas": [{"fdi": f, **m} for f, m in sorted(r["medido"].items())], "post_dam": r["post_dam"],
-            "alivios": r["alivios"], "procedencia": {"modulo": "Motor/protesis_total.py disenar_base (ferula.disenar con la encía por fuera)",
+            "alivios": r["alivios"], "papilas": r["papilas"], "procedencia": {"modulo": "Motor/protesis_total.py disenar_base (ferula.disenar con la encía por fuera)",
                             "fuente": cotas.fuente}}
 
 

@@ -145,6 +145,7 @@ export function PantallaProtesis() {
         setOcupado('Armando la base con la encía (alrededor de un minuto)…');
         const cotas: Record<string, unknown> = { fuente: fuenteB };
         for (const { k } of BASE) cotas[k] = num(cb[k] ?? '');
+        if (lleno(cb.papila_mm ?? '')) cotas.papila_mm = num(cb.papila_mm ?? '');
         const pd = postDam.length >= 2
             ? { post_dam: { linea: postDam, profundidad_mm: num(cpd.profundidad_mm ?? ''), ancho_mm: num(cpd.ancho_mm ?? ''), fuente: fuentePd } }
             : {};
@@ -291,6 +292,8 @@ export function PantallaProtesis() {
                                     className="w-full h-8 rounded-md bg-acento text-white font-bold disabled:opacity-50">Armar la encía</button>
                         </>) : (<>
                         {BASE.map(({ k, etiqueta, ayuda }) => campo(`protesis-${k}`, cb[k] ?? '', (v) => setCb((c) => ({ ...c, [k]: v })), etiqueta, ayuda))}
+                        {campo('protesis-base-papila_mm', cb.papila_mm ?? '', (v) => setCb((c) => ({ ...c, papila_mm: v })), 'Papila (opcional)',
+                               'festoneado: cuánto sube la encía entre diente y diente sobre la línea del medio; vacío = borde recto')}
                         <input id="protesis-fuente-base" value={fuenteB} placeholder="Fuente (IFU de la resina de base, literatura…)" onChange={(e) => setFuenteB(e.target.value)}
                                className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
                         {cual === 'superior' && (<>
@@ -360,6 +363,7 @@ export function PantallaProtesis() {
                         <div>Base, lo más fino: {mm(base.espesor.min_mm)} (mín. del material {mm(base.espesor.minimo_mm, 1)}) · mediana {mm(base.espesor.mediana_mm)}</div>
                         <div>Encía sobre el cuello: {mm(Math.min(...base.piezas.map((p) => p.encia_sobre_el_cuello_mm)))} a {mm(Math.max(...base.piezas.map((p) => p.encia_sobre_el_cuello_mm)))}</div>
                         <div>Del diente al reborde, lo menos: {mm(Math.min(...base.piezas.map((p) => p.al_reborde_mm)))}</div>
+                        {base.papilas.length > 0 && <div id="protesis-base-papilas">Papilas: suben {mm(Math.min(...base.papilas.map((p) => p.sube_mm)))} a {mm(Math.max(...base.papilas.map((p) => p.sube_mm)))} sobre la línea de la encía, en {base.papilas.length} troneras</div>}
                         {base.alivios.map((z, i) => <div key={i} className="protesis-alivio-medido">Zona de alivio {i + 1} ({z.area_mm2.toFixed(0)} mm²): {z.separacion_mm ? `separada ${mm(z.separacion_mm.min)} a ${mm(z.separacion_mm.mediana)} (pedido ${mm(z.separacion_mm.pedido)})` : 'sin medir'}</div>)}
                         {base.post_dam && <div id="protesis-postdam-medido">Post-dam: {mm(base.post_dam.largo_mm, 1)} de largo, entra en el paladar {mm(base.post_dam.entra_mm.min)} a {mm(base.post_dam.entra_mm.max)}</div>}
                         <div>Volumen de la base: {base.volumen_mm3?.toFixed(0)} mm³ · {base.estanca ? 'estanca' : 'NO estanca'}</div>

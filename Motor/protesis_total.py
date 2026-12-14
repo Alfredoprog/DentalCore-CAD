@@ -562,6 +562,7 @@ class CotasBase:
     alivio_mm: float
     encia_cervical_mm: float
     fuente: str
+    papila_mm: float = 0.0      # 0 = el borde de la encía recto; > 0, festoneado (encia_puente.festoneado)
 
     def verificar(self) -> None:
         f = (self.fuente or "").strip()
@@ -574,6 +575,8 @@ class CotasBase:
                                   ("encía sobre el cuello", self.encia_cervical_mm, 0.0, 4.0)):
             if not np.isfinite(v) or not lo <= v <= hi:
                 raise ValueError(f"{nombre} de {v} mm: fuera de rango ({lo} a {hi}).")
+        if self.papila_mm and not (np.isfinite(self.papila_mm) and 0.5 <= self.papila_mm <= 5.0):
+            raise ValueError(f"papila de {self.papila_mm} mm: fuera de rango (0,5 a 5).")
         if self.espesor_mm < self.espesor_minimo_mm:
             raise ValueError(f"el espesor de la base ({self.espesor_mm} mm) es menor que el mínimo del material "
                              f"({self.espesor_minimo_mm} mm).")
@@ -760,9 +763,18 @@ def disenar_base(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: Co
         if not cerca:
             raise ValueError(f"la {fdi} no está sobre el reborde.")
         hasta = float((V[cerca] @ n).min()) - 2.0
-        Ve, Fe = encia(Vp, n, cotas.encia_cervical_mm, hasta)
+        Ve, Fe = encia(Vp, n, cotas.encia_cervical_mm + cotas.papila_mm, hasta)
         encias[fdi] = (Ve, Fe)
         exterior.append((Ve, Fe))                          # sólo la encía: el diente va aparte, en su alvéolo
+    if cotas.papila_mm:
+        # festoneada: la tronera entre vecinas se llena hasta la papila (la cápsula de las dos encías juntas)
+        import encia_puente as ep
+        claves = {int(k): k for k in encias}
+        orden = sorted(claves, key=ep._lugar)
+        for a_, b_ in zip(orden, orden[1:]):
+            if ep._lugar(a_)[0] == ep._lugar(b_)[0] and ep._lugar(b_)[1] - ep._lugar(a_)[1] == 1:
+                c = trimesh.convex.convex_hull(np.vstack([encias[claves[a_]][0], encias[claves[b_]][0]]))
+                exterior.append((np.asarray(c.vertices), np.asarray(c.faces)))
     cf = CotasFerula(separador_mm=cotas.alivio_mm, retencion_mm=0.0, espesor_oclusal_mm=cotas.espesor_mm,
                      espesor_periferico_mm=cotas.espesor_mm, impronta_mm=0.0, espesor_minimo_mm=cotas.espesor_minimo_mm,
                      fuente=cotas.fuente)
@@ -770,6 +782,18 @@ def disenar_base(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: Co
     if "vertices" not in r:
         return {"aprueba": False, "avisos": r["avisos"]}
     entera = _solido(r["vertices"], r["caras"], "la base")
+    fest = None
+    if cotas.papila_mm:
+        # el festoneado: la encía de cada diente sube hasta la papila en los contactos y baja en el medio
+        import encia_puente as ep
+        from ferula import marco
+        Rn = marco(n)
+        fest = ep.festoneado(piezas, Rn, cotas.encia_cervical_mm + cotas.papila_mm)
+        Lb = np.asarray(r["vertices"], float) @ Rn.T
+        Vf, Ff = ep.debajo_festoneado(fest, cotas.encia_cervical_mm, cotas.papila_mm, paso_mm, Lb[:, :2].min(0) - 1.0,
+                                      Lb[:, :2].max(0) + 1.0, float(Lb[:, 2].min()) - 5.0, float(Lb[:, 2].max()) + 5.0,
+                                      Rn)
+        entera = entera ^ _solido(Vf, Ff, "el festoneado")
     restar = None                                          # los dientes (los alvéolos) y los huecos de alivio
     for pz in piezas.values():
         s = _solido(pz["V"], pz["F"], "un diente")
@@ -800,12 +824,24 @@ def disenar_base(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: Co
         h = Vp @ n
         en_base = mas_cercano(mb, Vp, hasta=0.02)[1] < 0.02
         cubre = float(h[en_base].max() - h.min()) if en_base.any() else 0.0
+        sube = 0.0
+        if fest is not None and en_base.any():
+            import encia_puente as ep
+            medio = en_base & (ep.u_festoneado(fest, int(fdi), (Vp @ Rn.T)[:, :2]) < 0.15)
+            if medio.any():
+                sube, cubre = cubre - float(h[medio].max() - h.min()), float(h[medio].max() - h.min())
         bajo = float(mas_cercano(escaneo, Vp[h <= h.min() + 1.0])[1].min())
-        medido[fdi] = {"encia_sobre_el_cuello_mm": round(cubre, 3), "al_reborde_mm": round(bajo, 3)}
+        medido[fdi] = {"encia_sobre_el_cuello_mm": round(cubre, 3), "sube_sobre_el_diente_mm": round(sube, 3),
+                       "al_reborde_mm": round(bajo, 3)}
         if bajo < cotas.espesor_minimo_mm + cotas.alivio_mm:
             avisos.append(f"la {fdi} queda a {bajo:.2f} mm del reborde: debajo no entra el mínimo de base "
                           f"({cotas.espesor_minimo_mm} mm). Subir el plano oclusal o desgastar el diente por cervical, "
                           f"como se hace en el laboratorio.")
+    papilas = []
+    if fest is not None:
+        import encia_puente as ep
+        papilas, av = ep.medir_papilas(fest, Vb @ Rn.T, cotas.encia_cervical_mm, cotas.papila_mm)
+        avisos += av
     if pd is not None:
         # medido en la base terminada: lo que entra en el escaneo a lo largo de la línea (en las columnas del cordón)
         from ferula import marco
@@ -868,4 +904,5 @@ def disenar_base(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: Co
     return {"aprueba": ok, "avisos": avisos, "vertices": Vb, "caras": Fb, "estanca": bool(mb.is_watertight),
             "volumen_mm3": float(mb.volume) if mb.is_watertight else None,
             "entera": (np.asarray(r["vertices"]), np.asarray(r["caras"])), "encias": encias,
-            "espesor": r["espesor"], "medido": medido, "cotas": cotas, "post_dam": pd, "alivios": huecos}
+            "espesor": r["espesor"], "medido": medido, "cotas": cotas, "post_dam": pd, "alivios": huecos,
+            "papilas": papilas}

@@ -89,6 +89,7 @@ export const LECCIONES_PROTESIS: PasoGuia<ProgresoProtesis>[] = [
             { texto: 'Escribí el espesor de la base, el mínimo del material, el alivio y cuánto del cuello del diente cubre la encía, con su fuente (las instrucciones de la resina de base).' },
             { texto: 'En la superior, si querés el post-dam: «Marcar el post-dam» y clic sobre el paladar por la línea de vibración, de una escotadura hamular a la otra; «Listo», y escribí la profundidad y el ancho con su fuente. Es opcional: sin marcar, la base no lo lleva.' },
             { texto: 'Si hay zonas que no tienen que cargar (la papila incisiva, el rafe, un torus): «Marcar una zona», clic alrededor dando la vuelta y «Listo»; se pueden marcar varias. Escribí cuánto más se separa la base adentro y la rampa desde el contorno, con su fuente.' },
+            { texto: 'Opcional, la papila: con ella el borde de la encía deja de ser recto y hace el festoneado, igual que en la encía del puente.' },
             { texto: 'Tocá «Armar la base». Leé lo medido: el espesor más fino, la encía sobre cada cuello y la distancia de cada diente al reborde.', hecho: (p) => p.base },
             { texto: 'Si aprueba, bajá la base (con los alvéolos), los dientes y la prótesis entera.', hecho: (p) => p.aprueba },
         ],

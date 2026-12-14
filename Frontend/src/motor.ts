@@ -560,7 +560,9 @@ export interface ProtesisMontaje {
 export interface ProtesisBase {
     aprueba: boolean; avisos: string[]; archivo: string; stl: { base: string; dientes: string; entera: string };
     estanca: boolean; volumen_mm3: number | null; espesor: { min_mm: number | null; mediana_mm: number | null; minimo_mm: number };
-    piezas: { fdi: number; encia_sobre_el_cuello_mm: number; al_reborde_mm: number }[];
+    piezas: { fdi: number; encia_sobre_el_cuello_mm: number; sube_sobre_el_diente_mm: number; al_reborde_mm: number }[];
+    /** con el festoneado: cuánto sube cada papila sobre la línea de la encía y a qué altura se tocan los dientes */
+    papilas: { entre: number[]; sube_mm: number; contacto_mm: number }[];
     post_dam: { largo_mm: number; profundidad_max_mm: number; entra_mm: { min: number; mediana: number; max: number } } | null;
     alivios: { area_mm2: number; separacion_mm: { min: number; mediana: number; pedido: number } | null }[];
 }
