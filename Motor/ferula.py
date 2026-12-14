@@ -749,8 +749,8 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
             bajo_ferula.append(float(2 * np.linalg.norm(Vl[lz] - c_lz, axis=1).max()))
     if bajo_ferula:
         avisos.append(f"el escaneo tiene {len(bajo_ferula)} agujero(s) debajo de la férula (el mayor de "
-                      f"{max(bajo_ferula):.1f} mm): ahí la base copia el borde del agujero y no la superficie del diente. "
-                      f"Cerrarlos con el editor antes de diseñar.")
+                      f"{max(bajo_ferula):.1f} mm): ".replace(".", ",") + "ahí la base copia el borde del agujero y no la "
+                      "superficie del diente. Cerrarlos con el editor antes de diseñar.")
     rng = np.random.default_rng(0)
     muestra = lambda idx: idx if len(idx) <= 6000 else rng.choice(idx, 6000, replace=False)  # noqa: E731
     sep = None

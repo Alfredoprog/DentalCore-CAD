@@ -629,6 +629,14 @@ export interface Llave {
     };
 }
 
+/** `llave_etapas`: las guías por etapa de una carilla, una llave por paso, medidas por Motor/llave_reduccion.py. */
+export interface GuiaEtapa {
+    etapa: 'incisal' | 'vestibular_incisal' | 'vestibular_cervical' | 'cervical'; orden: number; nombre: string; profundidad_mm: number;
+    aprueba: boolean; estanca: boolean; cuerpos: number; volumen_mm3: number; reduccion_medida_mm?: number | null;
+    canales: { llega: boolean; libre: boolean; profundidad_mm?: number }[]; archivo: string; stl: string;
+}
+export interface LlaveEtapas { aprueba: boolean; avisos: string[]; guias?: GuiaEtapa[]; procedencia?: { referencia: string; fuente: string } }
+
 /** `ferula`: la férula diseñada, con lo MEDIDO sobre su malla (no las cotas) y de dónde salió cada número. */
 /** El encerado diagnóstico (`encerado`): las piezas viven en el Motor; la vista es un solo Draco con todas. */
 /** El puente adhesivo (op `maryland`): lo medido por Motor/maryland.py. */

@@ -4102,6 +4102,55 @@ def _llave_reduccion(estado, a):
                                       "ranuras vertical, horizontal o en cruz; canales con tope; reducción y profundidad medidas)", "fuente": cotas.fuente}}
 
 
+@operacion("llave_etapas", "guías por etapa de una carilla: una llave por paso (incisal, vestibular en dos planos, margen), cada una con su ventana; mide lo tallado en cada una — llave_reduccion.disenar_etapas")
+def _llave_etapas(estado, a):
+    """`malla` (el objetivo sin tallar), `eje`, `borde`, `cotas` (las de `llave_reduccion`; `ranura_largo_mm` es el ancho
+    de cada ventana a lo largo de la arcada y `fuente_reduccion` la de las profundidades), `incisal`, `division`,
+    `margen` (puntos del diente), `profundidades` {incisal?, vestibular_incisal?, vestibular_cervical?, cervical?},
+    `canales` {etapa: [puntos]} y `talladas` {etapa: malla cargada} (opcionales). Escribe una llave por etapa."""
+    import llave_reduccion as lr
+    from exportar_draco import codificar
+    from exportar_stl import escribir_stl
+
+    nombre = a.get("malla")
+    if nombre not in estado["mallas"]:
+        return {"aprueba": False, "avisos": [f"«{nombre}» no está cargada. Se carga con `abrir_malla`."]}
+    V, F = (np.asarray(x) for x in estado["mallas"][nombre])
+    talladas = {}
+    for e, m in (a.get("talladas") or {}).items():
+        if m not in estado["mallas"]:
+            return {"aprueba": False, "avisos": [f"«{m}» (lo tallado en la etapa {e}) no está cargada."]}
+        talladas[e] = tuple(np.asarray(x) for x in estado["mallas"][m])
+    try:
+        eje = np.asarray(a["eje"], float)
+        eje = eje / np.linalg.norm(eje)
+        c = a["cotas"]
+        num = lambda k: float(c.get(k) or 0)  # noqa: E731
+        cotas = lr.CotasLlave(num("holgura_mm"), num("espesor_mm"), num("espesor_minimo_mm"), num("ranura_mm"),
+                              str(c.get("fuente", "")), fuente_reduccion=str(c.get("fuente_reduccion", "")),
+                              ranura_largo_mm=num("ranura_largo_mm"), canal_fresa_mm=num("canal_fresa_mm"),
+                              canal_fresa_largo_mm=num("canal_fresa_largo_mm"))
+        r = lr.disenar_etapas(V, F, eje, np.asarray(a["borde"], float), cotas, a["incisal"], a["division"], a["margen"],
+                              {k: float(v) for k, v in a["profundidades"].items()}, talladas=talladas,
+                              canales=a.get("canales") or {}, paso_mm=float(a.get("paso_mm", 0.2)))
+    except KeyError as e:
+        return {"aprueba": False, "avisos": [f"faltan datos de las guías (eje, borde, medidas, puntos y profundidades): {e}"]}
+    except ValueError as e:
+        return {"aprueba": False, "avisos": [str(e)]}
+    guias = []
+    for g in r["guias"]:
+        nom = f"guia_{g['orden']}_{g['etapa']}_{nombre}"
+        with open(os.path.join(estado["salida"], nom + ".stl"), "wb") as fh:
+            fh.write(escribir_stl(g["vertices"], g["caras"], nom))
+        with open(os.path.join(estado["salida"], nom + ".drc"), "wb") as fh:
+            fh.write(codificar(g["vertices"], g["caras"], tolerancia_mm=0.01).datos)
+        guias.append({"etapa": g["etapa"], "orden": g["orden"], "nombre": g["nombre"], "profundidad_mm": g["profundidad_mm"],
+                      "aprueba": g["aprueba"], "estanca": g["estanca"], "cuerpos": g["cuerpos"],
+                      "volumen_mm3": g["volumen_mm3"], "reduccion_medida_mm": g.get("reduccion_medida_mm"),
+                      "canales": g["medido"]["canales"], "archivo": nom + ".drc", "stl": nom + ".stl"})
+    return {"aprueba": r["aprueba"], "avisos": r["avisos"], "guias": guias, "procedencia": r["procedencia"]}
+
+
 @operacion("encia_puente", "la encía artificial del puente (fijo, sobre implantes) debajo de los dientes del encerado, con las troneras llenas y la separación al reborde medida — encia_puente.disenar")
 def _encia_puente(estado, a):
     """`malla` (el reborde), `eje` (del reborde hacia la boca), `cotas` {cubre_mm, separacion_mm, papila_mm?, fuente},

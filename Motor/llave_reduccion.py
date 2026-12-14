@@ -140,12 +140,16 @@ def _direcciones(c_xy, Bxy, centro_xy, lado):
     return tg, vb
 
 
-def _en_la_ranura(L, c, tg, vb, tipo, ancho, largo):
+def _en_la_ranura(L, c, tg, vb, tipo, ancho, largo, banda=None):
     """Qué puntos (marco local) caen en la ranura: la vertical, del cruce hacia afuera a no más de `RADIO_DIENTE_MM` del
     punto; la horizontal, la banda de `ancho` a la altura del punto, `largo` a lo largo de la arcada, del lado pedido; la
     cruz, esa banda más la vertical de `ancho` y `largo` de alto, también sólo del lado pedido."""
     d = L[:, :2] - c[:2]
     u, v, z = d @ tg, d @ vb, L[:, 2] - c[2]
+    if tipo == "banda":
+        za, zb, atraviesa = banda
+        lado_b = (np.abs(v) < RADIO_DIENTE_MM) if atraviesa else ((v >= -1.0) & (v < RADIO_DIENTE_MM))
+        return lado_b & (np.abs(u) < largo / 2) & (L[:, 2] >= za) & (L[:, 2] <= zb)
     if tipo == "vertical":
         return (np.abs(u) < ancho / 2) & (v >= -CRUCE_MM) & (np.linalg.norm(d, axis=1) < RADIO_DIENTE_MM)
     lado = (v >= -1.0) & (v < RADIO_DIENTE_MM)
@@ -155,7 +159,7 @@ def _en_la_ranura(L, c, tg, vb, tipo, ancho, largo):
     return lado & banda
 
 
-def _medir_reduccion(objetivo, tallada, R, c, tg, vb, ancho, cotas, tipo="vertical", largo=0.0):
+def _medir_reduccion(objetivo, tallada, R, c, tg, vb, ancho, cotas, tipo="vertical", largo=0.0, banda=None):
     """La reducción en la ranura: el objetivo que cae en ella (`_en_la_ranura`), su distancia a lo tallado, separada en
     caras oclusales/incisales y axiales."""
     Lc = objetivo.triangles_center @ R.T
@@ -166,7 +170,7 @@ def _medir_reduccion(objetivo, tallada, R, c, tg, vb, ancho, cotas, tipo="vertic
     P, cara = trimesh.sample.sample_surface(sub, n, seed=0)
     N = sub.face_normals[cara] @ R.T
     L = P @ R.T
-    en = _en_la_ranura(L, c, tg, vb, tipo, ancho, largo)
+    en = _en_la_ranura(L, c, tg, vb, tipo, ancho, largo, banda)
     dist = mas_cercano(tallada, P[en])[1] if en.any() else np.zeros(0)
     Nz = N[en, 2]
     tallado = dist > TALLADO_MM
@@ -186,7 +190,8 @@ def disenar(V, F, eje, borde, cotas: CotasLlave, ranuras=(), tallada=None, canal
     """La llave sobre el objetivo `V, F` (escaneo abierto o modelo: el encerado sobre la arcada) con la vía de entrada
     `eje` (de los dientes hacia la llave) y el `borde` en planta. `ranuras`: [{"punto": p, "lado": "vestibular"|"lingual",
     "tipo": "vertical" (por defecto: el punto en el borde incisal o el surco central) | "horizontal" | "cruz" (el punto
-    sobre la cara, a la altura que se quiere ver)}]. `tallada`: (V, F) del escaneo con los dientes ya tallados, en el
+    sobre la cara, a la altura que se quiere ver) | "banda" (la ventana desde la altura del punto hasta la de `hasta`, o
+    hasta arriba si falta; `atraviesa`: de lado a lado, con el techo)}]. `tallada`: (V, F) del escaneo con los dientes ya tallados, en el
     mismo lugar. `canales`: un punto sobre la cara por cada canal para la fresa. Devuelve la malla, lo medido y los
     avisos."""
     import manifold3d as mf
@@ -247,8 +252,8 @@ def disenar(V, F, eje, borde, cotas: CotasLlave, ranuras=(), tallada=None, canal
         a = cotas.ranura_mm / 2
         lejos = RADIO_DIENTE_MM + 25.0
         tipo = rr.get("tipo") or "vertical"
-        if tipo not in ("vertical", "horizontal", "cruz"):
-            raise ValueError("la ranura es «vertical», «horizontal» o «cruz»")
+        if tipo not in ("vertical", "horizontal", "cruz", "banda"):
+            raise ValueError("la ranura es «vertical», «horizontal», «cruz» o «banda»")
         if tipo != "vertical" and not cotas.ranura_largo_mm:
             raise ValueError(f"una ranura {tipo} necesita su largo")
         lg = cotas.ranura_largo_mm / 2
@@ -259,8 +264,17 @@ def disenar(V, F, eje, borde, cotas: CotasLlave, ranuras=(), tallada=None, canal
             if (Q[:, 0] * np.roll(Q[:, 1], -1) - np.roll(Q[:, 0], -1) * Q[:, 1]).sum() < 0:
                 Q = Q[::-1]
             return mf.Manifold.extrude(mf.CrossSection([Q]), zz1 - zz0).translate([0.0, 0.0, zz0]).transform(T)
+        banda = None
         if tipo == "vertical":
             caja = caja_planta(-a, a, -CRUCE_MM, lejos, z0, z1)
+        elif tipo == "banda":
+            # la ventana entre dos alturas (la del punto y la de `hasta`, o hasta arriba de todo): sólo la pared del lado
+            # pedido, o de lado a lado (`atraviesa`: el techo y las dos paredes, para el borde incisal)
+            zb = float(np.asarray(rr["hasta"], float) @ R[2]) if rr.get("hasta") is not None else z1
+            if zb < c[2] + 0.3:
+                raise ValueError("la ventana en banda necesita su borde de arriba más alto que el de abajo")
+            banda = (float(c[2]), zb, bool(rr.get("atraviesa")))
+            caja = caja_planta(-lg, lg, -lejos if banda[2] else -1.0, lejos, c[2], zb)
         else:
             # sólo la pared del lado pedido: desde 1 mm adentro del diente (ahí no hay llave) hacia afuera
             caja = caja_planta(-lg, lg, -1.0, lejos, c[2] - a, c[2] + a)
@@ -274,7 +288,7 @@ def disenar(V, F, eje, borde, cotas: CotasLlave, ranuras=(), tallada=None, canal
             avisos.append("una ranura no corta la llave: el punto quedó fuera del borde")
         if malla_tallada is not None:
             fila["reduccion"] = _medir_reduccion(objetivo, malla_tallada, R, c, tg, vb, cotas.ranura_mm, cotas, tipo,
-                                                 cotas.ranura_largo_mm)
+                                                 cotas.ranura_largo_mm, banda)
             red = fila["reduccion"]
             if not red["puntos_tallados"]:
                 avisos.append("en una ranura el diente no está tallado (el objetivo y lo tallado coinciden ahí): "
@@ -367,3 +381,86 @@ def disenar(V, F, eje, borde, cotas: CotasLlave, ranuras=(), tallada=None, canal
         not any(a.startswith("en una ranura el diente no está tallado") for a in avisos)
     return {"vertices": Vk, "caras": Fk, "aprueba": aprueba, "avisos": avisos, "medido": medido, "estanca": estanca,
             "cuerpos": len(piezas), "volumen_mm3": round(float(llave.volume()), 1)}
+
+
+#: las etapas de la carilla, en orden (Guan X, Liu C, Teoh FS, Beh YH, Tew IM. Appl Sci. 2025;15(9):4975: cuatro plantillas
+#: que se asientan una por vez sobre el modelo con la vía de entrada; cada una guía un paso)
+ETAPAS = ("incisal", "vestibular_incisal", "vestibular_cervical", "cervical")
+NOMBRE_ETAPA = {"incisal": "reducción incisal", "vestibular_incisal": "vestibular, mitad incisal",
+                "vestibular_cervical": "vestibular, mitad cervical", "cervical": "margen cervical"}
+
+
+def disenar_etapas(V, F, eje, borde, cotas: CotasLlave, incisal, division, margen, profundidades: dict,
+                   talladas: dict | None = None, canales: dict | None = None, paso_mm: float = 0.2) -> dict:
+    """Las GUÍAS POR ETAPA de una carilla: una llave por paso, cada una con la ventana sobre lo que se talla en ese paso, y
+    todas sobre el mismo objetivo sin tallar (asientan en los vecinos, que no se tocan; se ponen de a una, como en el
+    método publicado). Los tres puntos son del diente: `incisal` en el borde incisal, `division` sobre la cara
+    vestibular donde se separan los dos planos, `margen` sobre la cara a la altura del margen. `profundidades`: {etapa:
+    mm} con las que se van a hacer (sólo las etapas pedidas; la fuente en `cotas.fuente_reduccion`).
+
+      · incisal: ventana de lado a lado (con el techo) desde el borde incisal menos su profundidad hacia arriba: el piso
+        de la ventana es la altura del borde ya reducido;
+      · vestibular, mitad incisal: la pared vestibular entre la división y el borde incisal;
+      · vestibular, mitad cervical: la pared vestibular entre el margen y la división;
+      · margen cervical: una banda del ancho de la ranura centrada en el margen.
+
+    El ancho de cada ventana a lo largo de la arcada es `cotas.ranura_largo_mm` (el del diente). `canales`: {etapa:
+    [puntos]}: canales para la fresa con tope a la profundidad de esa etapa (fresa en `cotas`). `talladas`: {etapa: (V, F)}
+    el escaneo después de ese paso: se mide la reducción en su ventana (incisal en las caras incisales; las otras en las
+    axiales) contra la pedida. Devuelve una llave por etapa."""
+    import dataclasses
+
+    _fuente(cotas.fuente_reduccion)
+    if not cotas.ranura_largo_mm:
+        raise ValueError("las ventanas por etapa necesitan su ancho a lo largo de la arcada (el del diente)")
+    pedidas = [e for e in ETAPAS if e in profundidades]
+    if not pedidas or set(profundidades) - set(ETAPAS):
+        raise ValueError("las etapas son: " + ", ".join(ETAPAS))
+    for e in pedidas:
+        if not 0.2 <= float(profundidades[e]) <= 3.0:
+            raise ValueError(f"la profundidad de la etapa «{NOMBRE_ETAPA[e]}» va de 0,2 a 3 mm")
+    R = ferula.marco(np.asarray(eje, float))
+    e3 = R[2]
+    Pi, Pd, Pm = (np.asarray(p, float) for p in (incisal, division, margen))
+    zi, zd, zm = Pi @ e3, Pd @ e3, Pm @ e3
+    if not zi > zd + 0.5 > zm + 1.0:
+        raise ValueError("los puntos van del borde incisal (arriba) a la división y al margen (abajo), a lo largo de la "
+                         "vía de entrada, con al menos 1 mm entre la división y el margen")
+    if "incisal" in profundidades and float(profundidades["incisal"]) >= zi - zd:
+        raise ValueError("la reducción incisal llega más abajo que la división de la cara vestibular")
+    a = cotas.ranura_mm / 2
+    sobre = lambda P, z: P + (z - P @ e3) * e3        # noqa: E731  el punto llevado a esa altura por la vía de entrada
+    ventana = {
+        "incisal": lambda h: {"punto": sobre(Pi, zi - h), "lado": "vestibular", "tipo": "banda", "atraviesa": True},
+        "vestibular_incisal": lambda h: {"punto": Pd, "hasta": Pi, "lado": "vestibular", "tipo": "banda"},
+        "vestibular_cervical": lambda h: {"punto": Pm, "hasta": Pd, "lado": "vestibular", "tipo": "banda"},
+        "cervical": lambda h: {"punto": sobre(Pm, zm - a), "hasta": sobre(Pm, zm + a), "lado": "vestibular",
+                               "tipo": "banda"},
+    }
+    canales, talladas = canales or {}, talladas or {}
+    guias, avisos = [], []
+    for k, e in enumerate(pedidas, 1):
+        h = float(profundidades[e])
+        ce = dataclasses.replace(cotas, canal_profundidad_mm=h if canales.get(e) else cotas.canal_profundidad_mm,
+                                 reduccion_minima_mm=0.0)
+        r = disenar(V, F, eje, borde, ce, ranuras=[ventana[e](h)], tallada=talladas.get(e),
+                    canales=canales.get(e, ()), paso_mm=paso_mm)
+        fila = {"etapa": e, "orden": k, "nombre": NOMBRE_ETAPA[e], "profundidad_mm": h, **r}
+        red = r["medido"]["ranuras"][0].get("reduccion")
+        if red is not None:
+            x = red["oclusal" if e == "incisal" else "axial"]
+            fila["reduccion_medida_mm"] = x["mediana_mm"] if x else None
+            if x is None:
+                r["avisos"].append("en la ventana el diente no está tallado")
+                fila["aprueba"] = False
+            elif x["mediana_mm"] < h:
+                r["avisos"].append(f"la reducción medida es de {x['mediana_mm']:.2f} mm (mediana), menos que los {h:.2f} "
+                                   f"pedidos ({cotas.fuente_reduccion})".replace(".", ","))
+        avisos += [f"guía {k} ({NOMBRE_ETAPA[e]}): {x}" for x in r["avisos"]]
+        guias.append(fila)
+    return {"guias": guias, "avisos": avisos, "aprueba": all(g["aprueba"] for g in guias),
+            "procedencia": {"metodo": "una llave por etapa, cada una sola sobre el objetivo sin tallar "
+                                      "(llave_reduccion.disenar_etapas)",
+                            "referencia": "Guan X, Liu C, Teoh FS, Beh YH, Tew IM. Innovative Stackable Multijet-Printed "
+                                          "Templates for Precise Veneer Preparation. Appl Sci. 2025;15(9):4975",
+                            "fuente": cotas.fuente_reduccion}}

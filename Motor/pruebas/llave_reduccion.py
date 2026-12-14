@@ -166,6 +166,61 @@ try:
 except ValueError as e:
     ok(True, "se niega una ranura horizontal sin largo", str(e))
 
+# ══ 1d. Las guías por etapa ══════════════════════════════════════════════════════════════════════════════════════
+# el diente de radio 4 y alto 8: borde incisal en z = 8, división en z = 4, margen en z = 1 (sobre la cara, y = 9).
+# Incisal 1,5: la ventana de lado a lado desde z = 6,5 (arriba nada de llave en |x| < 3, abajo las dos paredes).
+# Vestibular incisal: sin pared vestibular entre 4 y 8, el techo queda. Vestibular cervical: entre 1 y 4. Margen: la
+# banda de 1,6 centrada en 1. Talladas: el diente de alto 6,5 (incisal 1,5) y el de radio 3,5 (0,5 en la cara)
+FR = "banco de prueba, NO clínico"
+ce = lr.CotasLlave(H, W, 1.5, 1.6, FU, ranura_largo_mm=6, fuente_reduccion=FR)
+PROF = {"incisal": 1.5, "vestibular_incisal": 0.5, "vestibular_cervical": 0.5, "cervical": 0.3}
+V_inc, F_inc = escena(4.0, 6.5)
+V_ves, F_ves = escena(3.5, 6.5)
+ET = lr.disenar_etapas(V, F, Z, B, ce, [0.0, 9.0, 8.0], [0.0, 9.0, 4.0], [0.0, 9.0, 1.0], PROF,
+                       talladas={"incisal": (V_inc, F_inc), "vestibular_incisal": (V_ves, F_ves),
+                                 "vestibular_cervical": (V_ves, F_ves), "cervical": (V_ves, F_ves)})
+g = {x["etapa"]: x for x in ET["guias"]}
+M = {e: trimesh.Trimesh(x["vertices"], x["caras"]) for e, x in g.items()}
+ok(ET["aprueba"] and [x["orden"] for x in ET["guias"]] == [1, 2, 3, 4] and all(x["cuerpos"] == 1 for x in ET["guias"]),
+   "etapas: cuatro guías en orden, cada una en una pieza, aprueban", f"{ET['avisos']}")
+hz = lambda e, z, x=0.0: len(cruces(M[e], [x, 25.0, z], [0, -1.0, 0]))  # noqa: E731
+vt = lambda e, x=0.0: len(cruces(M[e], [x, 5.0, 30.0], [0, 0, -1.0]))  # noqa: E731
+ok(hz("incisal", 7.0) == 0 and hz("incisal", 6.0) == 4 and vt("incisal") == 0 and vt("incisal", 4.0) == 2,
+   "incisal: arriba de 6,5 nada (de lado a lado, sin techo); abajo las dos paredes; fuera de |x| < 3 el techo sigue",
+   f"{hz('incisal', 7.0)} · {hz('incisal', 6.0)} · {vt('incisal')} · {vt('incisal', 4.0)}")
+ok(hz("vestibular_incisal", 6.0) == 2 and hz("vestibular_incisal", 2.0) == 4 and vt("vestibular_incisal") == 2,
+   "vestibular incisal: entre 4 y 8 sólo la pared lingual; abajo las dos; el techo queda",
+   f"{hz('vestibular_incisal', 6.0)} · {hz('vestibular_incisal', 2.0)} · {vt('vestibular_incisal')}")
+ok(hz("vestibular_cervical", 2.5) == 2 and hz("vestibular_cervical", 6.0) == 4 and hz("vestibular_cervical", 0.5) == 4,
+   "vestibular cervical: entre 1 y 4 sólo la lingual; arriba y abajo, las dos")
+ok(hz("cervical", 1.0) == 2 and hz("cervical", 2.2) == 4 and hz("cervical", 0.0) == 4,
+   "margen: la banda de 0,2 a 1,8 abierta; a 2,2 y a 0 la pared sigue")
+med = {e: x.get("reduccion_medida_mm") for e, x in g.items()}
+ok(abs(med["incisal"] - 1.5) < 0.05 and abs(med["vestibular_incisal"] - 0.5) < 0.05
+   and abs(med["vestibular_cervical"] - 0.5) < 0.05 and abs(med["cervical"] - 0.5) < 0.05,
+   "etapas: la reducción medida en cada ventana (incisal 1,5 en las caras incisales; vestibular 0,5 en las axiales)", f"{med}")
+# contraprueba: lo tallado sólo 0,2 en la cara: la etapa vestibular avisa y dice cuánto
+V_poco, F_poco = escena(3.8, 8.0)
+ep = lr.disenar_etapas(V, F, Z, B, ce, [0.0, 9.0, 8.0], [0.0, 9.0, 4.0], [0.0, 9.0, 1.0], {"vestibular_incisal": 0.5},
+                       talladas={"vestibular_incisal": (V_poco, F_poco)})
+ok(len(ep["guias"]) == 1 and any("menos que los 0,50" in x for x in ep["avisos"])
+   and abs(ep["guias"][0]["reduccion_medida_mm"] - 0.2) < 0.05,
+   "contraprueba: tallado 0,2 de 0,5 pedidos: la guía lo mide y avisa", f"{ep['avisos']}")
+for args, kw, que in ((([0.0, 9.0, 8.0], [0.0, 9.0, 4.0], [0.0, 9.0, 1.0], PROF), {}, "sin la fuente de las profundidades"),
+                      (([0.0, 9.0, 4.0], [0.0, 9.0, 8.0], [0.0, 9.0, 1.0], PROF), {}, "los puntos al revés"),
+                      (([0.0, 9.0, 8.0], [0.0, 9.0, 6.0], [0.0, 9.0, 1.0], {"incisal": 2.5}), {}, "la incisal más abajo que la división"),
+                      (([0.0, 9.0, 8.0], [0.0, 9.0, 4.0], [0.0, 9.0, 1.0], {"lingual": 0.5}), {}, "una etapa que no existe")):
+    try:
+        lr.disenar_etapas(V, F, Z, B, lr.CotasLlave(H, W, 1.5, 1.6, FU, ranura_largo_mm=6,
+                                                    fuente_reduccion="" if "fuente" in que else FR), *args, **kw)
+        ok(False, f"etapas: se niega {que}")
+    except ValueError as e:
+        ok("fuente" in str(e) if "fuente" in que else "al revés" not in que or "los puntos van" in str(e),
+           f"etapas: se niega {que}", str(e)[:70])
+        if "más abajo" in que:
+            ok("más abajo que la división" in str(e), "etapas: la incisal de 2,5 con la división a 2 mm del borde se niega por eso",
+               str(e)[:70])
+
 # ══ 2. Contrapruebas ══════════════════════════════════════════════════════════════════════════════════════════════
 r0 = lr.disenar(V, F, Z, B, cotas)
 m0 = trimesh.Trimesh(r0["vertices"], r0["caras"])
@@ -268,6 +323,19 @@ if os.path.exists(REAL):
     ok(red["axial"]["min_mm"] < 0.3 and red["axial"]["max_mm"] < esperada + 0.06,
        "caso real: el mínimo es el del borde de la ventana (se afina) y el máximo no pasa la reducción pedida",
        f"mín {red['axial']['min_mm']} · máx {red['axial']['max_mm']}")
+    # la guía de la mitad incisal vestibular sobre el 11: división a 4 mm del borde (cara11), margen 3 mm más abajo
+    # sobre la cara; lo tallado es la carilla de 0,5 (en ventana: sin reducción incisal)
+    from distancia import mas_cercano as _mc
+    marg = _mc(pre, (np.asarray(cara11) - 3.0 * eje)[None])[0][0]
+    eg = lr.disenar_etapas(pre.vertices, pre.faces, eje, Br,
+                           lr.CotasLlave(H, W, 1.5, 1.6, FU, ranura_largo_mm=6, fuente_reduccion="banco de prueba, NO clínico"),
+                           punta, cara11, marg, {"vestibular_incisal": esperada},
+                           talladas={"vestibular_incisal": (tal.vertices, tal.faces)})
+    gi = eg["guias"][0]
+    ok(gi["estanca"] and gi["cuerpos"] == 1 and gi["reduccion_medida_mm"] is not None
+       and abs(gi["reduccion_medida_mm"] - esperada) < 0.06,
+       f"caso real: la guía de la mitad incisal vestibular mide la carilla ({esperada} mm)",
+       f"{gi['reduccion_medida_mm']} · {eg['avisos']}")
 else:
     print("(sin el caso real 001_11: se salta)")
 

@@ -11,7 +11,7 @@
  */
 import { useMemo, useState } from 'react';
 import { VolverAlDiseno } from '../navegacion/pantallas';
-import { archivoDelMotor, pedir, subirAlMotor, type Catalogo, type CubetaBorde, type Llave, type MallaAbierta, type PiezaCaso, type ReduccionCara } from '../../motor';
+import { archivoDelMotor, pedir, subirAlMotor, type Catalogo, type CubetaBorde, type Llave, type LlaveEtapas, type MallaAbierta, type PiezaCaso, type ReduccionCara } from '../../motor';
 import { CasoCAD } from '../diseno/CasoCAD';
 import { LienzoCAD } from '../diseno/LienzoCAD';
 import { BotonGuia, GuiaTrabajo, useGuiaAbierta } from '../tour/GuiaTrabajo';
@@ -35,6 +35,14 @@ const CANAL = [
     { k: 'canal_profundidad_mm', etiqueta: 'Profundidad', ayuda: 'cuánto entra la punta en el diente: la reducción, con su fuente' },
 ] as const;
 
+const ETAPAS = [
+    { k: 'incisal', etiqueta: '1 · Reducción incisal', ayuda: 'ventana de lado a lado: su piso queda a esta distancia debajo del borde incisal' },
+    { k: 'vestibular_incisal', etiqueta: '2 · Vestibular, mitad incisal', ayuda: 'ventana en la pared vestibular, de la división al borde incisal' },
+    { k: 'vestibular_cervical', etiqueta: '3 · Vestibular, mitad cervical', ayuda: 'ventana en la pared vestibular, del margen a la división' },
+    { k: 'cervical', etiqueta: '4 · Margen cervical', ayuda: 'banda del ancho de la ranura centrada en el margen' },
+] as const;
+type PuntoEtapa = 'incisal' | 'division' | 'margen';
+
 const cara = (nombre: string, x: ReduccionCara | null) => (x
     ? <div>{nombre}: mediana {mm(x.mediana_mm)} · de {mm(x.min_mm)} a {mm(x.max_mm)} <span className="text-muted">(el 90 % pasa {mm(x.p10_mm)})</span></div>
     : <div className="text-muted">{nombre}: no se talló en la ranura</div>);
@@ -51,7 +59,12 @@ export function PantallaLlave() {
     const [retiro, setRetiro] = useState('');
     const [eje, setEje] = useState<[number, number, number] | null>(null);
     const [borde, setBorde] = useState<number[][]>([]);
-    const [modo, setModo] = useState<'borde' | 'ranuras' | 'canales' | null>(null);
+    const [modo, setModo] = useState<'borde' | 'ranuras' | 'canales' | PuntoEtapa | null>(null);
+    const [pe, setPe] = useState<Partial<Record<PuntoEtapa, number[]>>>({});
+    const [prof, setProf] = useState<Record<string, string>>({});
+    const [fuenteEtapas, setFuenteEtapas] = useState('');
+    const [etapas, setEtapas] = useState<LlaveEtapas | null>(null);
+    const [verGuia, setVerGuia] = useState(0);
     const [c, setC] = useState<Record<string, string>>({});
     const [fuente, setFuente] = useState('');
     const [minima, setMinima] = useState('');
@@ -119,10 +132,27 @@ export function PantallaLlave() {
         setOcupado(null);
         if (!r.ok) { setAviso([r.error]); return; }
         setAviso(r.resultado.avisos);
-        setLlave(r.resultado.archivo ? r.resultado : null);
+        setLlave(r.resultado.archivo ? r.resultado : null); setEtapas(null);
         setModo(null);
     };
 
+    const armarEtapas = async () => {
+        if (!objetivo || !eje || !pe.incisal || !pe.division || !pe.margen) return;
+        setOcupado('Armando una guía por etapa (uno o dos minutos cada una)…'); setLlave(null);
+        const cotas: Record<string, unknown> = { fuente, fuente_reduccion: fuenteEtapas, ranura_largo_mm: num(c.ranura_largo_mm ?? '') };
+        for (const { k } of MEDIDAS) cotas[k] = num(c[k] ?? '');
+        const profundidades = Object.fromEntries(ETAPAS.filter(({ k }) => lleno(prof[k] ?? '')).map(({ k }) => [k, num(prof[k])]));
+        const talladas = tallada ? Object.fromEntries(Object.keys(profundidades).map((k) => [k, tallada.malla.malla])) : {};
+        const r = await pedir<LlaveEtapas>('llave_etapas', { malla: objetivo.malla.malla, eje, borde, cotas, incisal: pe.incisal, division: pe.division, margen: pe.margen, profundidades, talladas });
+        setOcupado(null);
+        if (!r.ok) { setAviso([r.error]); return; }
+        setAviso(r.resultado.avisos);
+        setEtapas(r.resultado.guias?.length ? r.resultado : null); setVerGuia(0);
+        setModo(null);
+    };
+    const etapasListas = MEDIDAS.every(({ k }) => lleno(c[k] ?? '')) && fuente.trim() !== '' && lleno(c.ranura_largo_mm ?? '')
+        && !!pe.incisal && !!pe.division && !!pe.margen && ETAPAS.some(({ k }) => lleno(prof[k] ?? '')) && fuenteEtapas.trim() !== '';
+    const guiaVista = etapas?.guias?.[verGuia] ?? null;
     const medidasListas = MEDIDAS.every(({ k }) => lleno(c[k] ?? '')) && fuente.trim() !== ''
         && (!lleno(minima) || fuenteMinima.trim() !== '')
         && (!ranuras.some((r) => r.tipo !== 'vertical') || lleno(c.ranura_largo_mm ?? ''))
@@ -150,6 +180,7 @@ export function PantallaLlave() {
         if (modo === 'borde') setBorde((b) => [...b, p]);
         else if (modo === 'ranuras') setRanuras((r) => [...r, { punto: p, lado, tipo }]);
         else if (modo === 'canales') setCanales((x) => [...x, p]);
+        else if (modo === 'incisal' || modo === 'division' || modo === 'margen') { const k = modo; setPe((x) => ({ ...x, [k]: p })); setEtapas(null); setModo(null); }
     };
     const m = llave?.medido;
     const otras = piezas.filter((p) => p.ruta !== objetivo?.pieza.ruta);
@@ -277,6 +308,48 @@ export function PantallaLlave() {
                     </div>
                 )}
 
+                {objetivo && eje && (
+                    <div className="p-3 rounded-xl bg-surface border border-line space-y-1.5">
+                        <div className="font-bold">5 · Guías por etapa (carilla)</div>
+                        <div className="text-muted">Una llave por paso, cada una con la ventana de lo que se talla en ese paso. Todas asientan sobre el objetivo sin tallar (en los vecinos) y se ponen de a una.</div>
+                        {campo('ranura_largo_mm', 'Ancho de cada ventana', 'a lo largo de la arcada: el del diente')}
+                        {([['incisal', 'Borde incisal'], ['division', 'División de la cara'], ['margen', 'Margen']] as const).map(([k, t]) => (
+                            <div key={k} className="flex gap-1.5 items-center">
+                                <span className="text-muted flex-1">{t}: {pe[k] ? 'marcado' : 'sin marcar'}</span>
+                                <button id={`llave-etapa-${k}`} onClick={() => { setModo(modo === k ? null : k); setEtapas(null); }}
+                                        className={`h-7 px-2 rounded-md border ${modo === k ? 'border-acento text-acento font-bold' : 'border-line'}`}>{modo === k ? 'Clic en el diente' : 'Marcar'}</button>
+                            </div>
+                        ))}
+                        {(modo === 'incisal' || modo === 'division' || modo === 'margen') && <div className="text-muted">{modo === 'incisal' ? 'Clic en el borde incisal del diente.' : modo === 'division' ? 'Clic sobre la cara vestibular donde se separan los dos planos (más o menos la mitad).' : 'Clic sobre la cara vestibular a la altura del margen.'}</div>}
+                        <div className="pt-1 text-muted font-semibold">Profundidad de cada etapa (las vacías no se hacen)</div>
+                        {ETAPAS.map(({ k, etiqueta, ayuda }) => (
+                            <div key={k} className="flex gap-1.5 items-center" title={ayuda}>
+                                <span className="text-muted flex-1">{etiqueta}</span>
+                                <input id={`llave-prof-${k}`} value={prof[k] ?? ''} placeholder="mm" onChange={(e) => { setProf((x) => ({ ...x, [k]: e.target.value })); setEtapas(null); }}
+                                       className="w-16 h-7 rounded-md bg-app border border-line px-1.5 tabular-nums" />
+                            </div>
+                        ))}
+                        <input id="llave-fuente-etapas" value={fuenteEtapas} placeholder="Fuente de las profundidades (material, protocolo)" onChange={(e) => { setFuenteEtapas(e.target.value); setEtapas(null); }}
+                               className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
+                        <button id="llave-armar-etapas" disabled={!!ocupado || !etapasListas || borde.length < 3} onClick={() => void armarEtapas()}
+                                className="w-full h-8 rounded-md bg-acento text-white font-bold disabled:opacity-50">Armar las guías</button>
+                        {etapas?.guias && (
+                            <div id="llave-etapas" className="space-y-1 tabular-nums text-[12px]">
+                                <div className="font-semibold">{etapas.aprueba ? 'Las guías aprueban' : 'Alguna guía NO aprueba'}</div>
+                                {etapas.guias.map((g, i) => (
+                                    <div key={g.etapa} className={`flex gap-1.5 items-center p-1 rounded-md ${i === verGuia ? 'bg-app' : ''}`}>
+                                        <button onClick={() => setVerGuia(i)} className="flex-1 text-left">
+                                            Guía {g.orden}: {g.nombre} · {mm(g.profundidad_mm)}{g.reduccion_medida_mm != null ? ` · tallado ${mm(g.reduccion_medida_mm)}` : ''} · {g.cuerpos === 1 ? 'una pieza' : `${g.cuerpos} partes`}{g.estanca ? '' : ' · NO estanca'}{g.aprueba ? '' : ' · NO aprueba'}
+                                        </button>
+                                        <a href={archivoDelMotor(g.stl)} download className="text-acento font-bold">STL</a>
+                                    </div>
+                                ))}
+                                {etapas.procedencia && <div className="text-muted">Método: {etapas.procedencia.referencia}</div>}
+                            </div>
+                        )}
+                    </div>
+                )}
+
                 {ocupado && <div className="text-muted">{ocupado}</div>}
                 {aviso.length > 0 && (
                     <div id="llave-avisos" className={`p-2 rounded-md border ${llave?.aprueba ? 'border-green-600' : 'border-amber-500'}`}>
@@ -313,8 +386,8 @@ export function PantallaLlave() {
 
             <div className="flex-1 relative">
                 {objetivo ? (
-                    <LienzoCAD url={archivoDelMotor(objetivo.malla.archivo)} pieza={llave?.archivo ? archivoDelMotor(llave.archivo) : null} margen={curva}
-                               anclajes={modo === 'borde' ? borde : [...ranuras.map((r) => r.punto), ...canales]} onClic={modo ? clic : null} clicSoloEscaneo />
+                    <LienzoCAD url={archivoDelMotor(objetivo.malla.archivo)} pieza={guiaVista ? archivoDelMotor(guiaVista.archivo) : llave?.archivo ? archivoDelMotor(llave.archivo) : null} margen={curva}
+                               anclajes={modo === 'borde' ? borde : [...ranuras.map((r) => r.punto), ...canales, ...Object.values(pe).filter((x): x is number[] => !!x)]} onClic={modo ? clic : null} clicSoloEscaneo />
                 ) : (
                     <CasoCAD angosta={false} carpeta={carpeta} onCarpeta={setCarpeta} catalogo={catalogo} error={errorCaso}
                              cargando={leyendo} subiendo={subiendo} abierta={null}

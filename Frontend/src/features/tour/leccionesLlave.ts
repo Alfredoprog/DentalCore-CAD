@@ -109,4 +109,22 @@ export const LECCIONES_LLAVE: PasoGuia<ProgresoLlave>[] = [
         conceptos: [{ termino: 'Mediana', def: 'El valor del medio: la mitad de los puntos tiene más, la otra mitad menos.' }],
         errores: ['Leer la reducción mínima como un error: es el borde de la preparación. Mirá la mediana y el 90 %.'],
     },
+    {
+        titulo: 'Guías por etapa (carilla)',
+        icono: 'stacks',
+        objetivo: 'Una guía por cada paso del tallado de una carilla, cada una con la ventana de lo que se talla en ese paso.',
+        queHacer: [
+            { texto: 'Con la vía de entrada, el borde y las medidas listas, escribí el ancho de cada ventana (el del diente a lo largo de la arcada).' },
+            { texto: 'Marcá tres puntos del diente: el borde incisal, la división de la cara vestibular (donde se separan los dos planos) y el margen.' },
+            { texto: 'Escribí la profundidad de cada etapa que vas a hacer y su fuente: incisal, vestibular mitad incisal, vestibular mitad cervical y margen. Las que quedan vacías no se arman.' },
+            { texto: 'Tocá «Armar las guías»: sale una llave por etapa, numerada en el orden en que se usan. Tocá cada una para verla y bajá su STL.' },
+        ],
+        paraQue: [
+            'Es el método de las plantillas por etapa: cada una asienta sola sobre el modelo con la vía de entrada y guía un paso (Guan X y col., Appl Sci 2025;15(9):4975). Con guías así, la profundidad tallada salió más cerca de la pedida que a mano alzada, con la llave de silicona o con una guía en cruz (Guan X y col., Appl Sci 2026;16(3):1488, in vitro).',
+            'La incisal es una ventana de lado a lado: su piso queda a la profundidad pedida debajo del borde. Las vestibulares sacan sólo la pared de su mitad, así que la cara se talla en dos planos que siguen la curva del diente. La del margen es una banda angosta sobre él.',
+            'Si cargaste el escaneo tallado, cada guía mide la reducción en su ventana (la incisal en las caras incisales, las demás en las axiales) contra la pedida y avisa si quedó menos.',
+        ],
+        conceptos: [{ termino: 'Dos planos vestibulares', def: 'La cara vestibular de un incisivo es curva: se talla en una mitad incisal y una cervical con distinta inclinación, para que la reducción sea pareja.' }],
+        errores: ['Usar la misma guía para todos los pasos: la ventana de un paso deja tallar de más en el siguiente.', 'Marcar la división más cerca del borde que la reducción incisal: la guía se niega, porque la ventana incisal se comería la mitad vestibular.'],
+    },
 ];
