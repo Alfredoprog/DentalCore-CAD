@@ -8,7 +8,7 @@
 //! lo muestra, igual que las negativas del Motor en Python.
 use crate::geometry::connector::perforate_implant_screw_channel_watertight;
 use crate::geometry::smart_tools::SmartToolsEngine;
-use crate::geometry::sculpt::{collect_intaglio_pts, CrownSculptor, MorphSession, PointSpatialGrid, SculptMode, SculptStrokeCache};
+use crate::geometry::sculpt::{collect_intaglio_pts, pesos_fijos, puntos_para_fijar, respetar_fijos, CrownSculptor, MorphSession, PointSpatialGrid, SculptMode, SculptStrokeCache};
 use wasm_bindgen::prelude::*;
 
 use crate::core::library_manager::{ToothLibraryManager, ALL_FDI_TEETH};
@@ -449,6 +449,19 @@ pub struct Esculpidor {
     base_transformacion: Option<TriMeshData>,
     /// Lo mismo para el modelado por zonas (`zonas`): cúspides, fosa y ecuador son valores absolutos desde acá.
     base_zonas: Option<TriMeshData>,
+    /// Lo deshecho, para rehacerlo; un trazo nuevo lo vacía.
+    rehechos: Vec<Vec<Vec3>>,
+    /// Cuánto queda fijo cada vértice (0 libre, 1 fijo): las puntas de las cúspides y el ecuador, si se pidieron.
+    fijo: Vec<f32>,
+    /// La cáscara al tomar con el morph (el morph arrastra desde ahí), para devolver lo fijo a su lugar.
+    base_morph: Option<Vec<Vec3>>,
+}
+
+impl Esculpidor {
+    /// Lo fijo vuelve a donde estaba en `antes`, en la medida de su peso.
+    fn respetar_fijo(&mut self, antes: &[Vec3]) {
+        if respetar_fijos(&mut self.s.malla.positions, antes, &self.fijo) { self.s.malla.compute_normals(); }
+    }
 }
 
 #[wasm_bindgen]
@@ -457,7 +470,8 @@ impl Esculpidor {
     pub fn new(s: &Solido) -> Esculpidor {
         let s = s.con(s.malla.clone());
         let cache = CrownSculptor::prepare_sculpt_cache(&s.malla);
-        Esculpidor { s, cache, morph: None, historia: Vec::new(), base_transformacion: None, base_zonas: None }
+        Esculpidor { s, cache, morph: None, historia: Vec::new(), base_transformacion: None, base_zonas: None,
+                     rehechos: Vec::new(), fijo: Vec::new(), base_morph: None }
     }
 
     #[wasm_bindgen(getter)] pub fn posiciones(&self) -> Vec<f32> { plano(&self.s.malla.positions) }
@@ -468,26 +482,72 @@ impl Esculpidor {
     pub fn empezar_trazo(&mut self) {
         self.historia.push(self.s.malla.positions.clone());
         if self.historia.len() > 40 { self.historia.remove(0); }
+        self.rehechos.clear();
     }
 
-    /// Un toque del pincel en (x, y, z). `modo`: 0 agregar, 1 quitar, 2 suavizar, 3 aplanar. Radio 0,2–6 mm; fuerza
-    /// 0–0,3 mm.
+    /// Un toque del pincel en (x, y, z). `modo`: 0 agregar, 1 quitar, 2 suavizar, 3 aplanar, 4 rellenar (una muesca o
+    /// un hueco, hasta el plano del borde sano que la rodea), 5 punta de cuchillo (un surco en V). Radio 0,2–6 mm;
+    /// fuerza 0–0,3 mm. Lo fijo (`fijar`) no se mueve.
     pub fn pincel(&mut self, x: f32, y: f32, z: f32, modo: u8, radio_mm: f32, fuerza_mm: f32) -> Result<(), JsError> {
         let m = match modo { 0 => SculptMode::Add, 1 => SculptMode::Remove, 2 => SculptMode::Smooth, 3 => SculptMode::Flatten,
-            _ => return Err(JsError::new("Modo de pincel: 0 agregar, 1 quitar, 2 suavizar, 3 aplanar.")) };
+            4 => SculptMode::FillCavity, 5 => SculptMode::Knife,
+            _ => return Err(JsError::new("Modo de pincel: 0 agregar, 1 quitar, 2 suavizar, 3 aplanar, 4 rellenar, 5 cuchillo.")) };
         if !(0.2..=6.0).contains(&radio_mm) || !(0.0..=0.3).contains(&fuerza_mm) {
             return Err(JsError::new("Radio del pincel entre 0,2 y 6 mm; fuerza entre 0 y 0,3 mm por toque."));
         }
+        let antes = if self.fijo.is_empty() { None } else { Some(self.s.malla.positions.clone()) };
         CrownSculptor::apply_brush_stroke_cached(&mut self.s.malla, Vec3::new(x, y, z), m, radio_mm, fuerza_mm, self.s.espesor_min, &self.cache);
         self.s.malla.compute_normals();
+        if let Some(a) = antes { self.respetar_fijo(&a); }
         Ok(())
     }
+
+    /// DEJAR FIJO al esculpir: las puntas de las cúspides y/o el ecuador (la línea de mayor contorno respecto del eje de
+    /// inserción), en la cáscara como está ahora (`sculpt::puntos_para_fijar`). El pincel y el morph no los mueven (con
+    /// un borde suave alrededor). Devuelve los puntos fijos [x, y, z, …] para dibujarlos. Sin nada pedido, suelta todo.
+    pub fn fijar(&mut self, cuspides: bool, ecuador: bool) -> Vec<f32> {
+        if !cuspides && !ecuador { self.fijo.clear(); return Vec::new(); }
+        let curva = &self.s.curva;
+        let origen = if curva.is_empty() { self.s.malla.center() } else { curva.iter().copied().sum::<Vec3>() / curva.len() as f32 };
+        let (puntas, ecu) = puntos_para_fijar(&self.s.malla, origen, self.s.eje_insercion, 1.5, 0.3);
+        let n = self.s.malla.positions.len();
+        let mut w = vec![0.0f32; n];
+        let mut pts = Vec::new();
+        if cuspides {
+            for (i, x) in pesos_fijos(&self.s.malla, &puntas, 1.0).into_iter().enumerate() { w[i] = w[i].max(x); }
+            pts.extend(puntas.iter().copied());
+        }
+        if ecuador {
+            for (i, x) in pesos_fijos(&self.s.malla, &ecu, 0.6).into_iter().enumerate() { w[i] = w[i].max(x); }
+            pts.extend(ecu.iter().copied());
+        }
+        self.fijo = w;
+        plano(&pts)
+    }
+
+    /// Rehace lo último deshecho. Devuelve false si no había nada.
+    pub fn rehacer(&mut self) -> bool {
+        match self.rehechos.pop() {
+            Some(p) => {
+                self.historia.push(std::mem::replace(&mut self.s.malla.positions, p));
+                self.s.malla.compute_normals();
+                self.morph = None; self.base_transformacion = None; self.base_zonas = None;
+                true
+            }
+            None => false,
+        }
+    }
+
+    #[wasm_bindgen(getter)] pub fn rehechos(&self) -> usize { self.rehechos.len() }
+    /// Cuánto queda fijo cada vértice (0 libre, 1 fijo), para pintarlo; vacío si no hay nada fijo.
+    #[wasm_bindgen(getter)] pub fn pesos_fijos(&self) -> Vec<f32> { self.fijo.clone() }
 
     /// Toma la superficie en (x, y, z) con un radio de influencia, para arrastrarla con `morph_mover`.
     pub fn morph_tomar(&mut self, x: f32, y: f32, z: f32, radio_mm: f32) -> Result<(), JsError> {
         if !(0.5..=8.0).contains(&radio_mm) { return Err(JsError::new("Radio del morph entre 0,5 y 8 mm.")); }
         self.empezar_trazo();
         self.morph = Some(CrownSculptor::prepare_morph_session(&self.s.malla, Vec3::new(x, y, z), radio_mm));
+        self.base_morph = if self.fijo.is_empty() { None } else { Some(self.s.malla.positions.clone()) };
         Ok(())
     }
 
@@ -495,15 +555,19 @@ impl Esculpidor {
     pub fn morph_mover(&mut self, dx: f32, dy: f32, dz: f32, normal: bool) {
         if let Some(ses) = &self.morph {
             self.s.malla = CrownSculptor::apply_morph_drag(ses, Vec3::new(dx, dy, dz), self.s.espesor_min, normal);
+            if let Some(b) = self.base_morph.take() { self.respetar_fijo(&b); self.base_morph = Some(b); }
         }
     }
 
-    pub fn morph_soltar(&mut self) { self.morph = None; }
+    pub fn morph_soltar(&mut self) { self.morph = None; self.base_morph = None; }
 
     /// Vuelve al estado anterior al último trazo. Devuelve false si no había nada que deshacer.
     pub fn deshacer(&mut self) -> bool {
         match self.historia.pop() {
-            Some(p) => { self.s.malla.positions = p; self.s.malla.compute_normals(); self.morph = None; self.base_transformacion = None; self.base_zonas = None; true }
+            Some(p) => {
+                self.rehechos.push(std::mem::replace(&mut self.s.malla.positions, p));
+                self.s.malla.compute_normals(); self.morph = None; self.base_transformacion = None; self.base_zonas = None; true
+            }
             None => false,
         }
     }

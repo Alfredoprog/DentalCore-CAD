@@ -1,0 +1,194 @@
+//! Las herramientas de esculpido del 14/12 contra formas de valor conocido.
+//! 1. PUNTA DE CUCHILLO en una losa plana z = 0 (8 × 8 mm, paso 0,05): 5 toques de 0,1 mm con radio 1 en el centro
+//!    tallan un surco de 0,5 mm de hondo con fondo en V: a 0,1 mm del centro ya bajó el 19 % de la profundidad
+//!    ((1 − 0,1)² = 0,81). Contraprueba: «Quitar» (Wendland C², fondo redondo) baja ahí sólo el 8 % (0,9⁴·1,4 = 0,92).
+//!    Fuera del radio no se mueve nada.
+//! 2. LO FIJO, en un sólido de revolución de valor conocido: costado de radio 4 + 0,6·sen(πz/6) (ecuador en z = 3,
+//!    radio 4,6) y tapa z = 6 + Σ e^(−d²/(2·0,7²)) con cuatro cúspides de 1 mm en radio 2,2, a 45° + k·90°.
+//!    `puntos_para_fijar` encuentra las 4 puntas (a un paso de grilla de su centro) y un ecuador en z = 3 con radio 4,6.
+//!    Con las cúspides fijas, «Agregar» sobre una punta no la mueve y sí mueve lo que está a 1,5 mm; sin fijar, la punta
+//!    sube.
+//! 3. RELLENAR en la losa con un hoyuelo gaussiano de 0,6 mm (σ 0,5): sube el fondo hasta el plano del borde sano sin
+//!    pasarlo.
+//! `cargo run --release --example esculpir_herramientas_analitica`
+use dentalcore_cad_geometria::geometry::mesh::TriMeshData;
+use dentalcore_cad_geometria::geometry::sculpt::{pesos_fijos, puntos_para_fijar, respetar_fijos, CrownSculptor, SculptMode};
+use glam::Vec3;
+use std::f32::consts::PI;
+
+fn losa(f: impl Fn(f32, f32) -> f32) -> TriMeshData {
+    let n = 161usize;
+    let paso = 0.05f32;
+    let mut p = Vec::with_capacity(n * n);
+    for i in 0..n {
+        for j in 0..n {
+            let x = -4.0 + i as f32 * paso;
+            let y = -4.0 + j as f32 * paso;
+            p.push(Vec3::new(x, y, f(x, y)));
+        }
+    }
+    let mut t = Vec::new();
+    for i in 0..n - 1 {
+        for j in 0..n - 1 {
+            let a = (i * n + j) as u32;
+            let b = a + n as u32;
+            t.push([a, b, b + 1]);
+            t.push([a, b + 1, a + 1]);
+        }
+    }
+    let mut m = TriMeshData::new(p, t);
+    m.compute_normals();
+    m
+}
+
+fn toques(m: &mut TriMeshData, c: Vec3, modo: SculptMode, radio: f32, fuerza: f32, veces: usize) {
+    for _ in 0..veces {
+        let cache = CrownSculptor::prepare_sculpt_cache(m);
+        CrownSculptor::apply_brush_stroke_cached(m, c, modo, radio, fuerza, 0.5, &cache);
+        m.compute_normals();
+    }
+}
+
+/// Como en la app: cada toque cae SOBRE la superficie (el rayo del mouse), no en un punto fijo del espacio: se toma el
+/// vértice más cercano en planta al (x, y) pedido.
+fn toques_sobre(m: &mut TriMeshData, x: f32, y: f32, modo: SculptMode, radio: f32, fuerza: f32, veces: usize) {
+    for _ in 0..veces {
+        let c = *m.positions.iter().min_by(|a, b| (a.x - x).hypot(a.y - y).partial_cmp(&(b.x - x).hypot(b.y - y)).unwrap()).unwrap();
+        toques(m, c, modo, radio, fuerza, 1);
+    }
+}
+
+const CUSPIDES_R: f32 = 2.2;
+fn tapa(x: f32, y: f32) -> f32 {
+    6.0 + (0..4)
+        .map(|k| {
+            let a = PI / 4.0 + k as f32 * PI / 2.0;
+            let d2 = (x - CUSPIDES_R * a.cos()).powi(2) + (y - CUSPIDES_R * a.sin()).powi(2);
+            (-d2 / (2.0 * 0.7 * 0.7)).exp()
+        })
+        .sum::<f32>()
+}
+
+/// El sólido de revolución con las cuatro cúspides: anillos del costado (z de 0 a 6) y de la tapa (radio de 4 a 0).
+fn pieza() -> TriMeshData {
+    let nt = 240usize;
+    let mut filas: Vec<Vec<Vec3>> = Vec::new();
+    for k in 0..=60 {
+        let z = 6.0 * k as f32 / 60.0;
+        let r = 4.0 + 0.6 * (PI * z / 6.0).sin();
+        filas.push((0..nt).map(|j| {
+            let t = 2.0 * PI * j as f32 / nt as f32;
+            let (x, y) = (r * t.cos(), r * t.sin());
+            Vec3::new(x, y, if k == 60 { tapa(x, y) } else { z })
+        }).collect());
+    }
+    for k in 1..80 {
+        let r = 4.0 * (1.0 - k as f32 / 80.0);
+        filas.push((0..nt).map(|j| {
+            let t = 2.0 * PI * j as f32 / nt as f32;
+            let (x, y) = (r * t.cos(), r * t.sin());
+            Vec3::new(x, y, tapa(x, y))
+        }).collect());
+    }
+    let mut p: Vec<Vec3> = filas.iter().flatten().copied().collect();
+    let mut t = Vec::new();
+    for f in 0..filas.len() - 1 {
+        for j in 0..nt {
+            let a = (f * nt + j) as u32;
+            let b = (f * nt + (j + 1) % nt) as u32;
+            t.push([a, b, b + nt as u32]);
+            t.push([a, b + nt as u32, a + nt as u32]);
+        }
+    }
+    let c = p.len() as u32;
+    p.push(Vec3::new(0.0, 0.0, tapa(0.0, 0.0)));
+    let ult = ((filas.len() - 1) * nt) as u32;
+    for j in 0..nt as u32 {
+        t.push([ult + j, ult + (j + 1) % nt as u32, c]);
+    }
+    let mut m = TriMeshData::new(p, t);
+    m.compute_normals();
+    m
+}
+
+fn main() {
+    let mut fallos = 0;
+    let mut ok = |c: bool, que: &str, det: String| {
+        println!("{} {}  → {}", if c { "OK   " } else { "FALLA" }, que, det);
+        if !c { fallos += 1; }
+    };
+
+    // ══ 1. EL CUCHILLO ══
+    let plano = losa(|_, _| 0.0);
+    let hondo = |m: &TriMeshData, d: f32| -> f32 {
+        // la profundidad media de los vértices a distancia d (± media celda) del centro
+        let v: Vec<f32> = m.positions.iter().filter(|p| (p.x.hypot(p.y) - d).abs() < 0.026).map(|p| -p.z).collect();
+        v.iter().sum::<f32>() / v.len().max(1) as f32
+    };
+    let mut m = plano.clone();
+    toques_sobre(&mut m, 0.0, 0.0, SculptMode::Knife, 1.0, 0.1, 5);
+    let (h0, h1) = (hondo(&m, 0.0), hondo(&m, 0.1));
+    ok((h0 - 0.5).abs() < 0.02, "cuchillo: 5 toques de 0,1 tallan 0,5 mm en el centro", format!("{h0:.4}"));
+    ok(1.0 - h1 / h0 > 0.15, "cuchillo: fondo en V, a 0,1 mm ya subió más del 15 % (teórico 19 %)",
+       format!("{:.1} %", 100.0 * (1.0 - h1 / h0)));
+    let fuera = m.positions.iter().zip(&plano.positions).filter(|(_, q)| q.x.hypot(q.y) > 1.0 + 0.05)
+        .map(|(p, q)| p.distance(*q)).fold(0.0f32, f32::max);
+    ok(fuera < 1e-6, "cuchillo: fuera del radio no se mueve nada", format!("{fuera:.2e} mm"));
+    let mut q = plano.clone();
+    toques_sobre(&mut q, 0.0, 0.0, SculptMode::Remove, 1.0, 0.1, 5);
+    let (g0, g1) = (hondo(&q, 0.0), hondo(&q, 0.1));
+    ok(1.0 - g1 / g0 < 0.10, "contraprueba: «Quitar» tiene fondo redondo, a 0,1 mm sube menos del 10 % (teórico 8 %)",
+       format!("{:.1} %", 100.0 * (1.0 - g1 / g0)));
+
+    // ══ 2. LO FIJO ══
+    let p0 = pieza();
+    let (puntas, ecu) = puntos_para_fijar(&p0, Vec3::ZERO, Vec3::Z, 1.5, 0.3);
+    let esperadas: Vec<Vec3> = (0..4).map(|k| {
+        let a = PI / 4.0 + k as f32 * PI / 2.0;
+        Vec3::new(CUSPIDES_R * a.cos(), CUSPIDES_R * a.sin(), 0.0)
+    }).collect();
+    let lejos = esperadas.iter().map(|e| puntas.iter().map(|p| Vec3::new(p.x, p.y, 0.0).distance(*e))
+        .fold(f32::MAX, f32::min)).fold(0.0f32, f32::max);
+    ok(puntas.len() == 4 && lejos < 0.12, "las 4 puntas de cúspide, cada una a menos de un paso de grilla (0,12) de su centro",
+       format!("{} puntas, la más lejos a {lejos:.3}", puntas.len()));
+    let (ez0, ez1) = ecu.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.z), b.max(p.z)));
+    let er = ecu.iter().map(|p| (p.x.hypot(p.y) - 4.6).abs()).fold(0.0f32, f32::max);
+    ok(ecu.len() == 72 && ez0 > 3.0 - 0.11 && ez1 < 3.0 + 0.11 && er < 0.01,
+       "el ecuador: 72 sectores, en z = 3 (a un anillo, 0,1) y radio 4,6", format!("{} puntos, z {ez0:.3}–{ez1:.3}, radio ±{er:.4}", ecu.len()));
+    let punta = puntas.iter().copied().max_by(|a, b| a.x.partial_cmp(&b.x).unwrap()).unwrap();
+    let i_punta = p0.positions.iter().enumerate().min_by(|a, b| a.1.distance(punta).partial_cmp(&b.1.distance(punta)).unwrap()).unwrap().0;
+    let vecino = |m: &TriMeshData| m.positions.iter().enumerate()
+        .filter(|(_, p)| ((**p - punta).length() - 1.2).abs() < 0.08).map(|(i, _)| i).collect::<Vec<_>>();
+    let anillo = vecino(&p0);
+    let peso = pesos_fijos(&p0, &puntas, 1.0);
+    let mut libre = p0.clone();
+    toques(&mut libre, punta, SculptMode::Add, 2.0, 0.1, 3);
+    let mut fija = p0.clone();
+    for _ in 0..3 {
+        let antes = fija.positions.clone();
+        toques(&mut fija, punta, SculptMode::Add, 2.0, 0.1, 1);
+        respetar_fijos(&mut fija.positions, &antes, &peso);
+        fija.compute_normals();
+    }
+    let mov = |m: &TriMeshData, i: usize| m.positions[i].distance(p0.positions[i]);
+    // a 1,2 mm de la punta el peso fijo ya es 0 (se apaga en 1 mm): ahí se mueve como sin fijar (el pincel de radio 2
+    // toca los dos igual; queda una diferencia chica porque la punta fija cambia las normales de los toques siguientes)
+    let anillo_fijo = anillo.iter().map(|&i| mov(&fija, i)).sum::<f32>() / anillo.len() as f32;
+    let anillo_libre = anillo.iter().map(|&i| mov(&libre, i)).sum::<f32>() / anillo.len() as f32;
+    ok(mov(&fija, i_punta) < 1e-6 && anillo_fijo > 0.02 && (anillo_fijo / anillo_libre - 1.0).abs() < 0.1,
+       "con las cúspides fijas, «Agregar» no mueve la punta, y a 1,2 mm mueve como sin fijar (±10 %)",
+       format!("punta {:.2e} · a 1,2 mm {anillo_fijo:.4} contra {anillo_libre:.4}", mov(&fija, i_punta)));
+    ok(mov(&libre, i_punta) > 0.1, "contraprueba: sin fijar, la punta sube", format!("{:.3}", mov(&libre, i_punta)));
+
+    // ══ 3. RELLENAR ══
+    let hoyo = losa(|x, y| -0.6 * (-(x * x + y * y) / (2.0 * 0.25)).exp());
+    let mut r = hoyo.clone();
+    toques(&mut r, Vec3::new(0.0, 0.0, -0.3), SculptMode::FillCavity, 2.0, 0.1, 30);
+    let fondo = r.positions.iter().filter(|p| p.x.hypot(p.y) < 0.05).map(|p| p.z).fold(f32::MAX, f32::min);
+    let tope = r.positions.iter().map(|p| p.z).fold(f32::MIN, f32::max);
+    ok(fondo > -0.1, "rellenar: el fondo del hoyuelo de 0,6 mm sube al plano del borde sano", format!("fondo {fondo:.3}"));
+    ok(tope < 0.02, "rellenar: nada pasa el plano del borde", format!("lo más alto {tope:.4}"));
+
+    println!("{}", if fallos == 0 { "TODO OK".to_string() } else { format!("{} FALLAS", fallos) });
+    std::process::exit(if fallos == 0 { 0 } else { 1 });
+}

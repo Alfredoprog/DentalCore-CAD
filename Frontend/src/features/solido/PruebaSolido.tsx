@@ -201,6 +201,58 @@ export const PruebaSolido: React.FC = () => {
             anota({ titulo: '11b. Zonas: cúspides +0,8, fosa −1,2 sin bajar del mínimo, y volver',
                 ok: subeZ > 0.3 && intraZ === 0 && !!hz && (hz.espesor?.bajo_minimo ?? 1) === 0 && !!hz.estanca && frenados > 0 && vueltaZ < 1e-5,
                 detalle: hz ? `cúspides: lo externo subió hasta ${(1000 * subeZ).toFixed(0)} µm, el intradós ${(1000 * intraZ).toFixed(1)} µm · fosa −1,2: bajó hasta ${(1000 * bajaMax).toFixed(0)} µm y el tope del espesor frenó ${frenados} puntos, el Motor mide espesor mín ${(1000 * (hz.espesor?.min_mm ?? 0)).toFixed(0)} µm (${hz.espesor?.bajo_minimo} bajo ${COTAS.espesor_mm * 1000}), estanca ${hz.estanca ? 'sí' : 'no'} · al volver a 0 quedan ${(1000 * vueltaZ).toFixed(3)} µm` : (rz as { ok: false; error: string }).error });
+            // 11c. PUNTA DE CUCHILLO, DESHACER Y REHACER (14/12). Cinco toques de 50 µm con radio 0,6 sobre la cúspide más alta,
+            // cada uno donde quedó la superficie (como el rayo del mouse): la cúspide baja (hasta 250 µm, menos si la frena el
+            // espesor), el intradós no se mueve y el Motor no mide nada bajo el mínimo. Deshacer vuelve EXACTAMENTE a la de
+            // partida y rehacer EXACTAMENTE a la tallada.
+            e.fijar_transformacion();
+            const pa = e.posiciones;          // lo de antes del corte (las zonas en 0 dejan 0,002 µm de diferencia con p0)
+            e.empezar_trazo();
+            for (let n = 0; n < 5; n++) { const q = e.posiciones; e.pincel(q[3 * k], q[3 * k + 1], q[3 * k + 2], 5, 0.6, 0.05); }
+            const pk = e.posiciones;
+            let intraK = 0;
+            for (let i = 0; i < ext.length; i++) if (!ext[i]) intraK = Math.max(intraK, Math.hypot(pk[3 * i] - p0[3 * i], pk[3 * i + 1] - p0[3 * i + 1], pk[3 * i + 2] - p0[3 * i + 2]));
+            const bajoK = -((pk[3 * k] - pa[3 * k]) * dir[0] + (pk[3 * k + 1] - pa[3 * k + 1]) * dir[1] + (pk[3 * k + 2] - pa[3 * k + 2]) * dir[2]);
+            const sk = e.terminar();
+            const rk = await medirS(sk);
+            sk.free();
+            const hk = rk.ok ? rk.resultado : null;
+            e.deshacer();
+            const pd = e.posiciones;
+            let difD = 0;
+            for (let i = 0; i < pa.length; i++) difD = Math.max(difD, Math.abs(pd[i] - pa[i]));
+            const rehizo = e.rehacer();
+            const pr = e.posiciones;
+            let difR = 0;
+            for (let i = 0; i < pk.length; i++) difR = Math.max(difR, Math.abs(pr[i] - pk[i]));
+            anota({ titulo: '11c. Cuchillo sobre la cúspide, deshacer y rehacer',
+                ok: bajoK > 0.05 && bajoK <= 0.25 + 1e-4 && intraK === 0 && !!hk && (hk.espesor?.bajo_minimo ?? 1) === 0 && difD === 0 && rehizo && difR === 0,
+                detalle: hk ? `la cúspide bajó ${(1000 * bajoK).toFixed(0)} µm (5 × 50) · el intradós ${(1000 * intraK).toFixed(1)} µm · el Motor mide espesor mín ${(1000 * (hk.espesor?.min_mm ?? 0)).toFixed(0)} µm (${hk.espesor?.bajo_minimo} bajo) · deshacer deja ${(1000 * difD).toFixed(3)} µm, rehacer ${(1000 * difR).toFixed(3)} µm` : (rk as { ok: false; error: string }).error });
+            e.deshacer();
+            // 11d. DEJAR FIJAS LAS PUNTAS DE LAS CÚSPIDES. En un molar tiene que haber al menos 3. «Agregar» sobre la punta más
+            // alta no la mueve, y sí mueve lo que está a 1,2–1,4 mm (fuera del radio fijo, 1 mm; pincel de 2,5 para que llegue).
+            // CONTRAPRUEBA: soltando lo fijo, el mismo trazo sí la mueve.
+            const pts = e.fijar(true, false);
+            const nP = pts.length / 3;
+            let t = 0;
+            for (let j = 1; j < nP; j++) if (pts[3 * j] * dir[0] + pts[3 * j + 1] * dir[1] + pts[3 * j + 2] * dir[2] > pts[3 * t] * dir[0] + pts[3 * t + 1] * dir[1] + pts[3 * t + 2] * dir[2]) t = j;
+            const P = [pts[3 * t], pts[3 * t + 1], pts[3 * t + 2]];
+            let iP = 0, dP = Infinity;
+            for (let i = 0; i < ext.length; i++) { const d = Math.hypot(p0[3 * i] - P[0], p0[3 * i + 1] - P[1], p0[3 * i + 2] - P[2]); if (d < dP) { dP = d; iP = i; } }
+            const trazo = () => { e.empezar_trazo(); for (let n = 0; n < 3; n++) e.pincel(P[0], P[1], P[2], 0, 2.5, 0.05); };
+            trazo();
+            const pl = e.posiciones;
+            const movi = (a: Float32Array, i: number) => Math.hypot(a[3 * i] - p0[3 * i], a[3 * i + 1] - p0[3 * i + 1], a[3 * i + 2] - p0[3 * i + 2]);
+            let anillo = 0;
+            for (let i = 0; i < ext.length; i++) if (ext[i]) { const d = Math.hypot(p0[3 * i] - P[0], p0[3 * i + 1] - P[1], p0[3 * i + 2] - P[2]); if (d > 1.2 && d < 1.4) anillo = Math.max(anillo, movi(pl, i)); }
+            const puntaFija = movi(pl, iP);
+            e.deshacer();
+            e.fijar(false, false);
+            trazo();
+            const puntaLibre = movi(e.posiciones, iP);
+            e.deshacer();
+            anota({ titulo: '11d. Dejar fijas las puntas de las cúspides', ok: nP >= 3 && puntaFija < 1e-6 && anillo > 0.01 && puntaLibre > 0.02,
+                detalle: `${nP} puntas · con la punta más alta fija, «Agregar» la movió ${(1000 * puntaFija).toFixed(3)} µm y a 1,2–1,4 mm hasta ${(1000 * anillo).toFixed(0)} µm · sin fijar, la punta se movió ${(1000 * puntaLibre).toFixed(0)} µm` });
             e.free();
             // 12. EL MAPA DE ESPESOR (fase 7, #13) sobre la cáscara reforzada: el Motor midió 0 puntos bajo el mínimo lejos del
             // margen. El mapa de Apex (rayos por la normal; los de respaldo ×0,98) se equivoca hacia lo FINO: −1,2 % en la

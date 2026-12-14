@@ -24,6 +24,11 @@ pub enum SculptMode {
     /// Aplanar: lleva la superficie hacia el plano medio del pincel (ponderado por el kernel), sin pasarlo; donde baja
     /// respeta el espesor mínimo como «Quitar». Para nivelar una faceta o un contacto.
     Flatten,
+    /// PUNTA DE CUCHILLO (14/12): talla un surco en V, como la espátula de cera para marcar fisuras y surcos. El perfil
+    /// es (1 − d/r)², con quiebre en el centro (el pincel «Quitar» usa Wendland C², de fondo redondo y pendiente nula en
+    /// el centro), empuja a lo largo de la normal media del pincel y relaja apenas, para no redondear el fondo. Respeta
+    /// el espesor mínimo con el mismo código que «Quitar».
+    Knife,
 }
 
 /// Rejilla espacial densa (CSR) para consultas exactas O(1) de punto más cercano en lugar de O(N·M).
@@ -529,7 +534,12 @@ impl CrownSculptor {
             } else {
                 1.0
             };
-            falloff[k] = wendland_c2(brush_dists[k] / rad) * guard;
+            falloff[k] = if mode == SculptMode::Knife {
+                let o = (1.0 - brush_dists[k] / rad).clamp(0.0, 1.0);
+                o * o * guard
+            } else {
+                wendland_c2(brush_dists[k] / rad) * guard
+            };
         }
 
         // Suavizar normales en 1-anillo para eliminar ruido de faceta individual
@@ -546,7 +556,7 @@ impl CrownSculptor {
         }
 
         match mode {
-            SculptMode::Add | SculptMode::Remove => {
+            SculptMode::Add | SculptMode::Remove | SculptMode::Knife => {
                 // Normal coherente de plano de cera (evita cruce de paredes en surcos profundos)
                 let mut w_sum = 0.0_f32;
                 let mut avg_n = Vec3::ZERO;
@@ -567,7 +577,11 @@ impl CrownSculptor {
 
                 let safe_floor = min_thickness_mm * 0.94;
                 for (k, &vi) in brush_indices.iter().enumerate() {
-                    let dir = (avg_n * 0.78 + smooth_normals[k] * 0.22).normalize_or_zero();
+                    let dir = if mode == SculptMode::Knife {
+                        avg_n
+                    } else {
+                        (avg_n * 0.78 + smooth_normals[k] * 0.22).normalize_or_zero()
+                    };
                     let signed_h = (mesh.positions[vi] - plane_center).dot(avg_n);
                     let denom_h = (rad * 0.35).max(0.15);
 
@@ -576,7 +590,11 @@ impl CrownSculptor {
                         let disp = strength_mm * falloff[k] * boost;
                         mesh.positions[vi] += dir * disp;
                     } else {
-                        let boost = (1.0 + 0.30 * (signed_h / denom_h)).clamp(0.55, 1.35);
+                        let boost = if mode == SculptMode::Knife {
+                            1.0
+                        } else {
+                            (1.0 + 0.30 * (signed_h / denom_h)).clamp(0.55, 1.35)
+                        };
                         let disp = strength_mm * falloff[k] * boost;
                         let cand = mesh.positions[vi] - dir * disp;
                         if let Some(ig) = &cache.intaglio_grid {
@@ -602,9 +620,11 @@ impl CrownSculptor {
                     }
                 }
 
-                // 2 pasadas de RELAJACIÓN TANGENCIAL TOPOLÓGICA (cero conflictos de triángulos)
+                // 2 pasadas de RELAJACIÓN TANGENCIAL TOPOLÓGICA (cero conflictos de triángulos); el cuchillo, una y
+                // suave: relajar más le redondea el fondo del surco
+                let (pasadas, tope) = if mode == SculptMode::Knife { (1, 0.15) } else { (2, 0.48) };
                 let mut next_pts = vec![Vec3::ZERO; m_count];
-                for _ in 0..2 {
+                for _ in 0..pasadas {
                     for (k, &vi) in brush_indices.iter().enumerate() {
                         if adj[vi].is_empty() {
                             next_pts[k] = mesh.positions[vi];
@@ -615,7 +635,7 @@ impl CrownSculptor {
                         let lap = avg_1ring - mesh.positions[vi];
                         let n_loc = smooth_normals[k];
                         let tangent_lap = lap - n_loc * lap.dot(n_loc);
-                        let rw = (0.48 * falloff[k]).clamp(0.0, 0.48);
+                        let rw = (tope * falloff[k]).clamp(0.0, tope);
                         next_pts[k] = mesh.positions[vi] + tangent_lap * rw;
                     }
                     for (k, &vi) in brush_indices.iter().enumerate() {
@@ -1690,4 +1710,111 @@ impl CrownSculptor {
         out.compute_normals();
         out
     }
+}
+
+/// LO QUE SE PUEDE DEJAR FIJO AL ESCULPIR (14/12): las puntas de las cúspides y el ecuador (la línea de mayor contorno
+/// respecto del eje de inserción, la del paralelizador), en el marco `origen` + `eje`. Sólo geometría: ninguna cota
+/// clínica.
+/// · Punta de cúspide: un vértice externo en la mitad oclusal (altura normalizada > 0,5) que es el más alto sobre el eje
+///   en una bola de `radio_cuspide_mm` y sobresale al menos `relieve_mm` del más bajo de esa bola. Entre dos puntas a
+///   menos de ese radio queda la más alta.
+/// · Ecuador: por cada sector de 5° alrededor del eje, el vértice externo más lejos del eje, entre el 10 % y el 90 % de
+///   la altura (fuera del borde del margen y de la cara oclusal).
+pub fn puntos_para_fijar(mesh: &TriMeshData, origen: Vec3, eje: Vec3, radio_cuspide_mm: f32, relieve_mm: f32) -> (Vec<Vec3>, Vec<Vec3>) {
+    let n = mesh.positions.len();
+    let has_ext = mesh.is_external.len() == n;
+    let (u, v, a) = build_orthonormal_basis(eje);
+    let ext: Vec<usize> = (0..n).filter(|&i| !has_ext || mesh.is_external[i]).collect();
+    if ext.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let h = |p: Vec3| (p - origen).dot(a);
+    let (mut z0, mut z1) = (f32::INFINITY, f32::NEG_INFINITY);
+    for &i in &ext {
+        let z = h(mesh.positions[i]);
+        z0 = z0.min(z);
+        z1 = z1.max(z);
+    }
+    let span = (z1 - z0).max(1e-3);
+    let adj = mesh.build_adjacency();
+    // 1. candidatas: máximos locales en el anillo de vecinos, en la mitad de arriba
+    let mut cand: Vec<usize> = ext
+        .iter()
+        .copied()
+        .filter(|&i| {
+            let zi = h(mesh.positions[i]);
+            (zi - z0) / span > 0.5 && adj[i].iter().all(|&j| h(mesh.positions[j]) <= zi)
+        })
+        .collect();
+    cand.sort_by(|&i, &j| h(mesh.positions[j]).partial_cmp(&h(mesh.positions[i])).unwrap_or(std::cmp::Ordering::Equal));
+    let r2 = radio_cuspide_mm * radio_cuspide_mm;
+    let mut puntas: Vec<Vec3> = Vec::new();
+    for &i in &cand {
+        let p = mesh.positions[i];
+        if puntas.iter().any(|q| q.distance_squared(p) < r2) {
+            continue;
+        }
+        let zi = h(p);
+        let (mut alto, mut bajo) = (f32::NEG_INFINITY, f32::INFINITY);
+        for &j in &ext {
+            let q = mesh.positions[j];
+            if q.distance_squared(p) < r2 {
+                let zj = h(q);
+                alto = alto.max(zj);
+                bajo = bajo.min(zj);
+            }
+        }
+        if zi >= alto - 1e-6 && zi - bajo >= relieve_mm {
+            puntas.push(p);
+        }
+    }
+    // 2. el ecuador
+    let mut mejor: Vec<Option<(f32, Vec3)>> = vec![None; 72];
+    for &i in &ext {
+        let p = mesh.positions[i];
+        let t = (h(p) - z0) / span;
+        if !(0.1..=0.9).contains(&t) {
+            continue;
+        }
+        let rel = p - origen;
+        let (x, y) = (rel.dot(u), rel.dot(v));
+        let r = x.hypot(y);
+        let k = (((y.atan2(x) + std::f32::consts::PI) / (2.0 * std::f32::consts::PI) * 72.0) as usize).min(71);
+        if mejor[k].map_or(true, |(rm, _)| r > rm) {
+            mejor[k] = Some((r, p));
+        }
+    }
+    let ecuador = mejor.into_iter().flatten().map(|(_, p)| p).collect();
+    (puntas, ecuador)
+}
+
+/// El peso de lo fijo en cada vértice: 1 a menos de `radio_mm / 2` de algún punto, 0 desde `radio_mm`, suave en el medio.
+pub fn pesos_fijos(mesh: &TriMeshData, puntos: &[Vec3], radio_mm: f32) -> Vec<f32> {
+    let mut w = vec![0.0f32; mesh.positions.len()];
+    if puntos.is_empty() {
+        return w;
+    }
+    let grilla = PointSpatialGrid::from_points(puntos, radio_mm.max(0.2));
+    for (i, p) in mesh.positions.iter().enumerate() {
+        if let Some((d, _)) = grilla.nearest_within(*p, radio_mm) {
+            w[i] = 1.0 - smoothstep(radio_mm * 0.5, radio_mm, d);
+        }
+    }
+    w
+}
+
+/// Devuelve lo fijo a donde estaba en `antes`, en la medida de su peso (`pesos_fijos`): 1 no se mueve, 0 queda como
+/// lo dejó la herramienta. Devuelve si cambió algo.
+pub fn respetar_fijos(posiciones: &mut [Vec3], antes: &[Vec3], peso: &[f32]) -> bool {
+    if peso.len() != posiciones.len() || antes.len() != peso.len() {
+        return false;
+    }
+    let mut cambio = false;
+    for (i, &w) in peso.iter().enumerate() {
+        if w > 0.0 {
+            posiciones[i] = antes[i] + (posiciones[i] - antes[i]) * (1.0 - w);
+            cambio = true;
+        }
+    }
+    cambio
 }

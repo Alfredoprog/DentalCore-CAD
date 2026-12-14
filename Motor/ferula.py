@@ -506,11 +506,20 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
     # 6. el antagonista: se aleja por el eje hasta que la férula entra `impronta_mm` en él (o, con `arco`, gira sobre el
     #    eje de los cóndilos: hasta ese contacto, o hasta la apertura incisal pedida)
     apertura, imprimir, arco_info = None, None, None
+    mordida = None                     # el choque en la mordida escaneada, antes de abrirla (la sonrisa removible lo dice)
     if antagonista is not None:
         Va_w = np.asarray(antagonista[0], float)
         Fa = np.asarray(antagonista[1], np.int64)
         lleno = campo < 0
-        techo = np.where(lleno.any(2), gz[dims[2] - 1 - np.argmax(lleno[:, :, ::-1], axis=2)], -np.inf)
+        # lo más alto de la férula en cada columna: el cruce por cero del campo entre el último vóxel lleno y el de arriba
+        # (interpolado; el centro del vóxel la dejaba medio paso abajo: el hueco con el antagonista salía 0,05 corrido
+        # a paso 0,1, 14/12)
+        k_ = dims[2] - 1 - np.argmax(lleno[:, :, ::-1], axis=2)
+        k1_ = np.minimum(k_ + 1, dims[2] - 1)
+        ix_, iy_ = np.indices(dims[:2])
+        c0_, c1_ = campo[ix_, iy_, k_].astype(float), campo[ix_, iy_, k1_].astype(float)
+        frac = np.where((k1_ > k_) & (c1_ > c0_), np.clip(-c0_ / np.where(c1_ > c0_, c1_ - c0_, 1.0), 0.0, 1.0), 0.0)
+        techo = np.where(lleno.any(2), gz[k_] + frac * (gz[1] - gz[0]), -np.inf)
 
         def piso_de(Vw_):
             jx, jy, za, _ = columnas(Vw_ @ R.T, Fa, x0[:2], paso_mm, dims[0], dims[1])
@@ -523,6 +532,9 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
             cruza = np.isfinite(piso) & np.isfinite(techo)
             if cruza.any():
                 hueco = float((piso - techo)[cruza].min())
+                mordida = {"hueco_min_mm": round(hueco, 3),
+                           "columnas_que_chocan": int(((piso - techo)[cruza] < 0).sum()),
+                           "area_que_choca_mm2": round(float(((piso - techo)[cruza] < 0).sum()) * paso_mm ** 2, 2)}
                 # con signo: > 0 abre (el escaneo en oclusión deja menos lugar que la férula), < 0 cierra hasta el contacto
                 apertura = -cotas.impronta_mm - hueco
                 imprimir = piso + apertura
@@ -577,6 +589,11 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
                         a_ = c0
                     else:
                         b_ = c0
+            h0_, p0_ = hueco_de(0.0)          # la mordida escaneada: el montaje sin girar
+            if h0_ is not None:
+                c0_ = np.isfinite(p0_) & np.isfinite(techo)
+                mordida = {"hueco_min_mm": round(h0_, 3), "columnas_que_chocan": int(((p0_ - techo)[c0_] < 0).sum()),
+                           "area_que_choca_mm2": round(float(((p0_ - techo)[c0_] < 0).sum()) * paso_mm ** 2, 2)}
             th = b_
             hueco, piso = hueco_de(th)
             if hueco is not None:
@@ -820,6 +837,17 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
         avisos.append(f"quedaron {len(sueltas)} pedazo(s) sueltos de la férula (el borde la corta en partes): revisar el borde.")
     if antagonista is not None and apertura is None:
         avisos.append("el antagonista no queda enfrente de la férula: no hay impronta.")
+    if ext_l and mordida is not None and mordida["hueco_min_mm"] < 0:
+        # la sonrisa removible: lo que agrega (el encerado, y la pared mínima sobre los dientes sin encerar) contra la
+        # mordida del escaneo. Para que entre, la mordida se abre (`apertura_mm`) y el antagonista deja su impronta en el
+        # encerado: eso cambia la oclusión del paciente y la forma de los dientes, y se dice
+        avisos.append(f"la sonrisa choca con el antagonista en la mordida escaneada: entra hasta "
+                      f"{-mordida['hueco_min_mm']:.2f} mm, en {mordida['area_que_choca_mm2']:.1f} mm². Para que entre, la "
+                      f"mordida se abre {apertura:.2f} mm y el antagonista marca su impronta en el encerado: revisar el "
+                      f"encerado contra la mordida (en «Encerado») o aceptar la apertura".replace(".", ",")
+                      if apertura is not None else
+                      f"la sonrisa choca con el antagonista en la mordida escaneada: entra hasta "
+                      f"{-mordida['hueco_min_mm']:.2f} mm".replace(".", ","))
     if arco_info and arco_info["no_llega_mm"] is not None:
         avisos.append(f"con {arco_info['apertura_pedida_mm']} mm de apertura incisal el antagonista no toca la férula: le "
                       f"faltan {arco_info['no_llega_mm']:.2f} mm de espesor oclusal (subirlo, o pedir menos apertura).")
@@ -842,7 +870,8 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, borde: np.ndarray, cotas: CotasFe
         "aplanado": None if plano_mm is None else {"plano_mm": plano_mm, "subio_max_mm": subio, "lados": lados},
         "rampa": rampa_info,
         "antagonista": None if apertura is None else {"apertura_mm": apertura, "impronta_mm": cotas.impronta_mm,
-                                                      "modo": "arco" if arco_info else "vertical", "arco": arco_info},
+                                                      "modo": "arco" if arco_info else "vertical", "arco": arco_info,
+                                                      "en_mordida": mordida},
         "fresa": fresa,
         "encerado": enc,
         "fuente": cotas.fuente,

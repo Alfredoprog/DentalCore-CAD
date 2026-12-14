@@ -187,5 +187,31 @@ ok((dz <= PENDIENTE_BORDE_ENCERADO * paso_b + 1e-6).all(), "y vuelve en rampa: n
 ok(np.isclose(z2.max(), z0.max(), atol=0.05) and 0 < bp2["bajados_por_el_encerado"] < len(z2),
    "lejos del encerado el borde no cambia", f"{z2.max():.2f} contra {z0.max():.2f}")
 
+# ══ 4. EL CHOQUE CON EL ANTAGONISTA, EN LA MORDIDA ESCANEADA ══
+# Un antagonista plano con su cara de abajo en z = 8,5: la sonrisa llega a 8,8 (la cúpula del encerado), así que entra
+# 0,3 donde la cúpula pasa 8,5: r < 3,8·√(1 − (2,5/2,8)²) = 1,712, 9,2 mm². Para que entre, la mordida se abre 0,3 (con
+# impronta 0). Con el plano a 9,0 no choca (hueco 0,2); sin encerado la cáscara mínima llega a 8,6 y también choca,
+# pero el aviso es de la sonrisa: no sale
+def placa(z):
+    b_ = trimesh.creation.box(extents=[20, 20, 2])
+    b_.apply_translation([0, 0, z + 1])
+    return np.asarray(b_.vertices), np.asarray(b_.faces)
+rc = disenar(V, F, [0, 0, 1], borde, cotas(), paso_mm=PASO, exterior=[encerado()], antagonista=placa(8.5))
+mo = rc["antagonista"]["en_mordida"]
+r_ch = 3.8 * np.sqrt(1 - (2.5 / 2.8) ** 2)
+ok(abs(mo["hueco_min_mm"] + 0.3) <= 0.02 and abs(mo["area_que_choca_mm2"] - np.pi * r_ch ** 2) <= 2 * np.pi * r_ch * PASO / 2,
+   "la sonrisa contra un plano a 8,5: entra 0,3 en el disco de radio 1,71 (9,2 mm², a medio vóxel de perímetro)",
+   f"{mo}")
+ok(abs(rc["antagonista"]["apertura_mm"] - 0.3) <= 0.02 and any("la sonrisa choca" in x for x in rc["avisos"]),
+   "para que entre la mordida se abre 0,3, y lo avisa", f"{rc['antagonista']['apertura_mm']:.3f} · {[x[:60] for x in rc['avisos'] if 'sonrisa' in x]}")
+rl = disenar(V, F, [0, 0, 1], borde, cotas(), paso_mm=PASO, exterior=[encerado()], antagonista=placa(9.0))
+ml = rl["antagonista"]["en_mordida"]
+ok(abs(ml["hueco_min_mm"] - 0.2) <= 0.02 and ml["columnas_que_chocan"] == 0 and not any("la sonrisa choca" in x for x in rl["avisos"]),
+   "contraprueba: con el plano a 9,0 no choca (hueco 0,2) y no avisa", f"{ml}")
+rs = disenar(V, F, [0, 0, 1], borde, cotas(), paso_mm=PASO, antagonista=placa(8.5))
+ok(rs["antagonista"]["en_mordida"]["hueco_min_mm"] < 0 and not any("la sonrisa choca" in x for x in rs["avisos"]),
+   "contraprueba: sin encerado la férula también toca el plano, pero el aviso de la sonrisa no sale",
+   f"{rs['antagonista']['en_mordida']}")
+
 print("TODO OK" if not fallos else f"{fallos} FALLAS")
 sys.exit(1 if fallos else 0)

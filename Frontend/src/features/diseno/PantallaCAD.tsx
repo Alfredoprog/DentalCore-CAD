@@ -568,6 +568,19 @@ function resultadoDeLaCorona(
 
 interface Props { onCerrar?: () => void }
 
+/** Qué hace cada herramienta de esculpir (el `title` de su botón). */
+const TITULO_ESCULPIR: Record<string, string> = {
+    '0': 'Agrega material bajo el pincel (Shift: quita)',
+    '1': 'Quita material bajo el pincel sin bajar del espesor mínimo (Shift: agrega)',
+    '2': 'Suaviza sin tocar el intradós ni bajar del espesor mínimo (Shift: aplana)',
+    '3': 'Lleva la superficie al plano medio del pincel, sin pasarlo: para nivelar una faceta o un contacto',
+    '4': 'Rellena una muesca o un hueco hasta el plano del borde sano que lo rodea, sin abultar alrededor',
+    '5': 'Punta de cuchillo: talla un surco en V, para marcar fisuras y surcos (usalo con radio chico)',
+    morph: 'Toma la superficie y la arrastra (Shift: sólo a lo largo de la normal)',
+    mover: 'Mueve, gira y escala la anatomía con el borde junto al margen fijo',
+    zonas: 'Sube o baja las cúspides, la fosa y el ecuador',
+};
+
 export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const [activo, setActivo] = useState<PasoCadId>('caso');
     const [reportando, setReportando] = useState(false);
@@ -712,7 +725,11 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const canalDe = useRef(new WeakMap<Solido, { origen: number[]; eje: number[]; diametro_mm: number; fuente: string }>());
     // EL ESCULPIDO (fase 4): el pincel y el morph de Apex sobre una copia de la cáscara, dibujada en vivo.
     const esculpidor = useRef<Esculpidor | null>(null);
-    const [modoEsculpir, setModoEsculpir] = useState<0 | 1 | 2 | 3 | 'morph' | 'mover' | 'zonas' | null>(null);
+    const [modoEsculpir, setModoEsculpir] = useState<0 | 1 | 2 | 3 | 4 | 5 | 'morph' | 'mover' | 'zonas' | null>(null);
+    /** Lo que queda fijo al esculpir (puntas de las cúspides, ecuador) y cuántos puntos de cada cosa marcó el núcleo. */
+    const [fijar, setFijar] = useState({ cuspides: false, ecuador: false });
+    const [fijados, setFijados] = useState<number | null>(null);
+    const [rehechos, setRehechos] = useState(0);
     const TRANSF0 = { tx: 0, ty: 0, tz: 0, rz: 0, ancho: 1, alto: 1 };
     const [transf, setTransf] = useState(TRANSF0);
     // el modelado por zonas de Apex (cúspides, fosa, ecuador): valores absolutos desde que se empezó
@@ -1512,15 +1529,28 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     }, [activo, inspeccion, solido, articulador]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // ── esculpir ────────────────────────────────────────────────────────────────────────────────────────────────
-    const empezarEsculpido = async (modo: 0 | 1 | 2 | 3 | 'morph' | 'mover' | 'zonas') => {
+    const empezarEsculpido = async (modo: 0 | 1 | 2 | 3 | 4 | 5 | 'morph' | 'mover' | 'zonas') => {
         setModoEsculpir(modo);
         if (esculpidor.current || !cascara.current) return;
         const rs = await geometria();
         const e = new rs.Esculpidor(cascara.current);
         esculpidor.current = e;
         setVivo({ posiciones: e.posiciones, indices: e.indices, version: 0 });
-        setTrazos(0);
+        setTrazos(0); setRehechos(0);
+        if (fijar.cuspides || fijar.ecuador) pintarFijos(fijar);
     };
+    /** Lo fijo se pinta de ámbar sobre la pieza viva (con el peso de cada vértice), el resto marfil. */
+    const pintarFijos = (f: typeof fijar) => {
+        const e = esculpidor.current;
+        if (!e) return;
+        const pts = e.fijar(f.cuspides, f.ecuador);
+        setFijados(f.cuspides || f.ecuador ? pts.length / 3 : null);
+        const w = e.pesos_fijos;
+        const col = w.length ? new Float32Array(w.length * 3) : null;
+        if (col) w.forEach((x, i) => col.set([0.93 + (0.96 - 0.93) * x, 0.91 + (0.62 - 0.91) * x, 0.86 + (0.12 - 0.86) * x], 3 * i));
+        setVivo((v) => v && { ...v, colores: col, version: v.version + 1 });
+    };
+    const cambiarFijar = (f: typeof fijar) => { setFijar(f); pintarFijos(f); };
     /** Un dibujo por cuadro como mucho: un arrastre manda decenas de toques por segundo. */
     const redibujar = () => {
         if (cuadroPendiente.current) return;
@@ -1528,19 +1558,22 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
         requestAnimationFrame(() => {
             cuadroPendiente.current = false;
             const e = esculpidor.current;
-            if (e) setVivo((v) => v && { posiciones: e.posiciones, indices: v.indices, version: v.version + 1 });
+            if (e) setVivo((v) => v && { posiciones: e.posiciones, indices: v.indices, version: v.version + 1, colores: v.colores });
         });
     };
-    const tocarEsculpido = (p: [number, number, number] | null, q: [number, number, number], inicio: boolean) => {
+    /** Shift invierte como en el pincel de cera de los CAD de laboratorio: Agregar ↔ Quitar, y Suavizar → Aplanar. */
+    const modoConTeclas = (m: 0 | 1 | 2 | 3 | 4 | 5, shift: boolean): 0 | 1 | 2 | 3 | 4 | 5 => (!shift ? m : m === 0 ? 1 : m === 1 ? 0 : m === 2 ? 3 : m);
+    const tocarEsculpido = (p: [number, number, number] | null, q: [number, number, number], inicio: boolean, teclas: { shift: boolean; ctrl: boolean }) => {
         const e = esculpidor.current;
         if (!e || modoEsculpir === null || modoEsculpir === 'mover' || modoEsculpir === 'zonas') return;
         try {
             if (modoEsculpir === 'morph') {
+                // con Shift, el morph tira sólo a lo largo de la normal (sube o baja sin correr la superficie de costado)
                 if (inicio && p) { e.morph_tomar(p[0], p[1], p[2], Math.max(0.5, pincel.radio * 2)); tomado.current = q; }
-                else if (tomado.current) e.morph_mover(q[0] - tomado.current[0], q[1] - tomado.current[1], q[2] - tomado.current[2], false);
+                else if (tomado.current) e.morph_mover(q[0] - tomado.current[0], q[1] - tomado.current[1], q[2] - tomado.current[2], teclas.shift);
             } else {
-                if (inicio) e.empezar_trazo();
-                if (p) e.pincel(p[0], p[1], p[2], modoEsculpir, pincel.radio, pincel.fuerza);
+                if (inicio) { e.empezar_trazo(); setRehechos(0); }
+                if (p) e.pincel(p[0], p[1], p[2], modoConTeclas(modoEsculpir, teclas.shift), pincel.radio, pincel.fuerza);
             }
             redibujar();
         } catch (err) { setErrorSolido(err instanceof Error ? err.message : String(err)); }
@@ -1562,18 +1595,33 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     };
     const fijarTransformacion = () => { esculpidor.current?.fijar_transformacion(); setTransf(TRANSF0); setZonas(ZONAS0); };
     const soltarEsculpido = () => { esculpidor.current?.morph_soltar(); tomado.current = null; setTrazos(esculpidor.current?.trazos ?? 0); };
-    const deshacerEsculpido = () => { if (esculpidor.current?.deshacer()) { redibujar(); setTrazos(esculpidor.current.trazos); setTransf(TRANSF0); setZonas(ZONAS0); } };
+    /** Shift + rueda: el radio del pincel de a 0,1 mm, entre 0,5 y 4 (el rango del control). */
+    const ruedaEsculpido = (sube: boolean) => setPincel((x) => ({ ...x, radio: Math.round(Math.min(4, Math.max(0.5, x.radio + (sube ? 0.1 : -0.1))) * 10) / 10 }));
+    const deshacerEsculpido = () => { if (esculpidor.current?.deshacer()) { redibujar(); setTrazos(esculpidor.current.trazos); setRehechos(esculpidor.current.rehechos); setTransf(TRANSF0); setZonas(ZONAS0); } };
+    const rehacerEsculpido = () => { if (esculpidor.current?.rehacer()) { redibujar(); setTrazos(esculpidor.current.trazos); setRehechos(esculpidor.current.rehechos); setTransf(TRANSF0); setZonas(ZONAS0); } };
+    // Ctrl/Cmd+Z deshace y Ctrl/Cmd+Y (o Shift+Ctrl+Z) rehace, mientras se esculpe y fuera de un campo de texto
+    useEffect(() => {
+        if (modoEsculpir === null) return;
+        const tecla = (ev: KeyboardEvent) => {
+            if (!(ev.ctrlKey || ev.metaKey) || (ev.target as HTMLElement)?.closest?.('input, textarea, select')) return;
+            const k = ev.key.toLowerCase();
+            if (k === 'z' && !ev.shiftKey) { ev.preventDefault(); deshacerEsculpido(); }
+            else if (k === 'y' || (k === 'z' && ev.shiftKey)) { ev.preventDefault(); rehacerEsculpido(); }
+        };
+        window.addEventListener('keydown', tecla);
+        return () => window.removeEventListener('keydown', tecla);
+    }, [modoEsculpir]); // eslint-disable-line react-hooks/exhaustive-deps
     /** La cáscara esculpida vuelve a ser LA cáscara, y se mide entera de nuevo (espesor, cemento, antagonista). */
     const terminarEsculpido = async () => {
         const e = esculpidor.current;
         if (!e) return;
         const s = e.terminar();
         e.free(); esculpidor.current = null;
-        setModoEsculpir(null); setVivo(null); setTransf(TRANSF0); setZonas(ZONAS0);
+        setModoEsculpir(null); setVivo(null); setTransf(TRANSF0); setZonas(ZONAS0); setFijados(null);
         setArmando(true);
         try { await medirCascara(s); } finally { setArmando(false); }
     };
-    const descartarEsculpido = () => { esculpidor.current?.free(); esculpidor.current = null; setModoEsculpir(null); setVivo(null); setTransf(TRANSF0); setZonas(ZONAS0); };
+    const descartarEsculpido = () => { esculpidor.current?.free(); esculpidor.current = null; setModoEsculpir(null); setVivo(null); setTransf(TRANSF0); setZonas(ZONAS0); setFijados(null); };
 
     const paso = PASOS.find((p) => p.id === activo)!;
     // UNA CARILLA NO LLEVA CORONA DE BIBLIOTECA NI AJUSTE DE CONTACTOS: copia el Pre-Op. Esos dos pasos quedan «no aplica»
@@ -1809,7 +1857,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                             : margen?.anclajes?.length ? margen.anclajes : clics}
                         rechazado={margen?.clic_rechazado}
                         piezaViva={activo === 'solido' ? vivo : null}
-                        onEsculpir={activo === 'solido' && vivo && modoEsculpir !== null && modoEsculpir !== 'mover' && modoEsculpir !== 'zonas' ? { tocar: tocarEsculpido, soltar: soltarEsculpido } : null}
+                        onEsculpir={activo === 'solido' && vivo && modoEsculpir !== null && modoEsculpir !== 'mover' && modoEsculpir !== 'zonas' ? { tocar: tocarEsculpido, soltar: soltarEsculpido, rueda: ruedaEsculpido } : null}
                         onClic={midiendo ? (p) => setMedida((m) => (m.length >= 3 ? [p] : [...m, p]))
                             : editando && modoSeleccion === 'pedazo' ? (p) => setSeleccion({ punto: p })
                             : editando && modoSeleccion === 'puente' ? (p) => setPuentePts((b) => [...b, p])
@@ -2779,11 +2827,21 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                     )}
                                     <div className="pt-2 mt-1 border-t border-line font-bold">Esculpir</div>
                                     <div className="grid grid-cols-3 gap-1">
-                                        {([[0, 'Agregar'], [1, 'Quitar'], [2, 'Suavizar'], [3, 'Aplanar'], ['morph', 'Morph'], ['mover', 'Mover'], ['zonas', 'Zonas']] as const).map(([k, et]) => (
+                                        {([[0, 'Agregar'], [1, 'Quitar'], [2, 'Suavizar'], [3, 'Aplanar'], [4, 'Rellenar'], [5, 'Cuchillo'], ['morph', 'Morph'], ['mover', 'Mover'], ['zonas', 'Zonas']] as const).map(([k, et]) => (
                                             <button key={String(k)} id={`esculpir-${k}`} onClick={() => void empezarEsculpido(k)} aria-pressed={modoEsculpir === k}
-                                                    title={k === 3 ? 'Lleva la superficie al plano medio del pincel, sin pasarlo: para nivelar una faceta o un contacto' : undefined}
+                                                    title={TITULO_ESCULPIR[String(k)]}
                                                     className={`h-7 rounded-md border text-[11px] font-semibold ${modoEsculpir === k ? 'btn-primario border-acento' : 'bg-surface border-line'}`}>{et}</button>
                                         ))}
+                                    </div>
+                                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
+                                        <span className="text-muted">Dejar fijo:</span>
+                                        <label className="flex items-center gap-1" title="Las puntas de las cúspides (lo más alto de cada cúspide sobre el eje de inserción) no se mueven con el pincel ni con el morph">
+                                            <input id="fijar-cuspides" type="checkbox" checked={fijar.cuspides} disabled={!vivo}
+                                                   onChange={(e) => cambiarFijar({ ...fijar, cuspides: e.target.checked })} />puntas de cúspides</label>
+                                        <label className="flex items-center gap-1" title="El ecuador (la línea de mayor contorno respecto del eje de inserción) no se mueve con el pincel ni con el morph">
+                                            <input id="fijar-ecuador" type="checkbox" checked={fijar.ecuador} disabled={!vivo}
+                                                   onChange={(e) => cambiarFijar({ ...fijar, ecuador: e.target.checked })} />ecuador</label>
+                                        {fijados != null && <span id="fijados" className="text-faint">{fijados} puntos fijos, en ámbar</span>}
                                     </div>
                                     <label className="flex items-center justify-between gap-2">
                                         <span className="text-muted">Radio {pincel.radio.toFixed(1)} mm</span>
@@ -2824,10 +2882,12 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                     )}
                                     {vivo && (
                                         <>
-                                            <div className="text-faint text-[11px]">Arrastrá sobre la corona; afuera de ella, la vista gira. Ni el pincel ni el morph tocan el intradós ni bajan del espesor mínimo.</div>
+                                            <div className="text-faint text-[11px]">Arrastrá sobre la corona; afuera de ella, la vista gira. Ni el pincel ni el morph tocan el intradós ni bajan del espesor mínimo. Shift invierte (Agregar ↔ Quitar, Suavizar → Aplanar; en el morph, sólo a lo largo de la normal); Shift + rueda cambia el radio; Ctrl+Z / Ctrl+Y deshacen y rehacen.</div>
                                             <div className="flex gap-1.5">
                                                 <button onClick={deshacerEsculpido} disabled={!trazos}
                                                         className="flex-1 h-7 rounded-md bg-surface border border-line font-semibold disabled:opacity-50">Deshacer ({trazos})</button>
+                                                <button id="esculpir-rehacer" onClick={rehacerEsculpido} disabled={!rehechos}
+                                                        className="flex-1 h-7 rounded-md bg-surface border border-line font-semibold disabled:opacity-50">Rehacer ({rehechos})</button>
                                                 <button onClick={descartarEsculpido}
                                                         className="flex-1 h-7 rounded-md bg-surface border border-line font-semibold">Descartar</button>
                                             </div>

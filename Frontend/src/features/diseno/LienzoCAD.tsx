@@ -93,7 +93,9 @@ interface Props {
      *  coordenadas de la malla. `null` deja la órbita como siempre. */
     /** Los puntos de «Medir» (coordenadas de la malla): se dibujan unidos, encima de todo. */
     medicion?: number[][] | null;
-    onEsculpir?: { tocar: (p: [number, number, number] | null, q: [number, number, number], inicio: boolean) => void; soltar: () => void } | null;
+    /** El esculpido. `teclas`: Shift y Ctrl (o Cmd) al tocar, para invertir la herramienta como en el pincel de cera.
+     *  `rueda`: Shift + rueda sobre el lienzo cambia el tamaño del pincel en vez de acercar. */
+    onEsculpir?: { tocar: (p: [number, number, number] | null, q: [number, number, number], inicio: boolean, teclas: { shift: boolean; ctrl: boolean }) => void; soltar: () => void; rueda?: (sube: boolean) => void } | null;
     /** Prende el corte de la vista (plano o caja) y sus controles. */
     corte?: boolean;
     /** Se llena con una función que devuelve hacia dónde quedan la derecha y el arriba de la pantalla, en las
@@ -326,7 +328,7 @@ export const LienzoCAD: React.FC<Props> = ({
             const q = r.ray.intersectPlane(plano, new THREE.Vector3());
             if (!q) return true;
             const a = (v: THREE.Vector3) => { const x = v.clone().add(w.centro); return [x.x, x.y, x.z] as [number, number, number]; };
-            es.tocar(g ? a(g.point) : null, a(q), inicio);
+            es.tocar(g ? a(g.point) : null, a(q), inicio, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey });
             return true;
         };
         const moverEsculpir = (e: PointerEvent) => { if (plano) tocar(e, false); };
@@ -410,6 +412,18 @@ export const LienzoCAD: React.FC<Props> = ({
         render.domElement.addEventListener('pointerdown', abajo);
         render.domElement.addEventListener('pointerup', arriba);
         render.domElement.addEventListener('pointermove', moverEsculpir);
+        // Shift + rueda, esculpiendo: el tamaño del pincel (como en los CAD de laboratorio), no el zoom. En el
+        // contenedor y en captura, para llegar antes que la órbita, que escucha en el lienzo
+        const rueda = (e: WheelEvent) => {
+            const r = esculpir.current?.rueda;
+            if (!r || !e.shiftKey) return;
+            e.preventDefault();
+            e.stopPropagation();
+            // con Shift, algunos sistemas mandan la rueda como desplazamiento horizontal
+            const d = e.deltaY || e.deltaX;
+            if (d) r(d < 0);
+        };
+        cont.addEventListener('wheel', rueda, { capture: true, passive: false });
 
         const medir = () => {
             const { clientWidth: w, clientHeight: h } = cont;
@@ -448,6 +462,7 @@ export const LienzoCAD: React.FC<Props> = ({
             render.domElement.removeEventListener('pointerdown', abajo);
             render.domElement.removeEventListener('pointerup', arriba);
             render.domElement.removeEventListener('pointermove', moverEsculpir);
+            cont.removeEventListener('wheel', rueda, { capture: true });
             render.domElement.removeEventListener('dblclick', doble);
             ro.disconnect();
             orbita.dispose();
