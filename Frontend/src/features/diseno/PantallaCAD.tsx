@@ -1637,10 +1637,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                 {/* brillo de la barra: una mancha de luz que la vuelve superficie y no franja plana */}
                 <div className="pointer-events-none absolute -top-16 right-24 w-72 h-40 rounded-full bg-sky-300/25 blur-3xl" />
                 <div className="pointer-events-none absolute -bottom-20 left-40 w-64 h-40 rounded-full bg-indigo-300/20 blur-3xl" />
-                <span className="relative grid place-items-center w-9 h-9 rounded-xl bg-white/15 ring-1 ring-white/25">
-                    <span className="material-symbols-outlined text-[22px]">dentistry</span>
-                </span>
-                <span className="relative text-[17px] font-extrabold tracking-tight">DentalCore</span>
+                <img src="/marca/logo-blanco.svg" alt="DentalCore" className="relative h-[22px] w-auto ml-1 select-none" draggable={false} />
                 <span className="relative px-2 h-[22px] grid place-items-center rounded-md bg-white text-[#0d3d9e] text-[11px] font-extrabold tracking-wider">CAD</span>
                 <span className="relative material-symbols-outlined text-base text-white/50 ml-1">chevron_right</span>
                 <span className="relative text-[14px] font-semibold text-white/85 truncate">

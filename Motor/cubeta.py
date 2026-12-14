@@ -341,7 +341,8 @@ def disenar(V, F, eje, borde, cotas: CotasCubeta, topes=(), mango=None, ventanas
     # la pared: desde la cara de afuera hasta la de adentro, lejos del borde (ahí la corta: es el filo), de los agujeros,
     # de los topes y del mango
     from matplotlib.path import Path
-    dv = ferula.mas_cercano(escaneo, Vt)[1]
+    # sólo se compara contra s + 0.75·w y s + 0.3: más lejos que eso alcanza con saber que está lejos (sale infinito)
+    dv = ferula.mas_cercano(escaneo, Vt, hasta=s + w + 1.0)[1]
     Vl = Vt @ R.T
     lejos = (dv > s + 0.75 * w) & (_al_borde(Vl[:, :2], Bl[:, :2]) > w)
     for c, n in agujeros:
