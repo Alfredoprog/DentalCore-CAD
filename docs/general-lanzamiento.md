@@ -22,7 +22,7 @@ colaborativamente por la comunidad dental y tecnológica mundial.*
 
 ## Datos de Alfredo (11/12)
 
-- Repositorio: `Alfredoditullio/DentalCore-CAD` (privado hasta el lanzamiento). Se sube con
+- Repositorio: `Alfredoprog/DentalCore-CAD` (privado hasta el lanzamiento). Se sube con
   `_subir-github/subir.sh cad "mensaje"`: espejo con historia propia, sin nombres de otros programas.
 - Correo del equipo: `hola@dentalcore.app` (código de conducta y botón «Reportar / sugerir»).
 - Sin firma de código por ahora (ni Apple ni Windows): se avisa en la landing cómo abrir la app.

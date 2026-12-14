@@ -56,7 +56,7 @@ La hoja de ruta pública está en [ROADMAP.md](ROADMAP.md) y lo que falta resolv
 
 ## Instalarlo (odontólogos y técnicos)
 
-Los instaladores están en [Releases](https://github.com/Alfredoditullio/DentalCore-CAD/releases): `.exe` (o `.msi`)
+Los instaladores están en [Releases](https://github.com/Alfredoprog/DentalCore-CAD/releases): `.exe` (o `.msi`)
 para Windows 10/11 y `.dmg` para Mac. Todavía **no están firmados**:
 
 - **Windows**: SmartScreen avisa «Windows protegió su PC» → «Más información» → «Ejecutar de todos modos». Se instala

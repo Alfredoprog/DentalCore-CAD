@@ -107,13 +107,8 @@ aplicación autorizada ahí, no llega al CAD, y al revés. La configuración que
 **Acceso desde la computadora de trabajo**: una llave SSH sólo para esa máquina, o un token *fine-grained* limitado a
 este único repositorio, con vencimiento. Nunca un token clásico con acceso a todo.
 
-**Subirlo**: se crea el repositorio vacío (privado) en la cuenta nueva y se sube la historia del espejo, que ya está
-limpia:
-
-```bash
-git -C _subir-github/espejo-cad remote set-url origin git@github.com:<cuenta-nueva>/DentalCore-CAD.git
-git -C _subir-github/espejo-cad push origin main
-```
-
-Desde ahí `subir.sh cad` sube a la cuenta nueva. El repositorio de la cuenta vieja se archiva o se borra: dos copias
-vivas son dos lugares que cuidar.
+**Dónde está**: `Alfredoprog/DentalCore-CAD` desde el 15/12/2026. `subir.sh cad` sube con una llave de despliegue que
+sirve sólo para ese repositorio (`~/.ssh/dentalcore_cad_deploy`, configurada sólo en `espejo-cad` con
+`core.sshCommand`). La notebook no tiene ninguna otra llave en GitHub. La historia se subió limpia: los dos perfiles
+de rendimiento con rutas de la máquina se borraron de todos los commits. El repositorio de la cuenta anterior se
+archiva o se borra.

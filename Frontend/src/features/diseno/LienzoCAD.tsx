@@ -136,6 +136,29 @@ const REALISTA: Record<Material, THREE.MeshPhysicalMaterialParameters> = {
         envMapIntensity: 0.5 },
 };
 
+/** EL COLOR DEL ESMALTE POR GUÍA VITA (clásica), en CIELAB (D65), tal como lo publica Lei y col., «Accelerated artificial
+ *  aging and color stability in resin-based cements», Acta Odontol Latinoam 2022;35(1):67, tabla 2, tomado de
+ *  Thanathornwong, Suebnukarn y Ouivirach, Comput Methods Programs Biomed 2016;125:88-93. Sólo la vista: la pantalla no
+ *  sabe la translucidez ni la capa de cada material, así que es una referencia del tono, no una prueba de color. */
+const VITA: Record<string, [number, number, number]> = {
+    B1: [59.85, 4.24, 7.34], A1: [63.46, 5.05, 9.11], B2: [61.90, 6.09, 12.55], D2: [59.42, 5.59, 8.59],
+    A2: [60.55, 6.99, 12.46], C1: [55.87, 5.15, 8.81], C2: [54.83, 6.87, 13.40], D4: [55.57, 6.18, 14.40],
+    D3: [55.65, 7.19, 11.69], A3: [56.16, 7.96, 14.58], B3: [49.28, 7.97, 16.83], 'A3.5': [48.94, 8.49, 15.70],
+    B4: [50.02, 8.17, 18.33], C3: [46.29, 6.78, 12.88], A4: [43.05, 8.34, 14.95], C4: [34.92, 7.23, 12.87],
+};
+
+/** CIELAB (blanco D65) → sRGB, por CIE 15 e IEC 61966-2-1 (la misma cuenta de cualquier colorímetro). */
+function labASrgb([L, a, b]: [number, number, number]): THREE.Color {
+    const fy = (L + 16) / 116, fx = fy + a / 500, fz = fy - b / 200;
+    const inv = (t: number) => (t ** 3 > 216 / 24389 ? t ** 3 : (116 * t - 16) / (24389 / 27));
+    const [X, Y, Z] = [0.95047 * inv(fx), inv(fy), 1.08883 * inv(fz)];
+    const r = 3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z;
+    const g = -0.9692660 * X + 1.8760108 * Y + 0.0415560 * Z;
+    const bl = 0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z;
+    // three.js trabaja en lineal: se le da el RGB lineal y él lo pasa a la pantalla
+    return new THREE.Color(...[r, g, bl].map((v) => Math.min(1, Math.max(0, v))) as [number, number, number]);
+}
+
 /** Lo que se ve de cada capa. Sólo la vista: ninguna medida depende de esto. */
 type Capa = 'escaneo' | 'antagonista' | 'pieza';
 const CAPAS: { k: Capa; etiqueta: string; color: string }[] = [
@@ -209,6 +232,7 @@ export const LienzoCAD: React.FC<Props> = ({
     // cómo se sombrea (#13 de Apex): suave; facetas (cada triángulo plano: se ve el triangulado y dónde el escaneo es ralo);
     // malla (las aristas encima, compartiendo la geometría: no se copia nada). Sólo la vista
     const [sombreado, setSombreado] = useState<'suave' | 'facetas' | 'malla' | 'realista'>('suave');
+    const [vita, setVita] = useState<string>('');
     const [hayColor, setHayColor] = useState(false);
     const esculpir = useRef(onEsculpir);
     esculpir.current = onEsculpir;
@@ -739,11 +763,13 @@ export const LienzoCAD: React.FC<Props> = ({
             const que = materiales?.[k] ?? (k === 'pieza' ? 'esmalte' : undefined);
             const actual = o.material as THREE.MeshStandardMaterial;
             const antes = o.userData.normal as THREE.MeshStandardMaterial | undefined;
-            if (real && que && o.userData.que !== que) {
+            const clave = `${que}|${k === 'pieza' ? vita : ''}`;
+            if (real && que && o.userData.que !== clave) {
                 const fisico = new THREE.MeshPhysicalMaterial(REALISTA[que]);
+                if (que === 'esmalte' && k === 'pieza' && VITA[vita]) fisico.color = labASrgb(VITA[vita]);
                 pasar(actual, fisico);
                 if (antes) actual.dispose(); else o.userData.normal = actual;
-                o.userData.que = que;
+                o.userData.que = clave;
                 o.material = fisico;
             } else if ((!real || !que) && antes) {
                 pasar(actual, antes);
@@ -752,7 +778,7 @@ export const LienzoCAD: React.FC<Props> = ({
                 delete o.userData.normal; delete o.userData.que;
             }
         }
-    }, [sombreado, llegadas, materiales?.pieza, materiales?.antagonista]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [sombreado, llegadas, materiales?.pieza, materiales?.antagonista, vita]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // ── el margen y sus anclajes: capas aparte, que se prenden y se apagan sin tocar
     //    la cámara. Lo que se dibuja es lo que devolvió `linea_margen`, no una curva
@@ -1032,6 +1058,17 @@ export const LienzoCAD: React.FC<Props> = ({
                                         className={`flex-1 h-7 rounded-lg text-[11px] font-semibold ${sombreado === k ? 'btn-primario' : 'bg-surface text-body'}`}>{t}</button>
                             ))}
                         </div>
+                        {sombreado === 'realista' && (
+                            <label className="flex items-center gap-2 font-semibold text-body">
+                                Color (guía VITA)
+                                <select id="realista-vita" value={vita} onChange={(e) => setVita(e.target.value)}
+                                        title="El tono de la tablilla en CIELAB publicado (Lei y col. 2022, de Thanathornwong y col. 2016): referencia del tono, no prueba de color"
+                                        className="ml-auto h-7 rounded-lg bg-surface text-body text-[11px] px-1">
+                                    <option value="">Esmalte</option>
+                                    {Object.keys(VITA).sort().map((t) => <option key={t} value={t}>{t}</option>)}
+                                </select>
+                            </label>
+                        )}
                         <p className="text-faint text-[11px]">Sólo cambia la vista.</p>
                     </div>
                 )}

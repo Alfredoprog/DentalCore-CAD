@@ -15,7 +15,7 @@ authors:
     website: "https://www.alfredoditullio.com"
   - name: "DentalCore"
     website: "https://dentalcore.app"
-repository-code: "https://github.com/Alfredoditullio/DentalCore-CAD"
+repository-code: "https://github.com/Alfredoprog/DentalCore-CAD"
 url: "https://dentalcore.app/cad-dental"
 license: AGPL-3.0
 version: "beta"

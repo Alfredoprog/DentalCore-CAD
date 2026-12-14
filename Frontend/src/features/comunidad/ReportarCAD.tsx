@@ -10,7 +10,7 @@ import React, { useState } from 'react';
  * Tres salidas: el repositorio (abre el issue con la plantilla ya llena; pide cuenta de GitHub), el correo del equipo
  * (no pide nada) y copiar el reporte para pegarlo donde haga falta.
  */
-const REPO_PUBLICO: string | null = 'Alfredoditullio/DentalCore-CAD';
+const REPO_PUBLICO: string | null = 'Alfredoprog/DentalCore-CAD';
 const CORREO_EQUIPO: string | null = 'hola@dentalcore.app';
 export const VERSION_CAD = '0.9.0-beta';
 
