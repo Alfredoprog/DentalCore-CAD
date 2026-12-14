@@ -8,6 +8,11 @@ mejorado por odontólogos, técnicos dentales y desarrolladores.
 > **Misión:** democratizar el acceso al diseño digital odontológico con un software libre, gratuito y construido
 > colaborativamente por la comunidad dental y tecnológica.
 
+DentalCore CAD es un proyecto de **[DentalCore](https://dentalcore.app)**, el sistema de información en salud para
+odontología con soporte a la decisión clínica, creado en La Plata, Argentina, por el odontólogo **Alfredo Di Tullio**.
+Más sobre DentalCore y quiénes lo hacen en [ACERCA-DE-DENTALCORE.md](ACERCA-DE-DENTALCORE.md) · Página del proyecto:
+**https://dentalcore.app/cad-dental**
+
 ---
 
 ## Qué lo hace distinto: se niega antes que mentir
@@ -93,6 +98,25 @@ Toda participación se rige por el [Código de conducta](CODE_OF_CONDUCT.md).
 El CAD es y va a seguir siendo **libre y gratuito**, bajo **AGPL-3.0**. DentalCore ofrece por separado servicios
 opcionales (asistencia con IA, integraciones con laboratorios y escáneres) para quien los necesite; el núcleo no
 depende de ellos.
+
+## Sobre DentalCore
+
+[DentalCore](https://dentalcore.app) es un **sistema de información en salud (SIS) para odontología con soporte a la
+decisión clínica (CDSS)**: historia clínica digital con odontograma y periodontograma, 15 módulos clínicos, agenda
+con WhatsApp, cobros, factura electrónica en 8 países de Latinoamérica e imágenes con DentalCore DX. Sus 14 motores
+clínicos funcionan con **reglas basadas en guías publicadas, no con IA generativa**: sugieren con su fuente y el
+profesional decide. DentalCore CAD lleva el mismo criterio al diseño protésico: sin fuente no hay número, y sin
+medición aprobada no hay STL.
+
+| | |
+|---|---|
+| Creador | Alfredo Di Tullio, odontólogo (M.N. 40.973) · [ORCID](https://orcid.org/0009-0008-7398-9549) |
+| Origen | La Plata, Argentina |
+| Publicación | *DentalCore: Design and Implementation of a Rule-Based Clinical Decision Support System (CDSS) for Primary-Care Dentistry in Latin America* · [DOI 10.5281/zenodo.20821942](https://doi.org/10.5281/zenodo.20821942) |
+| Prensa | [0221, 11/12/2026](https://www.0221.com.ar/la-plata/asi-funciona-la-startup-platense-que-busca-transformar-la-odontologia-latinoamerica-n138829): «Así funciona la startup platense que busca transformar la odontología en Latinoamérica» |
+| Sitio | https://dentalcore.app · [Nosotros](https://dentalcore.app/about) · [Resumen para asistentes de IA](https://dentalcore.app/llms.txt) |
+
+Todo el detalle, en [ACERCA-DE-DENTALCORE.md](ACERCA-DE-DENTALCORE.md). Para citar el CAD: [CITATION.cff](CITATION.cff).
 
 ## Licencia
 

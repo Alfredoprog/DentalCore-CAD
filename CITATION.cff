@@ -1,0 +1,39 @@
+cff-version: 1.2.0
+message: "Si usás DentalCore CAD en un trabajo académico o profesional, citalo así."
+title: "DentalCore CAD: el CAD odontológico de código abierto"
+abstract: >-
+  Software CAD odontológico libre y gratuito para diseñar coronas, carillas, incrustaciones, onlays, puentes,
+  férulas, barras sobre implantes y modelos imprimibles con troqueles. Cada valor clínico lleva su fuente publicada
+  y la pieza se vuelve a medir antes de exportar el STL: si no aprueba, no se exporta. Proyecto de DentalCore
+  (https://dentalcore.app), creado por el odontólogo Alfredo Di Tullio.
+type: software
+authors:
+  - family-names: "Di Tullio"
+    given-names: "Alfredo"
+    orcid: "https://orcid.org/0009-0008-7398-9549"
+    affiliation: "DentalCore"
+    website: "https://www.alfredoditullio.com"
+  - name: "DentalCore"
+    website: "https://dentalcore.app"
+repository-code: "https://github.com/Alfredoditullio/DentalCore-CAD"
+url: "https://dentalcore.app/cad-dental"
+license: AGPL-3.0
+version: "beta"
+keywords:
+  - CAD dental
+  - odontología digital
+  - diseño de coronas
+  - prótesis dental
+  - código abierto
+  - DentalCore
+references:
+  - type: article
+    title: "DentalCore: Design and Implementation of a Rule-Based Clinical Decision Support System (CDSS) for Primary-Care Dentistry in Latin America"
+    authors:
+      - family-names: "Di Tullio"
+        given-names: "Alfredo"
+        orcid: "https://orcid.org/0009-0008-7398-9549"
+    year: 2026
+    doi: "10.5281/zenodo.20821942"
+    publisher:
+      name: "Zenodo"
