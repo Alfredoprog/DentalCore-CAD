@@ -585,18 +585,20 @@ export interface Cubeta {
 
 /** La reducción en una ranura de la llave: la distancia del objetivo a lo tallado, sólo donde se talló. */
 export interface ReduccionCara { min_mm: number; p10_mm: number; mediana_mm: number; max_mm: number; puntos: number }
-/** `llave_reduccion`: la llave de reducción, con lo MEDIDO por Motor/llave_reduccion.py. */
 /** La encía artificial de un puente (`encia_puente`). */
 export interface EnciaPuente {
     aprueba: boolean; avisos: string[]; archivo?: string; stl: { encia: string; dientes: string; entera: string };
     estanca: boolean; volumen_mm3: number | null;
     medido: {
-        piezas: { fdi: number; encia_sobre_el_cuello_mm: number; al_reborde_mm: number }[];
+        piezas: { fdi: number; encia_sobre_el_cuello_mm: number; sube_sobre_el_diente_mm: number; al_reborde_mm: number }[];
         separacion: { min_mm: number; mediana_mm: number; caras: number } | null;
         apoya_mm2: number; pedazos: number; troneras: number[][];
+        /** con el festoneado: cuánto sube cada papila sobre la línea de la encía y a qué altura se tocan los dientes */
+        papilas: { entre: number[]; sube_mm: number; contacto_mm: number }[];
     };
 }
 
+/** `llave_reduccion`: la llave de reducción, con lo MEDIDO por Motor/llave_reduccion.py. */
 export interface Llave {
     aprueba: boolean; avisos: string[]; archivo?: string; stl?: string; estanca: boolean; volumen_mm3: number; cuerpos: number;
     medido: {

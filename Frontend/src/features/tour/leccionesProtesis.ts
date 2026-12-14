@@ -110,6 +110,7 @@ export const LECCIONES_PROTESIS: PasoGuia<ProgresoProtesis>[] = [
         queHacer: [
             { texto: 'En el paso 4 tocá «Fija, sobre implantes».' },
             { texto: 'Escribí cuánto del cuello cubre la encía y la separación al reborde (0 = apoya), con su fuente (el protocolo del laboratorio, la literatura).' },
+            { texto: 'Opcional, la papila: cuánto sube la encía entre diente y diente. Con ella la línea deja de ser recta y hace el festoneado: baja en el medio de cada diente y sube en punta en cada tronera, hasta el contacto si los dientes se tocan más abajo.' },
             { texto: 'Tocá «Armar la encía». Leé lo medido: la encía sobre cada cuello, la separación real al reborde, lo que apoya y si salió en una sola pieza.', hecho: (p) => p.base },
             { texto: 'Si aprueba, bajá la encía sola (para estratificarla en rosa), los dientes o el puente entero en una pieza (para fresarlo monolítico).', hecho: (p) => p.aprueba },
         ],

@@ -4016,8 +4016,8 @@ def _llave_reduccion(estado, a):
 
 @operacion("encia_puente", "la encía artificial del puente (fijo, sobre implantes) debajo de los dientes del encerado, con las troneras llenas y la separación al reborde medida — encia_puente.disenar")
 def _encia_puente(estado, a):
-    """`malla` (el reborde), `eje` (del reborde hacia la boca), `cotas` {cubre_mm, separacion_mm, fuente}, `paso_mm`
-    (0,2). Las unidades son las del encerado de esa arcada (el montaje de la prótesis o el encerado diagnóstico). Escribe
+    """`malla` (el reborde), `eje` (del reborde hacia la boca), `cotas` {cubre_mm, separacion_mm, papila_mm?, fuente},
+    `paso_mm` (0,2). Con `papila_mm`, la línea de la encía festoneada: sube esa altura hasta la punta de cada papila. Las unidades son las del encerado de esa arcada (el montaje de la prótesis o el encerado diagnóstico). Escribe
     la encía sola, los dientes y el puente entero con su encía en STL."""
     import encia_puente as ep
     from exportar_draco import codificar
@@ -4033,7 +4033,8 @@ def _encia_puente(estado, a):
     try:
         eje = np.asarray(a["eje"], float)
         c = a["cotas"]
-        cotas = ep.CotasEncia(float(c["cubre_mm"]), float(c["separacion_mm"]), str(c.get("fuente", "")))
+        cotas = ep.CotasEncia(float(c["cubre_mm"]), float(c["separacion_mm"]), str(c.get("fuente", "")),
+                              papila_mm=float(c.get("papila_mm") or 0.0))
         r = ep.disenar(V, F, eje / np.linalg.norm(eje), piezas, cotas, paso_mm=float(a.get("paso_mm", 0.2)))
     except KeyError as e:
         return {"aprueba": False, "avisos": [f"faltan datos de la encía (eje y cotas): {e}"]}
@@ -4054,7 +4055,7 @@ def _encia_puente(estado, a):
     return {"aprueba": r["aprueba"], "avisos": r["avisos"], "archivo": f"encia_puente_{nombre}.drc", "stl": archivos,
             "estanca": r["estanca"], "entera_estanca": r["entera_estanca"], "volumen_mm3": r["volumen_mm3"],
             "medido": {**m, "piezas": [{"fdi": f, **x} for f, x in sorted(m["piezas"].items())]},
-            "procedencia": {"modulo": "Motor/encia_puente.py disenar (cápsulas cervicales, troneras, reborde + separación)",
+            "procedencia": {"modulo": "Motor/encia_puente.py disenar (cápsulas cervicales, troneras, festoneado, reborde + separación)",
                             "fuente": cotas.fuente}}
 
 

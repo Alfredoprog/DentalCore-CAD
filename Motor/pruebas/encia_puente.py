@@ -82,6 +82,37 @@ ok(r["entera_estanca"], "el puente entero con su encía es estanco")
 mt = trimesh.Trimesh(*r["entera"])
 ok(len(mt.split(only_watertight=False)) == 1, "y es una sola pieza (las unidades separadas quedan unidas por la encía)")
 
+# ══ 1b. El festoneado: papila de 2 mm ═════════════════════════════════════════════════════════════════════════════
+# la línea de la encía sobre cada unidad: en el medio (de frente, x = ±4) cubre 2 (z = 5); hacia los costados sube en
+# parábola, 5 + 2·(u/3,5)²: a 45° del medio (u = 2,47) llega a 6,0; en la tronera (x = 0), la punta de la papila: z = 7
+cf = ep.CotasEncia(cubre_mm=2.0, separacion_mm=0.5, fuente=FU, papila_mm=2.0)
+rf = ep.disenar(V, F, Z, {11: unidad(-4), 21: unidad(4)}, cf)
+mf_ = trimesh.Trimesh(rf["vertices"], rf["caras"])
+pf = rf["medido"]["piezas"]
+ok(rf["aprueba"] and rf["estanca"] and rf["medido"]["pedazos"] == 1, "festoneado: aprueba, estanca, en una pieza", f"{rf['avisos']}")
+ok(all(abs(p["encia_sobre_el_cuello_mm"] - 2.0) < 0.1 and abs(p["sube_sobre_el_diente_mm"] - 2.0) < 0.1 for p in pf.values())
+   and len(rf["medido"]["papilas"]) == 1 and abs(rf["medido"]["papilas"][0]["sube_mm"] - 2.0) < 0.1,
+   "festoneado: en el medio de cada diente cubre 2,0; hacia el vecino sube 2,0 más, y la papila de la tronera también",
+   f"{pf} · {rf['medido']['papilas']}")
+t = cruces(mf_, [0, 0, 20], [0, 0, -1])
+ok(len(t) == 2 and abs(t[1] - 7.0) < 0.1, "festoneado: en la tronera la papila llega a z = 7 (2 + 2 sobre el cuello)", str(t.round(3)))
+Vu = unidad(-4)["V"]
+ang = np.degrees(np.arctan2(-(Vu[:, 1]), Vu[:, 0] + 4))       # 90° = el medio de la cara (y = −3,5)
+cara = np.abs(np.hypot(Vu[:, 0] + 4, Vu[:, 1]) - 3.5) < 0.01
+en = trimesh.proximity.signed_distance(mf_, Vu) > -0.02
+for a_, esperado in ((90, 5.0), (45, 6.0)):
+    sel = cara & (np.abs(ang - a_) < 4) & en
+    zmax = float(Vu[sel, 2].max()) if sel.any() else float("nan")
+    ok(abs(zmax - esperado) < 0.15, f"festoneado: a {a_}° del medio de la cara la encía llega a z = {esperado}", f"{zmax:.3f}")
+r_recta = ep.disenar(V, F, Z, {11: unidad(-4), 21: unidad(4)}, cot)
+ok(all(p["sube_sobre_el_diente_mm"] < 0.05 for p in r_recta["medido"]["piezas"].values()) and not r_recta["medido"]["papilas"],
+   "contraprueba: sin papila la línea es recta (no sube hacia los costados)", str(r_recta["medido"]["piezas"]))
+try:
+    ep.CotasEncia(2.0, 0.5, FU, papila_mm=8).verificar()
+    ok(False, "se niega una papila de 8 mm")
+except ValueError as e:
+    ok(True, "se niega una papila de 8 mm", str(e))
+
 # ══ 2. Contrapruebas ══════════════════════════════════════════════════════════════════════════════════════════════
 r0 = ep.disenar(V, F, Z, {11: unidad(-4), 21: unidad(4)}, ep.CotasEncia(2.0, 0.0, FU))
 ok(r0["medido"]["separacion"]["min_mm"] < 0.03 and r0["medido"]["apoya_mm2"] > 20,
@@ -121,6 +152,10 @@ ok(o["aprueba"] and all(os.path.exists(os.path.join(est["salida"], o["stl"][k]))
 import json  # noqa: E402
 json.dumps(o)
 ok(True, "lo que devuelve se puede mandar como JSON")
+o = op(est, {"malla": "reb", "eje": [0, 0, 1], "cotas": {"cubre_mm": 2, "separacion_mm": 0.5, "papila_mm": 2, "fuente": FU}})
+ok(o["aprueba"] and o["medido"]["papilas"] and abs(o["medido"]["papilas"][0]["sube_mm"] - 2.0) < 0.1,
+   "la operación con papila devuelve el festoneado medido", str(o["medido"].get("papilas")))
+json.dumps(o)
 o = op(est, {"malla": "reb", "eje": [0, 0, 1], "cotas": {"cubre_mm": 2, "separacion_mm": 0.5}})
 ok(not o["aprueba"] and "fuente" in o["avisos"][0], "sin fuente, la operación se niega", o["avisos"][0][:60])
 o = op({**est, "encerados": {}}, {"malla": "reb", "eje": [0, 0, 1], "cotas": {"cubre_mm": 2, "separacion_mm": 0.5, "fuente": FU}})
@@ -152,6 +187,25 @@ cub = [p["encia_sobre_el_cuello_mm"] for p in mr["piezas"].values()]
 ok(min(cub) >= 2.9, "herradura: en todos los dientes la encía cubre los 3 mm del cuello", f"{sorted(cub)}")
 ok(rr["entera_estanca"], "herradura: encía + dientes, una pieza estanca")
 print(f"herradura: aprueba {rr['aprueba']} · volumen {rr['volumen_mm3']} mm³ · {rr['avisos']}", file=sys.stderr)
+# festoneada, con papilas de 2 mm sobre dientes de verdad (cuellos curvos, troneras en V)
+rf2 = ep.disenar(Vr, Fr, eje, piezas, ep.CotasEncia(3.0, 1.0, FU, papila_mm=2.0))
+mf2 = rf2["medido"]
+cub2 = [p["encia_sobre_el_cuello_mm"] for p in mf2["piezas"].values()]
+pap2 = [p["sube_mm"] for p in mf2["papilas"]]
+esp2 = [min(2.0, p["contacto_mm"]) for p in mf2["papilas"]]
+ok(rf2["estanca"] and mf2["pedazos"] == 1 and rf2["entera_estanca"] and min(cub2) >= 2.9 and len(pap2) == 13
+   and all(abs(x - e) < 0.2 for x, e in zip(pap2, esp2)),
+   "herradura festoneada: estanca, una pieza, el medio de cada cuello cubierto 3 mm y en las 13 troneras la papila sube "
+   "los 2 mm pedidos (o hasta el contacto, si los dientes se tocan más abajo)",
+   f"medio {sorted(round(x, 2) for x in cub2)} · papila {[(p['entre'], p['sube_mm'], p['contacto_mm']) for p in mf2['papilas']]} · {rf2['avisos']}")
+
+# contraprueba real: con papila de 3, entre el 17 y el 16 los dientes se tocan a 2,43 sobre la línea de la encía
+rf3 = ep.disenar(Vr, Fr, eje, piezas, ep.CotasEncia(3.0, 1.0, FU, papila_mm=3.0))
+p3 = {tuple(p["entre"]): p for p in rf3["medido"]["papilas"]}
+ok(any("entre la 17 y la 16 los dientes se tocan a 2,43" in a for a in rf3["avisos"])
+   and not any("16 y la 15" in a for a in rf3["avisos"]) and abs(p3[(16, 15)]["sube_mm"] - 3.0) < 0.1,
+   "contraprueba: papila de 3 mm, el 17-16 se toca más abajo y lo dice; el 16-15 sí llega a 3",
+   f"{[a for a in rf3['avisos']][:3]} · 16-15 {p3[(16, 15)]}")
 
 print("TODO OK" if not FALLAS else f"{len(FALLAS)} FALLAS", file=sys.stderr)
 print("TODO OK" if not FALLAS else f"{len(FALLAS)} FALLAS")

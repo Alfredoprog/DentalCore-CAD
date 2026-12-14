@@ -163,6 +163,7 @@ export function PantallaProtesis() {
         setOcupado('Armando la encía del puente (alrededor de un minuto)…');
         const cotas: Record<string, unknown> = { fuente: fuenteE };
         for (const { k } of ENCIA) cotas[k] = num(ce[k] ?? '');
+        if (lleno(ce.papila_mm ?? '')) cotas.papila_mm = num(ce.papila_mm ?? '');
         const r = await pedir<EnciaPuente>('encia_puente', { malla: arcada.malla.malla, eje, cotas });
         setOcupado(null);
         if (!r.ok) { setAviso([r.error]); return; }
@@ -282,6 +283,8 @@ export function PantallaProtesis() {
                         {fija ? (<>
                             <div className="text-muted">La encía rosa de un puente que repone también el tejido perdido: llena las troneras y llega al reborde.</div>
                             {ENCIA.map(({ k, etiqueta, ayuda }) => campo(`protesis-${k}`, ce[k] ?? '', (v) => setCe((c) => ({ ...c, [k]: v })), etiqueta, ayuda))}
+                            {campo('protesis-papila_mm', ce.papila_mm ?? '', (v) => setCe((c) => ({ ...c, papila_mm: v })), 'Papila (opcional)',
+                                   'festoneado: cuánto sube la encía entre diente y diente sobre la línea del medio; vacío = línea recta')}
                             <input id="protesis-fuente-encia" value={fuenteE} placeholder="Fuente (protocolo del laboratorio, literatura…)" onChange={(e) => setFuenteE(e.target.value)}
                                    className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
                             <button id="protesis-encia" disabled={!!ocupado || !enciaLista} onClick={() => void armarEncia()}
@@ -339,6 +342,7 @@ export function PantallaProtesis() {
                     <div id="protesis-medidas-encia" className="p-3 rounded-xl bg-surface border border-line space-y-1 tabular-nums text-[12px]">
                         <div className="font-bold text-[13px]">Medido sobre la malla</div>
                         <div>Encía sobre el cuello: {mm(Math.min(...encia.medido.piezas.map((p) => p.encia_sobre_el_cuello_mm)))} a {mm(Math.max(...encia.medido.piezas.map((p) => p.encia_sobre_el_cuello_mm)))}</div>
+                        {encia.medido.papilas.length > 0 && <div id="protesis-papilas">Papilas: suben {mm(Math.min(...encia.medido.papilas.map((p) => p.sube_mm)))} a {mm(Math.max(...encia.medido.papilas.map((p) => p.sube_mm)))} sobre la línea de la encía, en {encia.medido.papilas.length} troneras</div>}
                         <div>Separación al reborde: {encia.medido.separacion ? `${mm(encia.medido.separacion.min_mm)} lo menos · mediana ${mm(encia.medido.separacion.mediana_mm)}` : '—'}</div>
                         <div>Apoya en el reborde: {encia.medido.apoya_mm2.toFixed(0)} mm²</div>
                         <div>Del diente al reborde, lo menos: {mm(Math.min(...encia.medido.piezas.map((p) => p.al_reborde_mm)))}</div>
