@@ -122,6 +122,9 @@ interface Props {
     /** De qué es cada capa, para la vista «Realista»: la restauración es esmalte salvo que se diga otra cosa (la encía de
      *  un puente es rosa); el antagonista, sólo si se dice (en la prótesis son los dientes montados). Sólo la vista. */
     materiales?: Partial<Record<'antagonista' | 'pieza', Material>>;
+    /** Hacia dónde mira la cara oclusal o incisal de la restauración (el `oclusal` de la corona): en la vista Realista el
+     *  esmalte se vuelve translúcido hacia ese borde. Sin él, el esmalte es parejo. Sólo la vista. */
+    ejeOclusal?: number[] | null;
 }
 
 type Material = 'esmalte' | 'encia';
@@ -157,6 +160,34 @@ function labASrgb([L, a, b]: [number, number, number]): THREE.Color {
     const bl = 0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z;
     // three.js trabaja en lineal: se le da el RGB lineal y él lo pasa a la pantalla
     return new THREE.Color(...[r, g, bl].map((v) => Math.min(1, Math.max(0, v))) as [number, number, number]);
+}
+
+/** EL BORDE INCISAL TRANSLÚCIDO. El esmalte del último quinto hacia la cara oclusal o incisal (el borde de un anterior, las puntas de cúspide de un posterior) pierde dentina debajo y se
+ *  ve gris azulado: el color de cada vértice va del tono del esmalte a ése según su altura a lo largo del eje, y el
+ *  material multiplica (color blanco + colores por vértice). Valores de apariencia: ninguna medida depende de esto. */
+const TONO_INCISAL = new THREE.Color(0xc4ccd6);
+function bordeTranslucido(o: THREE.Mesh, fisico: THREE.MeshPhysicalMaterial, eje: number[]) {
+    const pos = o.geometry.getAttribute('position');
+    if (!pos) return;
+    const e = new THREE.Vector3(eje[0], eje[1], eje[2]).normalize();
+    const v = new THREE.Vector3();
+    const h = new Float32Array(pos.count);
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+        h[i] = v.fromBufferAttribute(pos, i).dot(e);
+        lo = Math.min(lo, h[i]); hi = Math.max(hi, h[i]);
+    }
+    const base = fisico.color.clone();
+    const c = new THREE.Color();
+    const col = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+        const t = hi > lo ? (h[i] - lo) / (hi - lo) : 0;
+        c.copy(base).lerp(TONO_INCISAL, 0.4 * THREE.MathUtils.smoothstep(t, 0.78, 1));
+        col.set([c.r, c.g, c.b], 3 * i);
+    }
+    o.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    fisico.color.set(0xffffff);
+    fisico.vertexColors = true;
 }
 
 /** Lo que se ve de cada capa. Sólo la vista: ninguna medida depende de esto. */
@@ -210,7 +241,7 @@ interface Mundo {
 }
 
 export const LienzoCAD: React.FC<Props> = ({
-    url, pieza, margen, anclajes, rechazado, onClic, clicSoloEscaneo, clicEnElVacio, piezaViva, onEsculpir, medicion, corte, vista, despiece, antagonista, poseAntagonista, poligono, marcadas, contornos, materiales,
+    url, pieza, margen, anclajes, rechazado, onClic, clicSoloEscaneo, clicEnElVacio, piezaViva, onEsculpir, medicion, corte, vista, despiece, antagonista, poseAntagonista, poligono, marcadas, contornos, materiales, ejeOclusal,
 }) => {
     const soloEscaneo = useRef(clicSoloEscaneo);
     soloEscaneo.current = clicSoloEscaneo;
@@ -763,10 +794,11 @@ export const LienzoCAD: React.FC<Props> = ({
             const que = materiales?.[k] ?? (k === 'pieza' ? 'esmalte' : undefined);
             const actual = o.material as THREE.MeshStandardMaterial;
             const antes = o.userData.normal as THREE.MeshStandardMaterial | undefined;
-            const clave = `${que}|${k === 'pieza' ? vita : ''}`;
+            const clave = `${que}|${k === 'pieza' ? `${vita}|${ejeOclusal?.join(',') ?? ''}|${piezaViva?.version ?? ''}` : ''}`;
             if (real && que && o.userData.que !== clave) {
                 const fisico = new THREE.MeshPhysicalMaterial(REALISTA[que]);
                 if (que === 'esmalte' && k === 'pieza' && VITA[vita]) fisico.color = labASrgb(VITA[vita]);
+                if (que === 'esmalte' && k === 'pieza' && ejeOclusal) bordeTranslucido(o, fisico, ejeOclusal);
                 pasar(actual, fisico);
                 if (antes) actual.dispose(); else o.userData.normal = actual;
                 o.userData.que = clave;
@@ -778,7 +810,7 @@ export const LienzoCAD: React.FC<Props> = ({
                 delete o.userData.normal; delete o.userData.que;
             }
         }
-    }, [sombreado, llegadas, materiales?.pieza, materiales?.antagonista, vita]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [sombreado, llegadas, materiales?.pieza, materiales?.antagonista, vita, ejeOclusal?.join(','), piezaViva?.version]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // ── el margen y sus anclajes: capas aparte, que se prenden y se apagan sin tocar
     //    la cámara. Lo que se dibuja es lo que devolvió `linea_margen`, no una curva

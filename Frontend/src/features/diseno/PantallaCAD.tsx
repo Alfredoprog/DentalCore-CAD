@@ -1964,6 +1964,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                 <div data-tour="lienzo" className="entra flex-1 min-w-0 relative overflow-hidden lienzo-marco lienzo-fondo" style={{ animationDelay: '160ms' }}>
                     <LienzoCAD
                         vista={vistaLienzo}
+                        ejeOclusal={corona?.oclusal ?? null}
                         antagonista={antagonista && (activo === 'corona' || activo === 'oclusion' || activo === 'solido')
                             ? antagonistaVista[antagonista.ruta] ?? null : null}
                         poseAntagonista={activo === 'solido' ? poseAntagonista : null}

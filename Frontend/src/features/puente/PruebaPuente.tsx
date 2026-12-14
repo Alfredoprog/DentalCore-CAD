@@ -69,7 +69,7 @@ export const PruebaPuente: React.FC = () => {
     const tramo = carpeta.split('_')[0].split('-').map(Number);
     const [pasos, setPasos] = useState<Paso[]>([]);
     const [corriendo, setCorriendo] = useState(false);
-    const [lienzo, setLienzo] = useState<{ url: string; vivo: { posiciones: Float32Array; indices: Uint32Array; version: number } } | null>(null);
+    const [lienzo, setLienzo] = useState<{ url: string; vivo: { posiciones: Float32Array; indices: Uint32Array; version: number }; oclusal?: number[] } | null>(null);
 
     const correr = async () => {
         setCorriendo(true);
@@ -185,7 +185,7 @@ export const PruebaPuente: React.FC = () => {
             try { solidos[0].emergencia(0.1, 'prueba').free(); pilarOk = true; } catch { /* lo dice el detalle */ }
             anota({ titulo: '7. Perfil de emergencia: sobre el puente unido se niega, sobre el pilar corre', ok: negado.includes('más de un margen') && pilarOk,
                 detalle: `${negado || 'NO se negó'} · sobre el pilar ${pilarOk ? 'corre' : 'NO corre'}` });
-            setLienzo({ url: archivoDelMotor(pilares[0].arc.archivo), vivo: { posiciones: mas.t.posiciones, indices: mas.t.indices, version: 1 } });
+            setLienzo({ url: archivoDelMotor(pilares[0].arc.archivo), vivo: { posiciones: mas.t.posiciones, indices: mas.t.indices, version: 1 }, oclusal: pilares[0].cor.oclusal ?? undefined });
         } catch (e) {
             anota({ titulo: 'Error', ok: false, detalle: (e as Error).message });
         } finally {
@@ -226,7 +226,7 @@ export const PruebaPuente: React.FC = () => {
             </ol>
             {lienzo && (
                 <div className="mt-4 max-w-3xl relative h-[420px] rounded-xl overflow-hidden border border-line bg-black">
-                    <LienzoCAD url={lienzo.url} piezaViva={lienzo.vivo} />
+                    <LienzoCAD url={lienzo.url} piezaViva={lienzo.vivo} ejeOclusal={lienzo.oclusal ?? null} />
                 </div>
             )}
         </div>
