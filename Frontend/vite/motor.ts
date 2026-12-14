@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Plugin, ViteDevServer } from 'vite';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 
 /**
  * EL MOTOR, ARRANCADO POR VITE MIENTRAS SE DESARROLLA.
@@ -121,6 +122,24 @@ class Puente {
     }
 }
 
+// SÓLO LA PANTALLA DEL CAD LE HABLA AL MOTOR (15/12). Escuchar en localhost no alcanza: cualquier página abierta en el
+// mismo navegador puede mandar un POST «simple» a http://localhost:5281/motor (sin preflight de CORS) y el Motor abre,
+// exporta o escribe lo que le pidan; la página no lee la respuesta, pero el efecto ya ocurrió. El navegador marca
+// cada pedido con `Sec-Fetch-Site` y, en un POST, con `Origin`: se acepta sólo lo que viene de esta misma página.
+// Sin esas cabeceras (curl, las pruebas) se acepta: no es un navegador y el puerto sigue siendo sólo local.
+function deOtroSitio(req: IncomingMessage): boolean {
+    const sitio = req.headers['sec-fetch-site'];
+    if (sitio && sitio !== 'same-origin' && sitio !== 'none') return true;
+    const origen = req.headers.origin;
+    return !!origen && origen !== `http://${req.headers.host}`;
+}
+
+function rechazar(res: ServerResponse) {
+    res.statusCode = 403;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ ok: false, error: 'pedido de otra página: el Motor sólo atiende a la pantalla del CAD' }));
+}
+
 export function motor(raiz: string): Plugin {
     const puente = new Puente(raiz);
     return {
@@ -145,6 +164,7 @@ export function motor(raiz: string): Plugin {
             });
 
             server.middlewares.use('/motor/archivos', (req, res, siguiente) => {
+                if (deOtroSitio(req)) return rechazar(res);
                 // Lo que el Motor escribió: los `.drc` que el lienzo va a mostrar. Se sirve
                 // sólo el nombre del archivo, sin subcarpetas, para que un `../` no salga del
                 // directorio de salida.
@@ -161,6 +181,7 @@ export function motor(raiz: string): Plugin {
             //   POST /motor/subir?caso=<id>&nombre=<archivo>   cuerpo = los bytes   → { carpeta }
             // Sólo el nombre del archivo (sin subcarpetas) y un id de caso alfanumérico: nada sale de la salida.
             server.middlewares.use('/motor/subir', (req, res) => {
+                if (deOtroSitio(req)) return rechazar(res);
                 const q = new URL(req.url ?? '', 'http://x').searchParams;
                 const caso = q.get('caso') ?? '';
                 const nombre = path.basename(q.get('nombre') ?? '');
@@ -178,6 +199,7 @@ export function motor(raiz: string): Plugin {
             });
 
             server.middlewares.use('/motor', (req, res) => {
+                if (deOtroSitio(req)) return rechazar(res);
                 const trozos: Buffer[] = [];
                 req.on('data', (c: Buffer) => trozos.push(c));
                 req.on('end', async () => {
