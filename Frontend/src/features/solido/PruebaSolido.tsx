@@ -289,7 +289,7 @@ export const PruebaSolido: React.FC = () => {
             const pc = e.posiciones;
             const ax = Array.from(s3.eje.length === 3 ? s3.eje : dir);
             const alto = (a: Float32Array) => { let m = -Infinity; for (let i = 0; i < ext.length; i++) if (ext[i]) m = Math.max(m, a[3 * i] * ax[0] + a[3 * i + 1] * ax[1] + a[3 * i + 2] * ax[2]); return m; };
-            const nAb = e.abrasion(0.3);
+            const nAb = e.abrasion(0.3, false);
             const pab = e.posiciones;
             let intraA = 0;
             for (let i = 0; i < ext.length; i++) if (!ext[i]) intraA = Math.max(intraA, Math.hypot(pab[3 * i] - pc[3 * i], pab[3 * i + 1] - pc[3 * i + 1], pab[3 * i + 2] - pc[3 * i + 2]));
@@ -298,7 +298,7 @@ export const PruebaSolido: React.FC = () => {
             const rab = await medirS(sa);
             sa.free();
             const ha = rab.ok ? rab.resultado : null;
-            e.abrasion(0);
+            e.abrasion(0, false);
             const p0a = e.posiciones;
             let vueltaA = 0;
             for (let i = 0; i < pc.length; i++) vueltaA = Math.max(vueltaA, Math.abs(p0a[i] - pc[i]));

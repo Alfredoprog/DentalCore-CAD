@@ -1824,7 +1824,15 @@ pub fn respetar_fijos(posiciones: &mut [Vec3], antes: &[Vec3], peso: &[f32]) -> 
 /// la distancia al vértice móvil más cercano). Lo que está a menos de `margen_mm` de la curva del margen tampoco se mueve
 /// (sube suave de 0 en la curva a 1 a esa distancia), como en mover y zonas. Sólo geometría: banda y margen son de la
 /// herramienta, no cotas clínicas.
+///
+/// BANDA PINTADA A MANO (14/12): si hay vértices pintados `elastico`, la banda es ésa y no la automática: cada uno se mueve
+/// 1 − smoothstep(0, D, d), con D la distancia del pintado elástico más lejano a lo que se mueve (así la zona pintada se
+/// apaga justo en su borde de afuera); lo que no está pintado no se mueve.
 pub fn pesos_tirar(mesh: &TriMeshData, movil: &[bool], quieto: &[bool], banda_mm: f32, curva: &[Vec3], margen_mm: f32) -> Vec<f32> {
+    pesos_tirar_con(mesh, movil, quieto, &[], banda_mm, curva, margen_mm)
+}
+
+pub fn pesos_tirar_con(mesh: &TriMeshData, movil: &[bool], quieto: &[bool], elastico: &[bool], banda_mm: f32, curva: &[Vec3], margen_mm: f32) -> Vec<f32> {
     let n = mesh.positions.len();
     let has_ext = mesh.is_external.len() == n;
     let mut w = vec![0.0f32; n];
@@ -1833,6 +1841,13 @@ pub fn pesos_tirar(mesh: &TriMeshData, movil: &[bool], quieto: &[bool], banda_mm
         return w;
     }
     let grilla = PointSpatialGrid::from_points(&pts, banda_mm.max(0.25));
+    let es_el = |i: usize| elastico.get(i).copied().unwrap_or(false);
+    let pintada = (0..n).any(|i| es_el(i) && !movil.get(i).copied().unwrap_or(false));
+    let lejos_el = if pintada {
+        (0..n).filter(|&i| es_el(i)).map(|i| grilla.nearest(mesh.positions[i]).0).fold(0.0f32, f32::max).max(1e-3)
+    } else {
+        0.0
+    };
     let g_curva = if curva.is_empty() || margen_mm <= 0.0 { None } else { Some(PointSpatialGrid::from_points(curva, margen_mm.max(0.25))) };
     for i in 0..n {
         if (has_ext && !mesh.is_external[i]) || quieto.get(i).copied().unwrap_or(false) {
@@ -1841,6 +1856,8 @@ pub fn pesos_tirar(mesh: &TriMeshData, movil: &[bool], quieto: &[bool], banda_mm
         let p = mesh.positions[i];
         let base = if movil.get(i).copied().unwrap_or(false) {
             1.0
+        } else if pintada {
+            if es_el(i) { 1.0 - smoothstep(0.0, lejos_el, grilla.nearest(p).0) } else { 0.0 }
         } else if banda_mm > 0.0 {
             match grilla.nearest_within(p, banda_mm) {
                 Some((d, _)) => 1.0 - smoothstep(0.0, banda_mm, d),
@@ -1919,6 +1936,33 @@ pub fn abrasion(base: &TriMeshData, origen: Vec3, eje: Vec3, puntas: &[Vec3], mm
         }
         if baja > 0.0 {
             out.positions[i] -= a * baja;
+        }
+    }
+    out.compute_normals();
+    out
+}
+
+/// ABRASIÓN DEL BORDE INCISAL (14/12), para los anteriores: todo lo externo que está por encima de (lo más alto − `mm`)
+/// sobre el eje baja a esa altura, una faceta plana a lo largo de todo el borde, como el desgaste incisal. Lo de abajo no
+/// se toca. Valores absolutos desde `base`.
+pub fn abrasion_incisal(base: &TriMeshData, origen: Vec3, eje: Vec3, mm: f32) -> TriMeshData {
+    let mut out = base.clone();
+    if mm <= 0.0 {
+        return out;
+    }
+    let a = eje.normalize_or_zero();
+    let n = out.positions.len();
+    let has_ext = out.is_external.len() == n;
+    let ext = |i: usize| !has_ext || out.is_external[i];
+    let top = (0..n).filter(|&i| ext(i)).map(|i| (out.positions[i] - origen).dot(a)).fold(f32::NEG_INFINITY, f32::max);
+    let tope = top - mm;
+    for i in 0..n {
+        if !ext(i) {
+            continue;
+        }
+        let h = (out.positions[i] - origen).dot(a);
+        if h > tope {
+            out.positions[i] -= a * (h - tope);
         }
     }
     out.compute_normals();

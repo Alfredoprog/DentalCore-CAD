@@ -8,7 +8,7 @@
 //! lo muestra, igual que las negativas del Motor en Python.
 use crate::geometry::connector::perforate_implant_screw_channel_watertight;
 use crate::geometry::smart_tools::SmartToolsEngine;
-use crate::geometry::sculpt::{abrasion, frenar_espesor, pesos_fijos, pesos_tirar, puntos_para_fijar, respetar_fijos, CrownSculptor, MorphSession, PointSpatialGrid, SculptMode, SculptStrokeCache};
+use crate::geometry::sculpt::{abrasion, abrasion_incisal, frenar_espesor, pesos_fijos, pesos_tirar_con, puntos_para_fijar, respetar_fijos, CrownSculptor, MorphSession, PointSpatialGrid, SculptMode, SculptStrokeCache};
 use wasm_bindgen::prelude::*;
 
 use crate::core::library_manager::{ToothLibraryManager, ALL_FDI_TEETH};
@@ -455,6 +455,7 @@ pub struct Esculpidor {
     /// ahí y la cáscara al tomar (tirar es absoluto desde ahí).
     movil: Vec<bool>,
     quieto: Vec<bool>,
+    elastico: Vec<bool>,
     banda_mm: f32,
     pesos_tirar: Vec<f32>,
     base_tirar: Option<TriMeshData>,
@@ -481,7 +482,7 @@ impl Esculpidor {
         let cache = CrownSculptor::prepare_sculpt_cache(&s.malla);
         Esculpidor { s, cache, morph: None, historia: Vec::new(), base_transformacion: None, base_zonas: None,
                      rehechos: Vec::new(), fijo: Vec::new(), base_morph: None,
-                     movil: Vec::new(), quieto: Vec::new(), banda_mm: 1.5, pesos_tirar: Vec::new(), base_tirar: None, base_abrasion: None }
+                     movil: Vec::new(), quieto: Vec::new(), elastico: Vec::new(), banda_mm: 1.5, pesos_tirar: Vec::new(), base_tirar: None, base_abrasion: None }
     }
 
     #[wasm_bindgen(getter)] pub fn posiciones(&self) -> Vec<f32> { plano(&self.s.malla.positions) }
@@ -536,18 +537,19 @@ impl Esculpidor {
     }
 
     /// PINTAR para tirar: marca los vértices externos a menos de `radio_mm` de (x, y, z) como `tipo` 1 «se mueve», 0
-    /// «quieto» o 2 «borrar» (ni una cosa ni la otra), y recalcula los pesos con la banda elástica. Devuelve cuántos
-    /// vértices se mueven del todo.
+    /// «quieto», 3 «elástico» (la banda a mano: si hay, reemplaza a la automática) o 2 «borrar», y recalcula los pesos.
+    /// Devuelve cuántos vértices se mueven del todo.
     pub fn pintar(&mut self, x: f32, y: f32, z: f32, radio_mm: f32, tipo: u8) -> Result<usize, JsError> {
-        if !(0.2..=6.0).contains(&radio_mm) || tipo > 2 { return Err(JsError::new("Pintar: radio 0,2–6 mm; tipo 0 quieto, 1 se mueve, 2 borrar.")); }
+        if !(0.2..=6.0).contains(&radio_mm) || tipo > 3 { return Err(JsError::new("Pintar: radio 0,2–6 mm; tipo 0 quieto, 1 se mueve, 2 borrar, 3 elástico.")); }
         let n = self.s.malla.positions.len();
-        if self.movil.len() != n { self.movil = vec![false; n]; self.quieto = vec![false; n]; }
+        if self.movil.len() != n { self.movil = vec![false; n]; self.quieto = vec![false; n]; self.elastico = vec![false; n]; }
         let c = Vec3::new(x, y, z);
         let ext = self.s.malla.is_external.len() == n;
         for i in 0..n {
             if (ext && !self.s.malla.is_external[i]) || self.s.malla.positions[i].distance(c) > radio_mm { continue; }
             self.movil[i] = tipo == 1;
             self.quieto[i] = tipo == 0;
+            self.elastico[i] = tipo == 3;
         }
         self.recalcular_tirar();
         Ok(self.movil.iter().filter(|&&m| m).count())
@@ -562,12 +564,14 @@ impl Esculpidor {
     }
 
     /// Borra todo lo pintado.
-    pub fn limpiar_pintura(&mut self) { self.movil.clear(); self.quieto.clear(); self.pesos_tirar.clear(); self.base_tirar = None; }
+    pub fn limpiar_pintura(&mut self) { self.movil.clear(); self.quieto.clear(); self.elastico.clear(); self.pesos_tirar.clear(); self.base_tirar = None; }
 
     /// Cuánto se mueve cada vértice al tirar (0 a 1), para pintarlo; vacío si no hay nada pintado.
     #[wasm_bindgen(getter)] pub fn pesos_tirar(&self) -> Vec<f32> { self.pesos_tirar.clone() }
     /// Lo pintado como quieto (1) o no (0), para pintarlo.
     #[wasm_bindgen(getter)] pub fn pintado_quieto(&self) -> Vec<u8> { self.quieto.iter().map(|&q| q as u8).collect() }
+    /// Lo pintado como elástico (1) o no (0).
+    #[wasm_bindgen(getter)] pub fn pintado_elastico(&self) -> Vec<u8> { self.elastico.iter().map(|&q| q as u8).collect() }
 
     /// TIRAR de lo pintado: desplazamiento (dx, dy, dz) en mm desde donde se tomó (absoluto; ±3 mm), cada vértice por su
     /// peso. `normal`: sólo a lo largo de la normal media de lo que se mueve. Nada baja del espesor mínimo (`frenar_espesor`)
@@ -598,10 +602,11 @@ impl Esculpidor {
         Ok(frenados)
     }
 
-    /// ABRASIÓN: aplana las puntas de las cúspides `mm` (0–1,5) en facetas de 2,5 mm de radio (`sculpt::abrasion`), sin
-    /// bajar del espesor mínimo. Valor absoluto desde la cáscara de cuando se empezó (0 vuelve a ella). Devuelve cuántas
-    /// puntas aplanó; 0 si no encontró cúspides.
-    pub fn abrasion(&mut self, mm: f32) -> Result<u32, JsError> {
+    /// ABRASIÓN: aplana las puntas de las cúspides `mm` (0–1,5) en facetas de 2,5 mm de radio (`sculpt::abrasion`), o con
+    /// `incisal` todo el borde incisal en una faceta (`sculpt::abrasion_incisal`, para los anteriores), sin bajar del
+    /// espesor mínimo. Valor absoluto desde la cáscara de cuando se empezó (0 vuelve a ella). Devuelve cuántas puntas
+    /// aplanó (1 con `incisal`); 0 si no encontró cúspides.
+    pub fn abrasion(&mut self, mm: f32, incisal: bool) -> Result<u32, JsError> {
         if !(0.0..=1.5).contains(&mm) { return Err(JsError::new("Abrasión entre 0 y 1,5 mm.")); }
         self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None;
         if self.base_abrasion.is_none() {
@@ -614,9 +619,9 @@ impl Esculpidor {
         let (base, puntas) = self.base_abrasion.as_ref().unwrap();
         let curva = &self.s.curva;
         let origen = if curva.is_empty() { base.center() } else { curva.iter().copied().sum::<Vec3>() / curva.len() as f32 };
-        let mut m = abrasion(base, origen, self.s.eje_insercion, puntas, mm, 2.5);
+        let mut m = if incisal { abrasion_incisal(base, origen, self.s.eje_insercion, mm) } else { abrasion(base, origen, self.s.eje_insercion, puntas, mm, 2.5) };
         if frenar_espesor(base, &mut m, self.s.espesor_min) > 0 { m.compute_normals(); }
-        let n = puntas.len() as u32;
+        let n = if incisal { 1 } else { puntas.len() as u32 };
         let antes = base.positions.clone();
         self.s.malla = m;
         if !self.fijo.is_empty() { respetar_fijos(&mut self.s.malla.positions, &antes, &self.fijo); self.s.malla.compute_normals(); }
@@ -627,7 +632,7 @@ impl Esculpidor {
     pub fn soltar_tirar(&mut self) { self.base_tirar = None; }
 
     fn recalcular_tirar(&mut self) {
-        self.pesos_tirar = pesos_tirar(&self.s.malla, &self.movil, &self.quieto, self.banda_mm, &self.s.curva, 1.0);
+        self.pesos_tirar = pesos_tirar_con(&self.s.malla, &self.movil, &self.quieto, &self.elastico, self.banda_mm, &self.s.curva, 1.0);
     }
 
     /// Rehace lo último deshecho. Devuelve false si no había nada.

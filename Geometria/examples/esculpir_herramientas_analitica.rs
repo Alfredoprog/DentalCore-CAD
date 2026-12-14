@@ -18,9 +18,13 @@
 //!    y la de arriba externa (z = 1); bajar la de arriba 0,8 la deja a 0,2, y con mínimo 0,5 vuelve a 0,5 exacto.
 //! 6. ABRASIÓN 0,3 en la pieza de las cuatro cúspides (puntas en z = 7,0): lo más alto queda en 6,7 en cada cúspide,
 //!    el centro de la fosa (z = 6,03) y el costado no se mueven; con 0 queda igual.
+//! 7. BANDA PINTADA A MANO en la losa: se mueve el disco r ≤ 1 y se pinta elástico el anillo 1 < r ≤ 3 sólo del lado
+//!    x > 0. A r = 2 de ese lado el peso es 1 − smoothstep(0, 2, 1) = 0,5; del lado x < 0 (sin pintar) es 0: la banda
+//!    automática no actúa cuando hay una pintada. En el borde de afuera (r = 3) se apaga.
+//! 8. ABRASIÓN INCISAL 0,3 en la pieza: lo más alto (7,0) queda en 6,7 y todo lo que estaba por debajo de 6,7 queda igual.
 //! `cargo run --release --example esculpir_herramientas_analitica`
 use dentalcore_cad_geometria::geometry::mesh::TriMeshData;
-use dentalcore_cad_geometria::geometry::sculpt::{abrasion, frenar_espesor, pesos_fijos, pesos_tirar, puntos_para_fijar, respetar_fijos, CrownSculptor, SculptMode};
+use dentalcore_cad_geometria::geometry::sculpt::{abrasion, abrasion_incisal, frenar_espesor, pesos_fijos, pesos_tirar, pesos_tirar_con, puntos_para_fijar, respetar_fijos, CrownSculptor, SculptMode};
 use glam::Vec3;
 use std::f32::consts::PI;
 
@@ -254,6 +258,26 @@ fn main() {
        format!("punta {alto_punta:.3} → {tope_ab:.3} · por cúspide {:?} · fosa {centro} · costado {costado}", por_cuspide.iter().map(|z| (z * 1000.0).round() / 1000.0).collect::<Vec<_>>()));
     let ab0 = abrasion(&p0, Vec3::ZERO, Vec3::Z, &puntas, 0.0, 2.5);
     ok(ab0.positions == p0.positions, "contraprueba: abrasión 0 deja la pieza igual", String::new());
+
+    // ══ 7. BANDA PINTADA A MANO ══
+    let el: Vec<bool> = plano.positions.iter().map(|p| { let r = p.x.hypot(p.y); r > 1.0 + 1e-4 && r <= 3.0 + 1e-4 && p.x > 0.0 }).collect();
+    let we = pesos_tirar_con(&plano, &movil, &vec![false; n], &el, 1.5, &[], 0.0);
+    let en = |pred: &dyn Fn(&Vec3) -> bool| { let v: Vec<f32> = plano.positions.iter().zip(&we).filter(|(p, _)| pred(p)).map(|(_, &w)| w).collect(); (v.iter().cloned().fold(f32::MAX, f32::min), v.iter().cloned().fold(f32::MIN, f32::max)) };
+    let (m0, m1) = en(&|p| (p.x.hypot(p.y) - 2.0).abs() < 0.026 && p.x > 0.5);
+    let (_, o1) = en(&|p| p.x < -1.1);
+    let (_, f1) = en(&|p| (p.x.hypot(p.y) - 3.0).abs() < 0.026 && p.x > 0.5);
+    ok((m0 - 0.5).abs() < 0.05 && (m1 - 0.5).abs() < 0.05, "banda pintada: a r = 2 del lado pintado, la mitad (±0,05 de la grilla)", format!("{m0:.3}–{m1:.3}"));
+    ok(o1 == 0.0, "banda pintada: del lado sin pintar no se mueve nada (la automática no actúa)", format!("{o1}"));
+    ok(f1 < 0.01, "banda pintada: en su borde de afuera (r = 3) se apaga", format!("{f1:.4}"));
+
+    // ══ 8. ABRASIÓN INCISAL ══
+    let ai = abrasion_incisal(&p0, Vec3::ZERO, Vec3::Z, 0.3);
+    let top_i = ai.positions.iter().map(|p| p.z).fold(f32::MIN, f32::max);
+    // lo más alto de la pieza es 7,0001 (las cuatro gaussianas se suman un poco): la faceta va 0,3 por debajo de ESO
+    let top0 = p0.positions.iter().map(|p| p.z).fold(f32::MIN, f32::max);
+    let abajo = ai.positions.iter().zip(&p0.positions).filter(|(_, q)| q.z <= top0 - 0.3).map(|(p, q)| p.distance(*q)).fold(0.0f32, f32::max);
+    ok((top_i - (top0 - 0.3)).abs() < 1e-5 && abajo == 0.0, "abrasión incisal 0,3: lo más alto queda 0,3 más abajo y lo de abajo igual",
+       format!("{top0:.4} → {top_i:.4} · abajo {abajo}"));
 
     println!("{}", if fallos == 0 { "TODO OK".to_string() } else { format!("{} FALLAS", fallos) });
     std::process::exit(if fallos == 0 { 0 } else { 1 });

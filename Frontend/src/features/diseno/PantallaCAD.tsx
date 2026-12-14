@@ -728,7 +728,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const esculpidor = useRef<Esculpidor | null>(null);
     const [modoEsculpir, setModoEsculpir] = useState<0 | 1 | 2 | 3 | 4 | 5 | 'morph' | 'mover' | 'zonas' | 'tirar' | null>(null);
     /** PINTAR Y TIRAR: qué hace el gesto (pintar lo que se mueve, lo quieto, borrar, o tirar) y el ancho de la banda elástica. */
-    const [subTirar, setSubTirar] = useState<'movil' | 'quieto' | 'borrar' | 'tirar'>('movil');
+    const [subTirar, setSubTirar] = useState<'movil' | 'elastico' | 'quieto' | 'borrar' | 'tirar'>('movil');
     const [banda, setBanda] = useState(1.5);
     const [pintados, setPintados] = useState(0);
     /** Abrasión de las puntas de las cúspides (mm), absoluta desde que se empezó; «Zonas» y ella se fijan mutuamente. */
@@ -1552,13 +1552,14 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const colorear = () => {
         const e = esculpidor.current;
         if (!e) return;
-        const wf = e.pesos_fijos, wt = e.pesos_tirar, q = e.pintado_quieto;
+        const wf = e.pesos_fijos, wt = e.pesos_tirar, q = e.pintado_quieto, el = e.pintado_elastico;
         const n = e.posiciones.length / 3;
         const col = wf.length || wt.length ? new Float32Array(n * 3) : null;
         if (col) for (let i = 0; i < n; i++) {
             let c = [0.93, 0.91, 0.86];
             const t = wt[i] ?? 0;
             if (t > 0) c = [c[0] + (0.25 - c[0]) * t, c[1] + (0.72 - c[1]) * t, c[2] + (0.42 - c[2]) * t];
+            if (el[i] && t < 1) c = [c[0] + (0.95 - c[0]) * 0.55, c[1] + (0.82 - c[1]) * 0.55, c[2] + (0.25 - c[2]) * 0.55];
             if (q[i]) c = [0.88, 0.3, 0.28];
             const f = wf[i] ?? 0;
             if (f > 0) c = [c[0] + (0.96 - c[0]) * f, c[1] + (0.62 - c[1]) * f, c[2] + (0.12 - c[2]) * f];
@@ -1598,7 +1599,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                     redibujar();
                 } else if (p) {
                     // Shift invierte: lo que se mueve ↔ lo quieto
-                    const tipo = subTirar === 'borrar' ? 2 : (subTirar === 'movil') !== teclas.shift ? 1 : 0;
+                    const tipo = subTirar === 'borrar' ? 2 : subTirar === 'elastico' ? 3 : (subTirar === 'movil') !== teclas.shift ? 1 : 0;
                     setPintados(e.pintar(p[0], p[1], p[2], pincel.radio, tipo));
                     colorear();
                 }
@@ -1636,7 +1637,8 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
         setZonas(ZONAS0);
         const e = esculpidor.current;
         if (!e) return;
-        try { setPuntasAbrasion(e.abrasion(mm)); redibujar(); setTrazos(e.trazos); }
+        // en los anteriores (unidades 1 a 3) se aplana todo el borde incisal; en los posteriores, las puntas de las cúspides
+        try { setPuntasAbrasion(e.abrasion(mm, fdi % 10 <= 3)); redibujar(); setTrazos(e.trazos); }
         catch (err) { setErrorSolido(err instanceof Error ? err.message : String(err)); }
     };
     const fijarTransformacion = () => { esculpidor.current?.fijar_transformacion(); setTransf(TRANSF0); setZonas(ZONAS0); setAbrasionMm(0); };
@@ -2917,8 +2919,8 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                     )}
                                     {vivo && modoEsculpir === 'tirar' && (
                                         <div className="space-y-1">
-                                            <div className="grid grid-cols-4 gap-1">
-                                                {([['movil', 'Se mueve'], ['quieto', 'Quieto'], ['borrar', 'Borrar'], ['tirar', 'Tirar']] as const).map(([k, et]) => (
+                                            <div className="grid grid-cols-5 gap-1">
+                                                {([['movil', 'Se mueve'], ['elastico', 'Elástico'], ['quieto', 'Quieto'], ['borrar', 'Borrar'], ['tirar', 'Tirar']] as const).map(([k, et]) => (
                                                     <button key={k} id={`tirar-${k}`} onClick={() => setSubTirar(k)} aria-pressed={subTirar === k}
                                                             className={`h-7 rounded-md border text-[11px] font-semibold ${subTirar === k ? 'btn-primario border-acento' : 'bg-surface border-line'}`}>{et}</button>
                                                 ))}
@@ -2927,7 +2929,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                                 <span className="text-muted">Banda elástica <b className="tabular-nums text-body">{banda.toFixed(1).replace('.', ',')} mm</b></span>
                                                 <input id="tirar-banda" type="range" min={0} max={4} step={0.1} value={banda} onChange={(e) => cambiarBanda(Number(e.target.value))} className="w-24" />
                                             </label>
-                                            <div className="text-faint text-[11px]">Pintá en verde lo que se mueve (Shift: rojo, lo quieto), elegí «Tirar» y arrastrá: lo verde va con el mouse, la banda lo acompaña en degradé y lo rojo no se mueve. Con Shift se tira sólo a lo largo de la normal. El borde junto al margen y el intradós quedan fijos, y nada baja del espesor mínimo. {pintados > 0 && <span id="tirar-pintados">{pintados} vértices pintados.</span>}</div>
+                                            <div className="text-faint text-[11px]">Pintá en verde lo que se mueve (Shift: rojo, lo quieto), elegí «Tirar» y arrastrá: lo verde va con el mouse, la banda lo acompaña en degradé y lo rojo no se mueve. Si pintás en amarillo lo elástico, la banda es ésa (se apaga en su borde) y no la automática. Con Shift se tira sólo a lo largo de la normal. El borde junto al margen y el intradós quedan fijos, y nada baja del espesor mínimo. {pintados > 0 && <span id="tirar-pintados">{pintados} vértices pintados.</span>}</div>
                                             <div className="flex gap-1.5">
                                                 <button onClick={limpiarPintura} className="flex-1 h-7 rounded-md bg-surface border border-line font-semibold">Limpiar pintura</button>
                                             </div>
@@ -2943,7 +2945,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                                 </label>
                                             ))}
                                             <label className="flex items-center justify-between gap-2" title="Aplana las puntas de las cúspides en facetas, como el desgaste: 0 en punta, más mm más planas">
-                                                <span className="text-muted">Abrasión de las cúspides (mm) <b className="tabular-nums text-body">{abrasionMm}</b></span>
+                                                <span className="text-muted">Abrasión {fdi % 10 <= 3 ? 'del borde incisal' : 'de las cúspides'} (mm) <b className="tabular-nums text-body">{abrasionMm}</b></span>
                                                 <input id="zonas-abrasion" type="range" min={0} max={1.5} step={0.05} value={abrasionMm}
                                                        onChange={(e) => abradir(Number(e.target.value))} className="w-24" />
                                             </label>
