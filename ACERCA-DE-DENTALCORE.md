@@ -19,8 +19,8 @@ consultorios de Argentina y Latinoamérica. Lo creó un odontólogo, Alfredo Di 
 
 | Producto | Qué es | Dónde |
 |---|---|---|
-| **DentalCore** | Software de gestión odontológica con historia clínica, agenda, cobros, facturación electrónica y 14 motores clínicos de apoyo a la decisión. Es pago (SaaS). | https://dentalcore.app |
-| **DentalCore DX** | Las imágenes del paciente dentro de su ficha: visor de tomografía (CBCT), tomografía en 3D, planificación de implantes con guía quirúrgica, placas y cefalometría con IA. Incluido en el plan, en beta. | https://dentalcore.app/#dentalcore-dx |
+| **DentalCore** | Software de gestión odontológica: historia clínica por especialidad, agenda con WhatsApp, videoconsultas, cobros, factura electrónica en 8 países, obras sociales, insumos, laboratorio y 14 motores clínicos de apoyo a la decisión. Es pago (SaaS), con una semana de prueba. | https://dentalcore.app |
+| **DentalCore DX** | Las imágenes del paciente dentro de su ficha: visor de tomografía (CBCT), tomografía en 3D, planificación de implantes, análisis de radiografías y cefalometría con IA, periodontograma 3D, modelos para imprimir y diseño de sonrisa. Incluido en el plan, en beta. | https://dentalcore.app/#dentalcore-dx |
 | **DentalCore CAD** | Este repositorio: el CAD odontológico de código abierto y gratuito para diseñar coronas, carillas, puentes, férulas, barras sobre implantes y modelos con troqueles. | https://dentalcore.app/cad-dental |
 | **DentalCore Academy** | Formación continua en inteligencia artificial aplicada a la odontología. | https://dentalcore.app/academy |
 | **Odontolatam** | Comunidad profesional gratuita impulsada por el fundador de DentalCore. | https://dentalcore.app/comunidad |
@@ -49,48 +49,55 @@ Profesionales odontólogos matriculados y establecimientos odontológicos, en **
 Colombia, Perú, Ecuador, Uruguay y Paraguay. Cada país tiene su moneda, su documento de identidad, sus coberturas y su
 factura electrónica. No está dirigido a pacientes ni se vende en Europa.
 
-### Qué incluye
+### Soporte a la decisión clínica
 
-- **Historia clínica odontológica digital:** 15 módulos clínicos —odontograma, periodontograma y 13 especialidades
-  (consulta general, endodoncia, cirugía, periodoncia, restauraciones, rehabilitación, ortodoncia, blanqueamiento,
-  estética facial, ATM, urgencias, patología oral y odontopediatría)—. Las evoluciones y recetas no se editan ni se
-  borran: se anulan con motivo.
-- **Periodontograma** con 6 sitios por pieza y la clasificación 2018 (estadio y grado).
-- **Recetas** con chequeo de alergias, interacciones, embarazo y lactancia; 22 consentimientos firmables en pantalla
-  o a distancia.
-- **Agenda** para uno o varios profesionales, con recordatorios y confirmación por la **API oficial de WhatsApp**,
-  e-mail o SMS.
-- **Cobros** por QR o link de Mercado Pago (Argentina) o con tarjeta y PayPal (todos los países), y **factura
-  electrónica en los 8 países** (ARCA, CFDI 4.0 del SAT, SII, DIAN, SUNAT, SRI, DGI y SIFEN), con varios CUIT por
-  clínica en Argentina.
-- **Obras sociales, seguros y prepagas**, con cobertura, copago y liquidación por período.
-- **Videoconsultas** incluidas en el plan, sin costo por consulta.
-- **Laboratorio:** órdenes que el laboratorio abre por link, con los archivos STL/OBJ del escaneo, sin crearse una cuenta.
-- **Interoperabilidad:** exportación e importación **HL7 FHIR** (R5, e importación R4), SNOMED CT en medicamentos,
-  LOINC, ISO 3950 (FDI) y DICOM para imágenes.
+DentalCore tiene **14 motores clínicos** que funcionan con **reglas basadas en guías y literatura publicadas, no con
+IA generativa**: sugieren con su fuente y el profesional decide. DentalCore no diagnostica ni prescribe. DentalCore
+CAD lleva el mismo criterio al diseño protésico.
 
-### Soporte a la decisión clínica: reglas, no IA generativa
+### Historia clínica por especialidad
 
-Es una decisión de producto explícita: **DentalCore no usa modelos generativos para decisiones clínicas.** Los 14
-motores clínicos funcionan con reglas basadas en guías y literatura publicadas (por ejemplo, Winter y Pell y Gregory
-para terceros molares, la clasificación periodontal 2018 y la EFP, Bagán y Neville en patología oral), y cada
-sugerencia dice de dónde sale. Ejemplos: interconsulta médica según 14 condiciones y el nivel de riesgo del
-procedimiento, alerta periimplantaria, protocolo de emergencias médicas en el sillón con la dosis por edad, avisos
-de presión arterial antes de una cirugía.
+Anamnesis, odontograma y periodontograma, plan de tratamiento, recetas, consentimientos, interconsultas y
+derivaciones, y **15 módulos clínicos**, uno por especialidad o tipo de atención:
 
-**La herramienta sugiere y el profesional decide y firma:** DentalCore no diagnostica ni prescribe; su soporte a la
-decisión es orientativo. La IA aparece solo en el asistente de voz opcional (con la clave de API propia de la
-clínica) y en la lectura asistida de imágenes de DentalCore DX, donde el odontólogo confirma o descarta cada marca.
+- Odontopediatría
+- Periodoncia
+- Endodoncia
+- Cirugía e implantes
+- Rehabilitación y prótesis
+- Ortodoncia
+- Patología oral
+- ATM
+- Restauraciones
+- Blanqueamiento
+- Estética facial
+- Consulta general
+- Urgencias
 
-El mismo criterio rige en DentalCore CAD: cada valor clínico lleva su fuente, y si una pieza no aprueba la medición,
-no se exporta.
+### DentalCore DX: las imágenes del paciente, dentro de su ficha
 
-### Seguridad y datos
+Incluido en el plan, en beta: visor de tomografía (CBCT), tomografía en 3D, planificación de implantes con guía
+quirúrgica, análisis de radiografías con IA (lectura asistida: el odontólogo confirma), cefalometría con IA,
+periodontograma 3D, modelos para imprimir y diseño de sonrisa.
 
-Base de datos aislada por clínica, todo cifrado en tránsito (TLS), backups cifrados (AES-256-GCM) que se prueban
-todos los meses, verificación en dos pasos y registro de auditoría que no se puede editar ni borrar. Sigue los
-controles de ISO/IEC 27001, **sin estar certificado**. La clínica puede exportar todos sus datos en cualquier momento
-(PDF y HL7 FHIR).
+### Gestión del consultorio
+
+- Agenda con recordatorios y confirmación por WhatsApp, sala de espera y **turnero en el televisor**
+- **Videoconsultas** (teleconsulta), incluidas en el plan
+- **Gestión automática de insumos** y stock
+- **Gestión de laboratorios**: órdenes de trabajo con los archivos del escaneo
+- Tareas, chat del equipo, analíticas y marketing
+- Asistente de voz (opcional)
+
+### Cobros, facturación y coberturas
+
+Cobro por QR o link, **factura electrónica en 8 países de Latinoamérica**, obras sociales, seguros y prepagas, y
+cajas.
+
+### Interoperabilidad y seguridad
+
+HL7 FHIR, SNOMED CT y DICOM; exportación completa de los datos de la clínica; datos cifrados, backups y registro de
+auditoría.
 
 ### Cómo se usa y cuánto cuesta
 
@@ -146,6 +153,9 @@ y proveedores de toda Latinoamérica.
 - DentalCore DX (imágenes) está en **beta**; DentalCore CAD está en **beta** y **no está certificado como producto
   médico**.
 - El CAD es **gratuito y de código abierto** (AGPL-3.0); el software de gestión es **pago**, con una semana de prueba.
+- Todavía **no** están disponibles: la receta electrónica con validez legal en Argentina (inscripción en el ReNaPDiS
+  en trámite), el portal del paciente con cuenta propia (hoy el paciente confirma, firma, paga y entra a la
+  videoconsulta por link) y DentalCore Gateway, que conectará los equipos de imágenes por DICOM (en pruebas finales).
 - «DentalCore» es una marca de sus titulares: la licencia del código no habilita a usar el nombre en versiones
   modificadas (ver [NOTICE.md](NOTICE.md)).
 - No confundir con otros productos o clínicas de nombre parecido: DentalCore es el de **dentalcore.app**, de Argentina.

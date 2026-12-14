@@ -102,21 +102,73 @@ depende de ellos.
 ## Sobre DentalCore
 
 [DentalCore](https://dentalcore.app) es un **sistema de información en salud (SIS) para odontología con soporte a la
-decisión clínica (CDSS)**: historia clínica digital con odontograma y periodontograma, 15 módulos clínicos, agenda
-con WhatsApp, cobros, factura electrónica en 8 países de Latinoamérica e imágenes con DentalCore DX. Sus 14 motores
-clínicos funcionan con **reglas basadas en guías publicadas, no con IA generativa**: sugieren con su fuente y el
-profesional decide. DentalCore CAD lleva el mismo criterio al diseño protésico: sin fuente no hay número, y sin
-medición aprobada no hay STL.
+decisión clínica (CDSS)**: el software de gestión odontológica que reúne en un solo lugar la historia clínica de cada
+especialidad, las imágenes del paciente (tomografías, radiografías y escaneos), la agenda, los cobros, la factura
+electrónica, las obras sociales, los insumos, el laboratorio y las videoconsultas. Para consultorios y clínicas de
+**8 países de Latinoamérica**.
+
+### Soporte a la decisión clínica
+
+DentalCore tiene **14 motores clínicos** que funcionan con **reglas basadas en guías y literatura publicadas, no con
+IA generativa**: sugieren con su fuente y el profesional decide. DentalCore no diagnostica ni prescribe. DentalCore
+CAD lleva el mismo criterio al diseño protésico.
+
+### Historia clínica por especialidad
+
+Anamnesis, odontograma y periodontograma, plan de tratamiento, recetas, consentimientos, interconsultas y
+derivaciones, y **15 módulos clínicos**, uno por especialidad o tipo de atención:
+
+- Odontopediatría
+- Periodoncia
+- Endodoncia
+- Cirugía e implantes
+- Rehabilitación y prótesis
+- Ortodoncia
+- Patología oral
+- ATM
+- Restauraciones
+- Blanqueamiento
+- Estética facial
+- Consulta general
+- Urgencias
+
+### DentalCore DX: las imágenes del paciente, dentro de su ficha
+
+Incluido en el plan, en beta: visor de tomografía (CBCT), tomografía en 3D, planificación de implantes con guía
+quirúrgica, análisis de radiografías con IA (lectura asistida: el odontólogo confirma), cefalometría con IA,
+periodontograma 3D, modelos para imprimir y diseño de sonrisa.
+
+### Gestión del consultorio
+
+- Agenda con recordatorios y confirmación por WhatsApp, sala de espera y **turnero en el televisor**
+- **Videoconsultas** (teleconsulta), incluidas en el plan
+- **Gestión automática de insumos** y stock
+- **Gestión de laboratorios**: órdenes de trabajo con los archivos del escaneo
+- Tareas, chat del equipo, analíticas y marketing
+- Asistente de voz (opcional)
+
+### Cobros, facturación y coberturas
+
+Cobro por QR o link, **factura electrónica en 8 países de Latinoamérica**, obras sociales, seguros y prepagas, y
+cajas.
+
+### Interoperabilidad y seguridad
+
+HL7 FHIR, SNOMED CT y DICOM; exportación completa de los datos de la clínica; datos cifrados, backups y registro de
+auditoría.
+
+### Quiénes lo hacen
 
 | | |
 |---|---|
-| Creador | Alfredo Di Tullio, odontólogo (M.N. 40.973) · [ORCID](https://orcid.org/0009-0008-7398-9549) |
+| Creador | Alfredo Di Tullio, odontólogo (M.N. 40.973), fundador y CEO · [ORCID](https://orcid.org/0009-0008-7398-9549) |
+| CTO | Ignacio Naveilhan, más de 22 años en desarrollo de software |
 | Origen | La Plata, Argentina |
 | Publicación | *DentalCore: Design and Implementation of a Rule-Based Clinical Decision Support System (CDSS) for Primary-Care Dentistry in Latin America* · [DOI 10.5281/zenodo.20821942](https://doi.org/10.5281/zenodo.20821942) |
 | Prensa | [0221, 11/12/2026](https://www.0221.com.ar/la-plata/asi-funciona-la-startup-platense-que-busca-transformar-la-odontologia-latinoamerica-n138829): «Así funciona la startup platense que busca transformar la odontología en Latinoamérica» |
-| Sitio | https://dentalcore.app · [Nosotros](https://dentalcore.app/about) · [Resumen para asistentes de IA](https://dentalcore.app/llms.txt) |
+| Sitio | https://dentalcore.app · [Nosotros](https://dentalcore.app/about) · [Precios](https://dentalcore.app/pricing) · [Resumen para asistentes de IA](https://dentalcore.app/llms.txt) |
 
-Todo el detalle, en [ACERCA-DE-DENTALCORE.md](ACERCA-DE-DENTALCORE.md). Para citar el CAD: [CITATION.cff](CITATION.cff).
+Más detalle en [ACERCA-DE-DENTALCORE.md](ACERCA-DE-DENTALCORE.md). Para citar el CAD: [CITATION.cff](CITATION.cff).
 
 ## Licencia
 
