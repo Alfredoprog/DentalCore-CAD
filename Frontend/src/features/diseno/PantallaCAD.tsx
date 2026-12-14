@@ -757,6 +757,9 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const [poseAntagonista, setPoseAntagonista] = useState<number[] | null>(null);
     const [resumenMapa, setResumenMapa] = useState<string | null>(null);
     const antagonistaStl = useRef<{ ruta: string; bytes: Uint8Array } | null>(null);
+    /** Lo que se recortó contra los vecinos y el antagonista (para decirlo), y si el esculpidor ya tiene cargado su entorno. */
+    const [recorte, setRecorte] = useState<string | null>(null);
+    const entornoCargado = useRef<unknown>(null);
     const [trazos, setTrazos] = useState(0);
     const tomado = useRef<[number, number, number] | null>(null);
     const cuadroPendiente = useRef(false);
@@ -1653,6 +1656,28 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     /** Shift + rueda: el radio del pincel de a 0,1 mm, entre 0,5 y 4 (el rango del control). */
     const ruedaEsculpido = (sube: boolean) => setPincel((x) => ({ ...x, radio: Math.round(Math.min(4, Math.max(0.5, x.radio + (sube ? 0.1 : -0.1))) * 10) / 10 }));
     const deshacerEsculpido = () => { if (esculpidor.current?.deshacer()) { redibujar(); setTrazos(esculpidor.current.trazos); setRehechos(esculpidor.current.rehechos); setTransf(TRANSF0); setZonas(ZONAS0); setAbrasionMm(0); } };
+    /** RECORTAR CONTRA LOS VECINOS Y EL ANTAGONISTA, con las distancias del paso de oclusión (las que tienen fuente). */
+    const recortarEsculpido = async () => {
+        const e = esculpidor.current;
+        if (!e || !malla?.stl) return;
+        if (!distancias.fuente.trim()) { setRecorte('Faltan las distancias con su fuente (paso Oclusión).'); return; }
+        try {
+            if (entornoCargado.current !== e) {
+                setRecorte('Cargando los vecinos y el antagonista…');
+                const arc = new Uint8Array(await (await fetch(archivoDelMotor(malla.stl))).arrayBuffer());
+                if (antagonista && antagonistaStl.current?.ruta !== antagonista.ruta) {
+                    const r = await pedir<MallaAbierta>('abrir_malla', { ruta: antagonista.ruta });
+                    if (r.ok && r.resultado.stl) antagonistaStl.current = { ruta: antagonista.ruta, bytes: new Uint8Array(await (await fetch(archivoDelMotor(r.resultado.stl))).arrayBuffer()) };
+                }
+                e.entorno(arc, antagonista && antagonistaStl.current ? antagonistaStl.current.bytes : new Uint8Array());
+                entornoCargado.current = e;
+            }
+            const [mov, fren, sv, sa] = e.recortar(distancias.vecino_um / 1000, distancias.antagonista_um / 1000);
+            redibujar(); setTrazos(e.trazos); setRehechos(0);
+            setRecorte(mov === 0 ? 'No había nada más cerca que las distancias: no se recortó nada.'
+                : `Recortó ${mov} vértices${fren ? `; el espesor mínimo frenó ${fren}` : ''}${sv + sa ? ` y quedan ${sv + sa} más cerca de lo pedido (los frena el espesor mínimo: ${sv} con los vecinos, ${sa} con el antagonista)` : ''}.`);
+        } catch (err) { setErrorSolido(err instanceof Error ? err.message : String(err)); }
+    };
     const rehacerEsculpido = () => { if (esculpidor.current?.rehacer()) { redibujar(); setTrazos(esculpidor.current.trazos); setRehechos(esculpidor.current.rehechos); setTransf(TRANSF0); setZonas(ZONAS0); setAbrasionMm(0); } };
     // Ctrl/Cmd+Z deshace y Ctrl/Cmd+Y (o Shift+Ctrl+Z) rehace, mientras se esculpe y fuera de un campo de texto
     useEffect(() => {
@@ -2970,6 +2995,10 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                                 <button onClick={descartarEsculpido}
                                                         className="flex-1 h-7 rounded-md bg-surface border border-line font-semibold">Descartar</button>
                                             </div>
+                                            <button id="esculpir-recortar" onClick={() => void recortarEsculpido()}
+                                                    title="Lo que quedó más cerca de los vecinos o del antagonista que las distancias del paso Oclusión (o metido en ellos) sale hasta esa distancia. Junto al margen no se toca y el espesor mínimo manda. Se deshace como un trazo"
+                                                    className="w-full h-7 rounded-md bg-surface border border-line font-semibold">Recortar contra vecinos y antagonista</button>
+                                            {recorte && <div id="esculpir-recorte" className="text-[11px] text-muted">{recorte}</div>}
                                             <button onClick={() => void terminarEsculpido()} disabled={armando}
                                                     className="w-full h-8 rounded-md btn-primario font-bold disabled:opacity-50">Terminar y medir</button>
                                         </>

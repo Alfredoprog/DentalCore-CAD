@@ -328,6 +328,32 @@ export const PruebaSolido: React.FC = () => {
             anota({ titulo: '11g. Subdividir bajo el pincel, agregar y deshacer',
                 ok: nuevosG > 0 && movidos === 0 && !!hg && !!hg.estanca && (hg.espesor?.bajo_minimo ?? 1) === 0 && difG === 0,
                 detalle: hg ? `${nuevosG} vértices nuevos · los de antes se movieron ${(1000 * movidos).toFixed(3)} µm · después de agregar, el Motor: estanca ${hg.estanca ? 'sí' : 'no'}, ${hg.espesor?.bajo_minimo} bajo el mínimo · deshacer vuelve a ${pdg.length / 3} vértices (antes ${ng}), ${(1000 * difG).toFixed(3)} µm` : (rg as { ok: false; error: string }).error });
+            // 11h. RECORTAR CONTRA LO DE AL LADO: se agrega 1 mm en la cúspide más alta (10 × 0,1, se mete en el antagonista) y
+            // «recortar» con las holguras del arnés (contacto justo) la saca: después no queda nada más cerca que la
+            // holgura (fuera de lo que frena el espesor mínimo), el intradós no se mueve, el Motor no mide nada bajo el
+            // mínimo, y deshacer vuelve a la de antes de recortar
+            const antBytes = new Uint8Array(await (await fetch(archivoDelMotor(ant.stl!))).arrayBuffer());
+            const tri = e.entorno(bytes, antBytes);
+            const ph = e.posiciones;
+            const Kh = [ph[3 * k], ph[3 * k + 1], ph[3 * k + 2]];
+            e.empezar_trazo();
+            for (let i = 0; i < 10; i++) e.pincel(Kh[0], Kh[1], Kh[2], 0, 1.5, 0.1);
+            const pAg = e.posiciones;
+            const rr = e.recortar(DISTANCIAS.vecino_mm, DISTANCIAS.antagonista_mm);
+            const pRec = e.posiciones;
+            let intraH = 0;
+            for (let i = 0; i < ext.length; i++) if (!ext[i]) intraH = Math.max(intraH, Math.hypot(pRec[3 * i] - pAg[3 * i], pRec[3 * i + 1] - pAg[3 * i + 1], pRec[3 * i + 2] - pAg[3 * i + 2]));
+            const sh = e.terminar();
+            const rh = await medirS(sh);
+            sh.free();
+            const hh = rh.ok ? rh.resultado : null;
+            e.deshacer();
+            const pu2 = e.posiciones;
+            let difH = 0;
+            for (let i = 0; i < pAg.length; i++) difH = Math.max(difH, Math.abs(pu2[i] - pAg[i]));
+            anota({ titulo: '11h. Agregar 1 mm en la cúspide y recortar contra el antagonista y los vecinos',
+                ok: tri[0] > 0 && tri[1] > 0 && rr[0] > 0 && rr[2] + rr[3] <= rr[1] && intraH === 0 && !!hh && (hh.espesor?.bajo_minimo ?? 1) === 0 && difH === 0,
+                detalle: hh ? `alrededor: ${tri[0]} triángulos de la arcada, ${tri[1]} del antagonista · recortó ${rr[0]} vértices, el espesor frenó ${rr[1]} · siguen cerca: vecinos ${rr[2]}, antagonista ${rr[3]} · intradós ${(1000 * intraH).toFixed(1)} µm · el Motor: ${hh.espesor?.bajo_minimo} bajo el mínimo · deshacer ${(1000 * difH).toFixed(3)} µm` : (rh as { ok: false; error: string }).error });
             e.free();
             // 12. EL MAPA DE ESPESOR (fase 7, #13) sobre la cáscara reforzada: el Motor midió 0 puntos bajo el mínimo lejos del
             // margen. El mapa de Apex (rayos por la normal; los de respaldo ×0,98) se equivoca hacia lo FINO: −1,2 % en la

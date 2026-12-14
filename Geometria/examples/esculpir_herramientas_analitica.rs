@@ -26,9 +26,14 @@
 //!    radio 1,5 en el centro: los vértices de antes no se mueven, los nuevos van todos arriba, el área de arriba no
 //!    cambia, no queda ninguna arista suelta nueva (cada una entre dos triángulos, como antes) y lejos de la bola nada
 //!    cambia. Pasando el pincel, las aristas de la bola llegan a ≤ 0,2 en pocas pasadas y ahí para (el piso de 0,1).
+//! 10. RECORTAR contra lo de al lado, en la cáscara de dos losas (intradós z = 0, afuera z = 1, espesor mínimo 0,5):
+//!    una placa (el vecino) mirando hacia abajo en z = 0,8 sobre x > 2: con holgura 0,05 esa parte baja a 0,75 y el resto
+//!    no se mueve; una placa en z = 0,3 sobre x < −2: bajar a 0,25 rompería el mínimo, así que queda en 0,5 (el tope) y
+//!    se cuenta como que sigue cerca. Junto al margen (una curva en y = 0) no se toca nada. Una placa más allá del borde
+//!    (no enfrente) no mueve nada.
 //! `cargo run --release --example esculpir_herramientas_analitica`
-use dentalcore_cad_geometria::geometry::mesh::TriMeshData;
-use dentalcore_cad_geometria::geometry::sculpt::{subdividir_en_bola, abrasion, abrasion_incisal, frenar_espesor, pesos_fijos, pesos_tirar, pesos_tirar_con, puntos_para_fijar, respetar_fijos, CrownSculptor, SculptMode};
+use dentalcore_cad_geometria::geometry::mesh::{MeshCollider, TriMeshData};
+use dentalcore_cad_geometria::geometry::sculpt::{recortar_contra, siguen_cerca, subdividir_en_bola, abrasion, abrasion_incisal, frenar_espesor, pesos_fijos, pesos_tirar, pesos_tirar_con, puntos_para_fijar, respetar_fijos, CrownSculptor, SculptMode};
 use glam::Vec3;
 use std::f32::consts::PI;
 
@@ -324,6 +329,44 @@ fn main() {
        format!("{largo_max:.3} en {pasadas} pasadas · una más parte {k3}"));
     ok(da < 1e-5 && (area_arriba(&s2) - area_arriba(&losa2)).abs() / area_arriba(&losa2) < 1e-5 && sueltas(&s2) == sueltas(&losa2),
        "y después de todas las pasadas la forma sigue igual", format!("{:?}", sueltas(&s2)));
+
+    // ══ 10. RECORTAR CONTRA LO DE AL LADO ══
+    let placa = |x0: f32, x1: f32, z: f32| -> MeshCollider {
+        let v = vec![Vec3::new(x0, -6.0, z), Vec3::new(x1, -6.0, z), Vec3::new(x1, 6.0, z), Vec3::new(x0, 6.0, z)];
+        // mirando hacia abajo (−z): hacia la corona
+        MeshCollider::from_mesh(&TriMeshData::new(v, vec![[0, 2, 1], [0, 3, 2]])).unwrap()
+    };
+    let k10 = g * g;
+    let mut c10 = losa2.clone();
+    let base10 = c10.clone();
+    let v_arriba = placa(2.0, 6.0, 0.8);
+    let mov = recortar_contra(&mut c10, &v_arriba, 0.05, &[], 0.0);
+    let z_der = c10.positions[k10..].iter().filter(|p| p.x > 2.01).map(|p| p.z).fold(f32::MIN, f32::max);
+    let z_der_min = c10.positions[k10..].iter().filter(|p| p.x > 2.01).map(|p| p.z).fold(f32::MAX, f32::min);
+    let resto = c10.positions.iter().zip(&base10.positions).filter(|(q, _)| q.x < 1.99).map(|(a, b)| a.distance(*b)).fold(0.0f32, f32::max);
+    ok(mov > 0 && (z_der - 0.75).abs() < 1e-5 && (z_der_min - 0.75).abs() < 1e-5 && resto == 0.0,
+       "recortar: frente al vecino en 0,8, con holgura 0,05 la cara baja a 0,75; el resto no se mueve", format!("{mov} · {z_der_min:.4}–{z_der:.4} · resto {resto}"));
+    let mut c11 = losa2.clone();
+    let v_bajo = placa(-6.0, -2.0, 0.3);
+    recortar_contra(&mut c11, &v_bajo, 0.05, &[], 0.0);
+    let fr11 = frenar_espesor(&losa2, &mut c11, 0.5);
+    let z_izq = c11.positions[k10..].iter().filter(|p| p.x < -2.01).map(|p| p.z).fold(f32::MAX, f32::min);
+    let sig = siguen_cerca(&c11, &v_bajo, 0.05, 0.01, &[], 0.0);
+    let esperan = c11.positions[k10..].iter().filter(|p| p.x < -1.99).count() as u32;  // la placa llega hasta x = −2 incluido
+    ok(fr11 > 0 && (z_izq - 0.5).abs() < 1e-4 && sig == esperan, "si el recorte rompe el espesor mínimo, manda el mínimo (0,5) y se cuenta lo que sigue cerca",
+       format!("z {z_izq:.4} · siguen {sig} de {esperan}"));
+    let mut c12 = losa2.clone();
+    let curva12: Vec<Vec3> = (0..=40).map(|i| Vec3::new(-5.0 + 0.25 * i as f32, 0.0, 1.0)).collect();
+    recortar_contra(&mut c12, &v_arriba, 0.05, &curva12, 1.0);
+    let junto = c12.positions[k10..].iter().zip(&losa2.positions[k10..]).filter(|(q, _)| q.y.abs() < 0.99).map(|(a, b)| a.distance(*b)).fold(0.0f32, f32::max);
+    let lejos12 = c12.positions[k10..].iter().filter(|p| p.x > 2.01 && p.y.abs() > 1.01).map(|p| p.z).fold(f32::MIN, f32::max);
+    ok(junto == 0.0 && (lejos12 - 0.75).abs() < 1e-5, "junto al margen (a menos de 1 mm de la curva) no se toca; lejos sí", format!("junto {junto} · lejos {lejos12:.4}"));
+    let mut c13 = losa2.clone();
+    // una placa a 0,02 por encima de la cara pero más allá de su borde (x de 5,5 a 8): lo más cercano de la placa es su
+    // borde, al costado; con holgura 0,05 un recorte ciego bajaría el borde de la losa 0,03
+    let costado = placa(5.5, 8.0, 1.02);
+    let m13 = recortar_contra(&mut c13, &costado, 0.05, &[], 0.0);
+    ok(c13.positions == losa2.positions, "contraprueba: una placa que no está enfrente (su borde queda al costado) no mueve nada", format!("{m13}"));
 
     println!("{}", if fallos == 0 { "TODO OK".to_string() } else { format!("{} FALLAS", fallos) });
     std::process::exit(if fallos == 0 { 0 } else { 1 });

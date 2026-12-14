@@ -9,7 +9,7 @@
 //! - `transform_adapted_crown_body`: Permite aplicar **Transformación Individual** sobre una
 //!   corona ya adaptada manteniendo sellado el borde cervical.
 
-use crate::geometry::mesh::{build_orthonormal_basis, smoothstep, wendland_c2, TriMeshData};
+use crate::geometry::mesh::{build_orthonormal_basis, smoothstep, wendland_c2, MeshCollider, TriMeshData};
 use glam::{Mat3, Quat, Vec2, Vec3};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2023,4 +2023,68 @@ pub fn subdividir_en_bola(mesh: &TriMeshData, centro: Vec3, radio_mm: f32, largo
     out.is_external = is_ext;
     out.compute_normals();
     (out, nuevos)
+}
+
+/// Lo que de la cara externa de `m` queda a menos de `holgura_mm` de la superficie de `col` (del lado de afuera de ésta,
+/// según la normal de su triángulo), o adentro: con signo, > 0 afuera. `None` si el punto más cercano no está enfrente
+/// (el vértice queda al costado del borde de esa superficie) o está a más de `alcance_mm`.
+fn lado_de(col: &MeshCollider, p: Vec3, alcance_mm: f32) -> Option<(f32, Vec3)> {
+    let (q, d, n) = col.closest_point_dist_and_tri_normal(p);
+    if d > alcance_mm || n == Vec3::ZERO {
+        return None;
+    }
+    let s = (p - q).dot(n);
+    // de frente: el vértice está sobre la normal del punto más cercano (o pegado a la superficie)
+    if d > 1e-4 && s.abs() < 0.7 * d {
+        return None;
+    }
+    Some((s, n))
+}
+
+fn cerca_de_curva(p: Vec3, curva: &[Vec3], margen_mm: f32) -> bool {
+    if margen_mm <= 0.0 || curva.len() < 2 {
+        return false;
+    }
+    (0..curva.len()).any(|i| {
+        let (a, b) = (curva[i], curva[(i + 1) % curva.len()]);
+        let ab = b - a;
+        let t = if ab.length_squared() > 0.0 { ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+        p.distance(a + ab * t) < margen_mm
+    })
+}
+
+/// RECORTAR CONTRA LO DE AL LADO (14/12): cada vértice de la cara externa que queda a menos de `holgura_mm` de la
+/// superficie de `col` (un vecino, el antagonista; también adentro de ella) sale a lo largo de la normal de esa superficie
+/// hasta la holgura. Junto al margen (a menos de `margen_mm` de `curva`) no se toca: ahí la superficie más cercana es la
+/// propia preparación. Devuelve cuántos vértices movió. El espesor mínimo se repone afuera (`frenar_espesor`).
+pub fn recortar_contra(m: &mut TriMeshData, col: &MeshCollider, holgura_mm: f32, curva: &[Vec3], margen_mm: f32) -> u32 {
+    let n = m.positions.len();
+    let has_ext = m.is_external.len() == n;
+    let mut movidos = 0u32;
+    for i in 0..n {
+        if has_ext && !m.is_external[i] {
+            continue;
+        }
+        let p = m.positions[i];
+        if let Some((s, nn)) = lado_de(col, p, holgura_mm.abs() + 2.0) {
+            if s < holgura_mm && !cerca_de_curva(p, curva, margen_mm) {
+                m.positions[i] = p + nn * (holgura_mm - s);
+                movidos += 1;
+            }
+        }
+    }
+    if movidos > 0 {
+        m.compute_normals();
+    }
+    movidos
+}
+
+/// Cuántos vértices de la cara externa siguen a menos de `holgura_mm − tolerancia` de `col` (fuera de la franja del
+/// margen): lo que el recorte no pudo sacar porque el espesor mínimo manda.
+pub fn siguen_cerca(m: &TriMeshData, col: &MeshCollider, holgura_mm: f32, tolerancia_mm: f32, curva: &[Vec3], margen_mm: f32) -> u32 {
+    let n = m.positions.len();
+    let has_ext = m.is_external.len() == n;
+    (0..n).filter(|&i| (!has_ext || m.is_external[i]) && !cerca_de_curva(m.positions[i], curva, margen_mm))
+        .filter(|&i| matches!(lado_de(col, m.positions[i], holgura_mm.abs() + 2.0), Some((s, _)) if s < holgura_mm - tolerancia_mm))
+        .count() as u32
 }

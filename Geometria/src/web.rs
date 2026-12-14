@@ -8,7 +8,7 @@
 //! lo muestra, igual que las negativas del Motor en Python.
 use crate::geometry::connector::perforate_implant_screw_channel_watertight;
 use crate::geometry::smart_tools::SmartToolsEngine;
-use crate::geometry::sculpt::{subdividir_en_bola, abrasion, abrasion_incisal, frenar_espesor, pesos_fijos, pesos_tirar_con, puntos_para_fijar, respetar_fijos, CrownSculptor, MorphSession, PointSpatialGrid, SculptMode, SculptStrokeCache};
+use crate::geometry::sculpt::{recortar_contra, siguen_cerca, subdividir_en_bola, abrasion, abrasion_incisal, frenar_espesor, pesos_fijos, pesos_tirar_con, puntos_para_fijar, respetar_fijos, CrownSculptor, MorphSession, PointSpatialGrid, SculptMode, SculptStrokeCache};
 use wasm_bindgen::prelude::*;
 
 use crate::core::library_manager::{ToothLibraryManager, ALL_FDI_TEETH};
@@ -454,6 +454,9 @@ pub struct Esculpidor {
     rehechos: Vec<TriMeshData>,
     /// Lo que se pidió dejar fijo (cúspides, ecuador), para volver a calcularlo si cambia la malla.
     fijar_pedido: (bool, bool),
+    /// La arcada (los vecinos) y el antagonista alrededor de la pieza, para recortar contra ellos.
+    vecinos: Option<MeshCollider>,
+    antagonista: Option<MeshCollider>,
     /// PINTAR Y TIRAR: lo pintado como «se mueve» y como «quieto», el ancho de la banda elástica, los pesos que salen de
     /// ahí y la cáscara al tomar (tirar es absoluto desde ahí).
     movil: Vec<bool>,
@@ -495,7 +498,7 @@ impl Esculpidor {
         let s = s.con(s.malla.clone());
         let cache = CrownSculptor::prepare_sculpt_cache(&s.malla);
         Esculpidor { s, cache, morph: None, historia: Vec::new(), base_transformacion: None, base_zonas: None,
-                     rehechos: Vec::new(), fijar_pedido: (false, false), fijo: Vec::new(), base_morph: None,
+                     rehechos: Vec::new(), fijar_pedido: (false, false), vecinos: None, antagonista: None, fijo: Vec::new(), base_morph: None,
                      movil: Vec::new(), quieto: Vec::new(), elastico: Vec::new(), banda_mm: 1.5, pesos_tirar: Vec::new(), base_tirar: None, base_abrasion: None }
     }
 
@@ -694,6 +697,57 @@ impl Esculpidor {
     }
 
     pub fn morph_soltar(&mut self) { self.morph = None; self.base_morph = None; }
+
+    /// LO DE AL LADO: la arcada (con los vecinos) y el antagonista, como STL en las coordenadas del Motor. Sólo se guarda
+    /// lo que queda a menos de 6 mm de la pieza. Devuelve cuántos triángulos quedaron de cada uno.
+    pub fn entorno(&mut self, arcada_stl: &[u8], antagonista_stl: &[u8]) -> Result<Vec<u32>, JsError> {
+        let (lo, hi) = self.s.malla.positions.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(a, b), p| (a.min(*p), b.max(*p)));
+        let (lo, hi) = (lo - Vec3::splat(6.0), hi + Vec3::splat(6.0));
+        let recorte = |m: TriMeshData| -> TriMeshData {
+            let dentro = |v: u32| { let p = m.positions[v as usize]; p.cmpge(lo).all() && p.cmple(hi).all() };
+            let caras: Vec<[u32; 3]> = m.indices.iter().filter(|t| t.iter().any(|&v| dentro(v))).copied().collect();
+            TriMeshData::new(m.positions.clone(), caras)
+        };
+        let mut n = Vec::new();
+        for (bytes, dest) in [(arcada_stl, 0), (antagonista_stl, 1)] {
+            let col = if bytes.is_empty() { None } else { let m = recorte(stl_desde_bytes(bytes)?); n.push(m.indices.len() as u32); MeshCollider::from_mesh(&m) };
+            if bytes.is_empty() { n.push(0); }
+            if dest == 0 { self.vecinos = col; } else { self.antagonista = col; }
+        }
+        Ok(n)
+    }
+
+    /// RECORTAR CONTRA LO DE AL LADO (`sculpt::recortar_contra`): lo que de la cara externa queda más cerca que la
+    /// holgura de los vecinos (o del antagonista), o adentro, sale hasta la holgura; junto al margen (1 mm) no se toca, y
+    /// el espesor mínimo manda. Es un trazo (se deshace). Holguras entre −0,3 y 1 mm (las del paso de oclusión, con su
+    /// fuente). Devuelve [movidos, frenados por el espesor, siguen cerca de los vecinos, siguen cerca del antagonista].
+    pub fn recortar(&mut self, holgura_vecinos_mm: f32, holgura_antagonista_mm: f32) -> Result<Vec<u32>, JsError> {
+        if !(-0.3..=1.0).contains(&holgura_vecinos_mm) || !(-0.3..=1.0).contains(&holgura_antagonista_mm) {
+            return Err(JsError::new("Holguras para recortar entre −0,3 y 1 mm."));
+        }
+        if self.vecinos.is_none() && self.antagonista.is_none() { return Err(JsError::new("Falta cargar los vecinos y el antagonista (`entorno`).")); }
+        self.empezar_trazo();
+        self.base_transformacion = None; self.base_zonas = None; self.base_tirar = None; self.base_abrasion = None;
+        let base = self.s.malla.clone();
+        let mut m = base.clone();
+        let curva = self.s.curva.clone();
+        let mut movidos = 0;
+        // en los rincones (entre el vecino y la encía, o entre los dos lados de una tronera) sacar un vértice de una
+        // superficie lo acerca a otra: se repite hasta que no se mueva nada (4 pasadas como mucho)
+        for _ in 0..4 {
+            let mut k = 0;
+            if let Some(c) = &self.vecinos { k += recortar_contra(&mut m, c, holgura_vecinos_mm, &curva, 1.0); }
+            if let Some(c) = &self.antagonista { k += recortar_contra(&mut m, c, holgura_antagonista_mm, &curva, 1.0); }
+            movidos += k;
+            if k == 0 { break; }
+        }
+        let frenados = frenar_espesor(&base, &mut m, self.s.espesor_min);
+        m.compute_normals();
+        let sv = self.vecinos.as_ref().map_or(0, |c| siguen_cerca(&m, c, holgura_vecinos_mm, 0.01, &curva, 1.0));
+        let sa = self.antagonista.as_ref().map_or(0, |c| siguen_cerca(&m, c, holgura_antagonista_mm, 0.01, &curva, 1.0));
+        self.s.malla = m;
+        Ok(vec![movidos, frenados, sv, sa])
+    }
 
     /// Vuelve al estado anterior al último trazo. Devuelve false si no había nada que deshacer.
     pub fn deshacer(&mut self) -> bool {
