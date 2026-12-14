@@ -462,6 +462,7 @@ export function PantallaFerula() {
                         {!aviso.length && <div className="font-semibold text-green-700">La férula aprueba</div>}
                         <div className="font-bold">Medido sobre la malla</div>
                         <div>Espesor, lo más fino: {mm(ferula.espesor.min_mm)} (mín. del material {mm(ferula.espesor.minimo_mm, 1)})</div>
+                        {!!ferula.espesor.donde_bajo_minimo?.length && <div id="ferula-finos" className="text-riesgo">{ferula.espesor.bajo_minimo} {ferula.espesor.bajo_minimo === 1 ? 'punto' : 'puntos'} bajo el mínimo, marcados en la vista{ferula.espesor.donde_bajo_minimo.length < ferula.espesor.bajo_minimo ? ` (los ${ferula.espesor.donde_bajo_minimo.length} más finos)` : ''}</div>}
                         <div>Espesor oclusal (mediana): {mm(ferula.espesor.oclusal_mediana_mm)}</div>
                         <div>Separador (mediana): {mm(ferula.separador?.mediana_mm)}</div>
                         <div>Entra en la retención: {mm(ferula.retencion?.entra_mm)} (permitido {mm(ferula.retencion?.permitida_mm)})</div>
@@ -506,7 +507,8 @@ export function PantallaFerula() {
                 {arcada ? (
                     <LienzoCAD url={archivoDelMotor(arcada.malla.archivo)} antagonista={antagonista ? archivoDelMotor(antagonista.archivo) : null}
                                pieza={ferula?.archivo ? archivoDelMotor(ferula.archivo) : null} margen={curva}
-                               anclajes={marcando ? borde : marcandoRampa || rampa.length ? rampa : aplanar.length ? aplanar : null}
+                               anclajes={marcando ? borde : marcandoRampa || rampa.length ? rampa : aplanar.length ? aplanar
+                                   : ferula?.espesor?.donde_bajo_minimo?.length ? ferula.espesor.donde_bajo_minimo.map((q) => q.slice(0, 3)) : null}
                                onClic={marcando ? (p) => setBorde((b) => [...b, p])
                                    : marcandoAplanado ? (p) => setAplanar((a) => { const n = [...a, p]; if (n.length === 2) setMarcandoAplanado(false); return n; })
                                        : marcandoRampa ? (p) => setRampa((a) => { const n = [...a, p]; if (n.length === 2) setMarcandoRampa(false); return n; })

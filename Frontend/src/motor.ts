@@ -675,7 +675,7 @@ export interface FerulaDisenada {
     aprueba: boolean; avisos: string[]; archivo?: string; stl?: string; estanca?: boolean; volumen_mm3?: number; paso_mm?: number;
     retencion?: { retentivo_antes_mm3: number; entra_mm: number; permitida_mm: number };
     espesor?: { oclusal_min_mm: number | null; oclusal_mediana_mm: number | null; min_mm: number | null; mediana_mm: number | null;
-        bajo_minimo: number; minimo_mm: number };
+        bajo_minimo: number; minimo_mm: number; donde_bajo_minimo?: number[][] };
     separador?: { min_mm: number | null; mediana_mm: number | null; declarado_mm: number; adentro_del_diente: number; muestra: number } | null;
     antagonista?: { apertura_mm: number; impronta_mm: number; modo?: 'vertical' | 'arco';
         arco?: { giro_grados: number; apertura_incisal_mm: number; apertura_pedida_mm: number | null; hueco_min_mm: number; no_llega_mm: number | null } | null;
