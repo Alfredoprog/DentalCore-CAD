@@ -3,7 +3,8 @@
 Se arma en el marco del implante (z = su eje, origen = la plataforma), en vóxeles, con tres partes:
 
 · **La emergencia**, de la plataforma al margen: arranca en el cuello que rodea a la ti-base (su radio + el cemento + la
-  pared mínima) y sube recta hasta el margen. El margen, ángulo por ángulo, es la **altura de la encía** medida en el
+  pared mínima) y sube hasta el margen: recta, o con la curvatura declarada a media altura (− cóncava, + convexa).
+  El margen, ángulo por ángulo, es la **altura de la encía** medida en el
   escaneo alrededor del scanbody (donde la encía lo toca) menos la profundidad subgingival declarada; su ancho, la
   elipse MD × VL declarada (MD a lo largo de la arcada).
 · **El muñón**, del margen para arriba: la misma elipse menos el hombro (el lugar de la corona en el margen), con la
@@ -11,11 +12,12 @@ Se arma en el marco del implante (z = su eje, origen = la plataforma), en vóxel
 · **Menos** el alojamiento de la ti-base (Ø + cemento, la altura del fabricante: entra por abajo) y el canal del tornillo.
 
 Lo medido: el ángulo de emergencia en cada dirección (aviso por encima de 30°: más periimplantitis en la revisión de
-Soulami 2022), la pared más fina alrededor de la ti-base contra la mínima declarada, el margen (para la corona encima),
+Soulami 2022; es el de la cuerda plataforma–margen, la tangente media con que se midió) y la tangente más empinada del
+perfil, la pared más fina alrededor de la ti-base contra la mínima declarada, el margen (para la corona encima),
 el alto del muñón y si la malla es cerrada.
 
 Valores con fuente: los de la ti-base salen del fabricante; la pared mínima, del fabricante del material; la profundidad
-subgingival, el hombro, la convergencia y el alto, del protocolo que se siga. Sin fuente no se arma.
+subgingival, el hombro, la convergencia, el alto y la curvatura, del protocolo que se siga. Sin fuente no se arma.
 """
 from __future__ import annotations
 
@@ -67,6 +69,8 @@ class Pilar:
     convergencia_grados: float
     pared_minima_mm: float
     fuente: str
+    #: Cuánto se aparta el perfil de emergencia de la recta a media altura, en mm: − cóncavo, + convexo, 0 recto.
+    curvatura_emergencia_mm: float = 0.0
 
     def verificar(self):
         if not _fuente_ok(self.fuente):
@@ -76,7 +80,8 @@ class Pilar:
                                   ("margen subgingival", self.subgingival_mm, 0.0, 3.0),
                                   ("hombro", self.hombro_mm, 0.2, 1.5), ("alto del muñón", self.alto_munon_mm, 2.0, 9.0),
                                   ("convergencia", self.convergencia_grados, 0.0, 30.0),
-                                  ("pared mínima", self.pared_minima_mm, 0.2, 2.0)):
+                                  ("pared mínima", self.pared_minima_mm, 0.2, 2.0),
+                                  ("curvatura de la emergencia", self.curvatura_emergencia_mm, -1.5, 1.5)):
             if not (lo <= v <= hi):
                 raise ValueError(f"{nombre} de {v}: fuera de rango ({lo} a {hi}).")
 
@@ -173,6 +178,16 @@ def disenar(V, plataforma, eje, tibase: TiBase, pilar: Pilar, md=None, scanbody=
         raise ValueError(f"la ti-base ({tibase.alto_mm} mm) sale por arriba del pilar ({h_top:.2f} mm sobre la "
                          f"plataforma): falta alto de muñón.")
     tg = np.tan(np.radians(pilar.convergencia_grados / 2))
+    # el perfil r(t) = r0 + Δ·t + c·4t(1−t), t = z / margen: con |c| ≤ Δ/4 crece siempre (r' = Δ + 4c(1 − 2t) ≥ 0). Más
+    # cóncavo se angostaría bajo la pared mínima antes de abrirse; más convexo se pasaría del margen y volvería (un escalón)
+    c = pilar.curvatura_emergencia_mm
+    delta = rm - r0
+    if c and (delta.min() <= 0 or abs(c) > delta.min() / 4 + 1e-9):
+        tope = max(float(delta.min()) / 4, 0.0)
+        coma = lambda x, f: format(x, f).replace(".", ",")
+        raise ValueError(f"con este ancho y esta ti-base la curvatura de la emergencia puede ser como mucho "
+                         f"±{coma(tope, '.2f')} mm (pediste {coma(c, '+.2f')}): más cóncava se angosta antes de abrirse, "
+                         f"más convexa se pasa del margen.")
 
     ext = float(rm.max()) + 3 * paso
     xs = np.arange(-ext, ext + paso / 2, paso)
@@ -188,7 +203,8 @@ def disenar(V, plataforma, eje, tibase: TiBase, pilar: Pilar, md=None, scanbody=
     aloj = np.zeros_like(g)
     canal = np.zeros_like(g)
     for k, z in enumerate(zs):
-        emer = (z >= 0) & (z <= hm_c) & (rr <= r0 + (rm_c - r0) * np.clip(z / hm_c, 0, 1))
+        t = np.clip(z / hm_c, 0, 1)
+        emer = (z >= 0) & (z <= hm_c) & (rr <= r0 + (rm_c - r0) * t + c * 4 * t * (1 - t))
         mun = (z > hm_c) & (z <= h_top) & (rr <= rm_c - pilar.hombro_mm - (z - hm_c) * tg)
         aloj[:, :, k] = (z <= tibase.alto_mm) & (rr <= rt)
         canal[:, :, k] = rr <= tibase.canal_tornillo_mm / 2
@@ -213,6 +229,7 @@ def disenar(V, plataforma, eje, tibase: TiBase, pilar: Pilar, md=None, scanbody=
                       f"puntos, por debajo de los {pilar.pared_minima_mm} mm del material: se rompe. Más ancho o más alto "
                       f"de muñón, o una ti-base más baja.")
     ang = np.degrees(np.arctan2(rm - r0, hm))
+    ang_tg = np.degrees(np.arctan2(delta + 4 * abs(c), hm))
     if ang.max() > ANGULO_EMERGENCIA_MAX_GRADOS:
         avisos.append(f"el ángulo de emergencia llega a {ang.max():.0f}° (más de {ANGULO_EMERGENCIA_MAX_GRADOS:.0f}°: "
                       f"asociado a más periimplantitis). Más angosto, o el margen más profundo.")
@@ -226,6 +243,8 @@ def disenar(V, plataforma, eje, tibase: TiBase, pilar: Pilar, md=None, scanbody=
     medidas = {
         "angulo_emergencia_max_grados": round(float(ang.max()), 1),
         "angulo_emergencia_mediana_grados": round(float(np.median(ang)), 1),
+        "angulo_tangente_max_grados": round(float(ang_tg.max()), 1),
+        "perfil": "recto" if not c else ("cóncavo" if c < 0 else "convexo"), "curvatura_emergencia_mm": c,
         "pared_minima_medida_mm": round(pared_min, 3),
         "altura_encia_mm": {"min": round(float(hg.min()), 2), "max": round(float(hg.max()), 2)},
         "margen_sobre_plataforma_mm": {"min": round(float(hm.min()), 2), "max": round(float(hm.max()), 2)},

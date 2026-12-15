@@ -3178,7 +3178,7 @@ def _pilar(estado, a):
     """El pilar a medida de un implante alineado con el scanbody (`estado["implantes"]`). Recibe `malla`, `implante` (el
     centro de la plataforma que marcó la pantalla), `tibase` {diametro_mm, alto_mm, holgura_mm, canal_tornillo_mm,
     fuente}, `pilar` {ancho_md_mm, ancho_vl_mm, subgingival_mm, hombro_mm, alto_munon_mm, convergencia_grados,
-    pared_minima_mm, fuente} y opcional `md` (la dirección mesiodistal; sin ella, la de la arcada alrededor).
+    pared_minima_mm, fuente, curvatura_emergencia_mm (opcional: − cóncava, + convexa; 0 recta)} y opcional `md` (la dirección mesiodistal; sin ella, la de la arcada alrededor).
 
     Escribe el pilar (`pilar_<malla>.stl` y `.drc`) y la arcada para la corona de encima: el escaneo sin el scanbody y
     con el pilar en su lugar (`arcada_con_pilar_<malla>.stl`); se abre en «Corona» y el margen se marca en el pilar.
@@ -3206,7 +3206,7 @@ def _pilar(estado, a):
                     str(t.get("fuente", "")))
         pi = Pilar(float(p["ancho_md_mm"]), float(p["ancho_vl_mm"]), float(p["subgingival_mm"]), float(p["hombro_mm"]),
                    float(p["alto_munon_mm"]), float(p["convergencia_grados"]), float(p["pared_minima_mm"]),
-                   str(p.get("fuente", "")))
+                   str(p.get("fuente", "")), float(p.get("curvatura_emergencia_mm") or 0.0))
         V, F = (np.asarray(x) for x in estado["mallas"][nombre])
         r = disenar(V, imp["plataforma"], imp["eje"], tb, pi, md=a.get("md"), scanbody=imp["scanbody"])
     except KeyError as e:

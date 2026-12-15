@@ -119,5 +119,54 @@ r3 = disenar(escaneo.vertices, [0, 0, 0], [0, 0, 1], TB, Pilar(7.0, 6.4, 0.5, 0.
 ok(not r3["aprueba"] and any("pared" in x for x in r3["avisos"]),
    "contraprueba: con pared mínima 1,2 el muñón no la da y avisa", f"{r3['medidas']['pared_minima_medida_mm']}")
 
+# EL PERFIL DE LA EMERGENCIA: r(t) = r0 + Δ·t + c·4t(1−t). A media altura (t = ½) el radio es r0 + Δ/2 + c. En MD (θ = 0)
+# el margen está a 3,1 y Δ = 3,5 − 2,28 = 1,22: a z = 1,55 el radio es 2,89 recto, 2,69 con c = −0,2 y 3,09 con +0,2. En VL
+# (θ = 90°) margen a 1,9, Δ = 0,92: a z = 0,95, 2,74 recto. El tope es Δ_min/4 = 0,23.
+
+
+def radio_en(malla, direccion, z):
+    """El radio exterior del pilar en esa dirección y altura, por bisección sobre «está adentro»."""
+    lo, hi = 2.0, 4.5
+    for _ in range(30):
+        m = (lo + hi) / 2
+        dentro = malla.contains([[m * direccion[0], m * direccion[1], z]])[0]
+        lo, hi = (m, hi) if dentro else (lo, m)
+    return (lo + hi) / 2
+
+
+medidos = {}
+for c in (0.0, -0.2, 0.2):
+    rc = disenar(escaneo.vertices, [0, 0, 0], [0, 0, 1], TB,
+                 Pilar(7.0, 6.4, 0.5, 0.6, 5.0, 8.0, 0.5, BANCO, curvatura_emergencia_mm=c), md=[1, 0, 0], scanbody=SB)
+    Pc = trimesh.Trimesh(rc["V"], rc["F"])
+    medidos[c] = (rc, radio_en(Pc, (1, 0), 1.55), radio_en(Pc, (0, 1), 0.95))
+for c, nombre in ((0.0, "recto"), (-0.2, "cóncavo"), (0.2, "convexo")):
+    rc, rx, ry = medidos[c]
+    ex, ey = 2.28 + 0.61 + c, 2.28 + 0.46 + c
+    ok(abs(rx - ex) < 0.05 and abs(ry - ey) < 0.05 and rc["medidas"]["perfil"] == nombre,
+       f"perfil {nombre}: a media altura el radio es r0 + Δ/2 + c en MD y en VL",
+       f"MD {rx:.3f} de {ex:.2f}, VL {ry:.3f} de {ey:.2f}")
+ok(medidos[-0.2][1] < medidos[0.0][1] - 0.15 < medidos[0.2][1] - 0.3,
+   "contraprueba: recto, cóncavo y convexo NO dan el mismo radio a media altura",
+   f"{medidos[-0.2][1]:.2f} < {medidos[0.0][1]:.2f} < {medidos[0.2][1]:.2f}")
+mc, m0 = medidos[-0.2][0], medidos[0.0][0]
+ok(np.abs(mc["margen"] - m0["margen"]).max() < 1e-9
+   and mc["medidas"]["angulo_emergencia_max_grados"] == m0["medidas"]["angulo_emergencia_max_grados"],
+   "la curvatura no mueve el margen ni el ángulo de la cuerda (el del umbral)")
+tg = np.degrees(np.arctan2(elipse - r0 + 0.8, esperada - 0.5)).max()
+ok(abs(mc["medidas"]["angulo_tangente_max_grados"] - tg) < 1.0 and m0["medidas"]["angulo_tangente_max_grados"]
+   == m0["medidas"]["angulo_emergencia_max_grados"],
+   "la tangente más empinada es atan((Δ + 4|c|)/h_m); recta, igual a la cuerda",
+   f"{mc['medidas']['angulo_tangente_max_grados']}° de {tg:.1f}°")
+ok(mc["aprueba"] and mc["medidas"]["cerrada"] and mc["medidas"]["piezas"] == 1 and abs(mc["medidas"]["pared_minima_medida_mm"] - 0.5) <= 0.06,
+   "cóncavo: cerrado, una pieza, la pared mínima sigue en el cuello", f"{mc['medidas']['pared_minima_medida_mm']}")
+for c in (-0.3, 0.3):
+    try:
+        disenar(escaneo.vertices, [0, 0, 0], [0, 0, 1], TB,
+                Pilar(7.0, 6.4, 0.5, 0.6, 5.0, 8.0, 0.5, BANCO, curvatura_emergencia_mm=c), md=[1, 0, 0], scanbody=SB)
+        ok(False, f"contraprueba: curvatura {c:+} (más que Δ_min/4 = 0,23) se niega")
+    except ValueError as e:
+        ok("±0,23 mm" in str(e), f"contraprueba: curvatura {c:+} (más que Δ_min/4 = 0,23) se niega y dice el tope", str(e)[:90])
+
 print(f"\n{'TODO OK' if not fallos else f'{fallos} FALLA(S)'}")
 sys.exit(1 if fallos else 0)

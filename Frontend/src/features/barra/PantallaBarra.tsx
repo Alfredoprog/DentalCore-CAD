@@ -44,6 +44,7 @@ interface PilarMedido {
     aprueba: boolean; avisos: string[]; stl: string; archivo: string; arcada: string; margen: [number, number, number][];
     medidas: {
         angulo_emergencia_max_grados: number; angulo_emergencia_mediana_grados: number; pared_minima_medida_mm: number;
+        angulo_tangente_max_grados: number; perfil: string; curvatura_emergencia_mm: number;
         margen_sobre_plataforma_mm: { min: number; max: number }; altura_encia_mm: { min: number; max: number };
         alto_total_mm: number; volumen_mm3: number; cerrada: boolean; piezas: number;
         umbral_angulo: { grados: number; fuente: string };
@@ -135,10 +136,11 @@ export function PantallaBarra() {
     // EL PILAR PERSONALIZADO: sobre un implante alineado con el scanbody, la pieza a medida entre la ti-base y la corona.
     // Las medidas de la ti-base son del fabricante y la forma del pilar, del protocolo: todas con su fuente
     const [pl, setPl] = useState({ implante: 0, diametro: '', alto: '', holgura: '', canal: '', fuenteTb: '',
-                                   md: '', vl: '', subg: '', hombro: '', munon: '', conv: '', pared: '', fuente: '' });
+                                   md: '', vl: '', subg: '', hombro: '', munon: '', conv: '', pared: '', curv: '', fuente: '' });
     const [pilar, setPilar] = useState<PilarMedido | null>(null);
     const conScanbody = implantes.map((i, k) => ({ i, k })).filter(({ i }) => i.eje);
-    const plListo = Object.entries(pl).every(([k, v]) => k === 'implante' || String(v).trim() !== '');
+    // la curvatura de la emergencia es opcional: vacía, recta
+    const plListo = Object.entries(pl).every(([k, v]) => k === 'implante' || k === 'curv' || String(v).trim() !== '');
     const armarPilar = async () => {
         if (!encia) return;
         const imp = conScanbody.find(({ k }) => k === pl.implante) ?? conScanbody[0];
@@ -148,7 +150,8 @@ export function PantallaBarra() {
             malla: encia.malla.malla, implante: imp.i.punto,
             tibase: { diametro_mm: num(pl.diametro), alto_mm: num(pl.alto), holgura_mm: num(pl.holgura), canal_tornillo_mm: num(pl.canal), fuente: pl.fuenteTb },
             pilar: { ancho_md_mm: num(pl.md), ancho_vl_mm: num(pl.vl), subgingival_mm: num(pl.subg), hombro_mm: num(pl.hombro),
-                     alto_munon_mm: num(pl.munon), convergencia_grados: num(pl.conv), pared_minima_mm: num(pl.pared), fuente: pl.fuente },
+                     alto_munon_mm: num(pl.munon), convergencia_grados: num(pl.conv), pared_minima_mm: num(pl.pared),
+                     curvatura_emergencia_mm: pl.curv.trim() ? num(pl.curv) : 0, fuente: pl.fuente },
         });
         setOcupado(null);
         if (!r.ok) { setAviso([r.error]); return; }
@@ -455,7 +458,8 @@ export function PantallaBarra() {
                         <div className="text-[11px] font-semibold">Forma del pilar</div>
                         <div className="grid grid-cols-2 gap-1">
                             {([['md', 'Ancho MD en el margen (mm)'], ['vl', 'Ancho VL en el margen (mm)'], ['subg', 'Margen bajo la encía (mm)'], ['hombro', 'Hombro (mm)'],
-                               ['munon', 'Alto del muñón (mm)'], ['conv', 'Convergencia (°)'], ['pared', 'Pared mínima (mm)']] as const).map(([k, ph]) => (
+                               ['munon', 'Alto del muñón (mm)'], ['conv', 'Convergencia (°)'], ['pared', 'Pared mínima (mm)'],
+                               ['curv', 'Curvatura de la emergencia (mm; − cóncava, + convexa; vacía, recta)']] as const).map(([k, ph]) => (
                                 <input key={k} id={`pilar-${k}`} value={pl[k]} placeholder={ph} title={ph}
                                        onChange={(e) => { setPl((x) => ({ ...x, [k]: e.target.value })); setPilar(null); }}
                                        className="h-7 rounded-md bg-app border border-line px-1.5 text-[11px]" />
@@ -472,6 +476,7 @@ export function PantallaBarra() {
                                 <div>Encía alrededor: {mm(pilar.medidas.altura_encia_mm.min, 1)} a {mm(pilar.medidas.altura_encia_mm.max, 1)} sobre la plataforma · margen a {mm(pilar.medidas.margen_sobre_plataforma_mm.min, 1)}–{mm(pilar.medidas.margen_sobre_plataforma_mm.max, 1)}</div>
                                 <div className={pilar.medidas.angulo_emergencia_max_grados > pilar.medidas.umbral_angulo.grados ? 'text-riesgo' : ''}>
                                     Ángulo de emergencia: hasta {pilar.medidas.angulo_emergencia_max_grados.toFixed(0)}° (mediana {pilar.medidas.angulo_emergencia_mediana_grados.toFixed(0)}°; aviso por encima de {pilar.medidas.umbral_angulo.grados}°)</div>
+                                <div>Perfil {pilar.medidas.perfil}{pilar.medidas.curvatura_emergencia_mm ? ` (${mm(pilar.medidas.curvatura_emergencia_mm)} a media altura)` : ''} · tangente más empinada {pilar.medidas.angulo_tangente_max_grados.toFixed(0)}°</div>
                                 <div>Pared más fina alrededor de la ti-base: {mm(pilar.medidas.pared_minima_medida_mm)} · alto total {mm(pilar.medidas.alto_total_mm, 1)}</div>
                                 <div>{pilar.medidas.volumen_mm3.toFixed(0)} mm³ · {pilar.medidas.cerrada && pilar.medidas.piezas === 1 ? 'cerrado, una pieza' : 'NO cerrado'}</div>
                                 <div className="text-muted text-[11px]">Umbral del ángulo: {pilar.medidas.umbral_angulo.fuente}. Medido por Motor/pilar_personalizado.py.</div>
