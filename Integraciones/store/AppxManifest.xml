@@ -3,10 +3,10 @@
  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
  IgnorableNamespaces="uap rescap">
-  <Identity Name="DentalCoreCAD.Prueba" Publisher="CN=DentalCore CAD Prueba" Version="0.9.0.0" ProcessorArchitecture="x64"/>
+  <Identity Name="DentalCore.DentalCoreCAD" Publisher="CN=8F0EBBF1-0C36-4832-A476-DFE9B016BE65" Version="0.9.0.0" ProcessorArchitecture="x64"/>
   <Properties>
     <DisplayName>DentalCore CAD</DisplayName>
-    <PublisherDisplayName>DentalCore CAD Prueba</PublisherDisplayName>
+    <PublisherDisplayName>DentalCore</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
   <Dependencies>
