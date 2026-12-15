@@ -23,6 +23,7 @@ import { PantallaLlave } from './features/llave/PantallaLlave';
 import { usePantalla } from './features/navegacion/pantallas';
 import { PantallaManual } from './features/manual/PantallaManual';
 import { Buscador } from './features/navegacion/Buscador';
+import { PasateADentalCore } from './features/comunidad/PasateADentalCore';
 
 // `?pantalla=…` elige la pantalla; dentro de la app se cambia con `irA` (features/navegacion), sin recargar.
 const Raiz = () => {
@@ -37,5 +38,6 @@ createRoot(document.getElementById('root')!).render(
         {/* `?pantalla=margen`: el margen con el código de Apex, medido contra el banco (fase 1). */}
         <Raiz />
         <Buscador />
+        <PasateADentalCore />
     </React.StrictMode>,
 );

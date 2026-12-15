@@ -82,6 +82,14 @@ export async function mostrarCarpeta(ruta: string): Promise<void> {
     if (EN_ESCRITORIO) await fetch(`${BASE}/motor/mostrar`, { method: 'POST', body: JSON.stringify({ ruta }) });
 }
 
+/** El sitio de DentalCore en el navegador. En escritorio lo abre Tauri (la ventana no navega a otra página) y la
+ *  dirección está fija allá; ésta es la misma, para el navegador en desarrollo. */
+export const SITIO_DENTALCORE = 'https://dentalcore.app/?utm_source=dentalcore-cad&utm_medium=app&utm_campaign=pasate';
+export async function abrirDentalCore(): Promise<void> {
+    if (EN_ESCRITORIO) await fetch(`${BASE}/motor/dentalcore`, { method: 'POST' });
+    else window.open(SITIO_DENTALCORE, '_blank', 'noopener');
+}
+
 // ══ LO QUE DEVUELVE CADA OPERACIÓN ═════════════════════════════════════════════════════════
 //
 // Estos tipos son un espejo de `Motor/servidor.py`, escritos a mano. Es duplicación y se

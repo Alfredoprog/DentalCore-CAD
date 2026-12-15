@@ -198,14 +198,18 @@ fn decodificar(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn mostrar_carpeta(ruta: &Path) -> std::io::Result<()> {
+/// El sitio de DentalCore, para el aviso «Pasate a DentalCore». Fijo acá: la página pide abrirlo, no dice qué abrir.
+const SITIO_DENTALCORE: &str = "https://dentalcore.app/?utm_source=dentalcore-cad&utm_medium=app&utm_campaign=pasate";
+
+/// Abre con el programa del sistema una carpeta (Finder, Explorador) o una dirección web (el navegador).
+fn abrir_con_el_sistema(destino: impl AsRef<std::ffi::OsStr>) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     let programa = "open";
     #[cfg(target_os = "windows")]
     let programa = "explorer";
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     let programa = "xdg-open";
-    Command::new(programa).arg(ruta).spawn().map(|_| ())
+    Command::new(programa).arg(destino).spawn().map(|_| ())
 }
 
 fn atender(motor: &Arc<Mutex<Motor>>, pedido: Request<Vec<u8>>, responder: UriSchemeResponder) {
@@ -251,11 +255,19 @@ fn atender(motor: &Arc<Mutex<Motor>>, pedido: Request<Vec<u8>>, responder: UriSc
             .and_then(|v| v["ruta"].as_str().map(PathBuf::from));
         // sólo carpetas que el Motor escribió: nada de abrir rutas arbitrarias desde la página
         let v = match destino.filter(|d| d.starts_with(&salida) && d.exists()) {
-            Some(d) => match mostrar_carpeta(&d) {
+            Some(d) => match abrir_con_el_sistema(&d) {
                 Ok(_) => serde_json::json!({ "ok": true, "resultado": {} }),
                 Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }),
             },
             None => serde_json::json!({ "ok": false, "error": "esa carpeta no es de la salida del CAD" }),
+        };
+        return responder.respond(json(StatusCode::OK, v.to_string().into_bytes(), "application/json"));
+    }
+    if ruta == "/motor/dentalcore" && pedido.method() == "POST" {
+        // la ventana de escritorio no abre enlaces a otra página: el sitio va al navegador del sistema
+        let v = match abrir_con_el_sistema(SITIO_DENTALCORE) {
+            Ok(_) => serde_json::json!({ "ok": true, "resultado": {} }),
+            Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }),
         };
         return responder.respond(json(StatusCode::OK, v.to_string().into_bytes(), "application/json"));
     }
