@@ -4226,7 +4226,7 @@ def _encia_puente(estado, a):
         piezas = {int(q["fdi"]): {"V": np.asarray(q["posiciones"], float).reshape(-1, 3),
                                   "F": np.asarray(q["indices"], np.int64).reshape(-1, 3)} for q in a["piezas"]}
         c = a.get("cotas") or {}
-        if float(c.get("eminencia_mm") or 0) > 0 or float(c.get("depresion_mm") or 0) > 0:
+        if float(c.get("eminencia_mm") or 0) > 0 or float(c.get("depresion_mm") or 0) > 0 or c.get("base_convexa"):
             from caso import geometria_arcada
             e = estado.setdefault("encerados", {}).setdefault(nombre, {"piezas": {}, "S": None, "geo": None})
             if e.get("geo") is None and len(piezas) == 1:
@@ -4244,7 +4244,7 @@ def _encia_puente(estado, a):
         c = a["cotas"]
         cotas = ep.CotasEncia(float(c["cubre_mm"]), float(c["separacion_mm"]), str(c.get("fuente", "")),
                               papila_mm=float(c.get("papila_mm") or 0.0), eminencia_mm=float(c.get("eminencia_mm") or 0.0),
-                              depresion_mm=float(c.get("depresion_mm") or 0.0))
+                              depresion_mm=float(c.get("depresion_mm") or 0.0), base_convexa=bool(c.get("base_convexa")))
         r = ep.disenar(V, F, eje / np.linalg.norm(eje), piezas, cotas, paso_mm=float(a.get("paso_mm", 0.2)))
     except KeyError as e:
         return {"aprueba": False, "avisos": [f"faltan datos de la encía (eje y cotas): {e}"]}
@@ -4265,7 +4265,8 @@ def _encia_puente(estado, a):
     return {"aprueba": r["aprueba"], "avisos": r["avisos"], "archivo": f"encia_puente_{nombre}.drc", "stl": archivos,
             "estanca": r["estanca"], "entera_estanca": r["entera_estanca"], "volumen_mm3": r["volumen_mm3"],
             "medido": {**m, "piezas": [{"fdi": f, **x} for f, x in sorted(m["piezas"].items())]},
-            "procedencia": {"modulo": "Motor/encia_puente.py disenar (cápsulas cervicales, troneras, festoneado, reborde + separación)",
+            "procedencia": {"modulo": "Motor/encia_puente.py disenar (cápsulas cervicales o, con base_convexa, barrido por cortes; "
+                                      "troneras, festoneado, reborde + separación)",
                             "fuente": cotas.fuente}}
 
 

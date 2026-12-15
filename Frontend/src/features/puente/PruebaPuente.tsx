@@ -194,6 +194,13 @@ export const PruebaPuente: React.FC = () => {
             const en = re.ok ? re.resultado : null;
             anota({ titulo: '8. Encía rosa sobre un puente apoyado en la encía: el Motor la arma y se niega a aprobarla, con el porqué', ok: !!en && !en.aprueba && en.avisos.some((x) => x.includes('más cerca que la encía')),
                 detalle: en ? `${en.aprueba ? 'el Motor la aprueba' : 'el Motor no la aprueba'} · ${en.medido.pedazos} pedazo(s) · separación mín ${en.medido.separacion?.min_mm.toFixed(2)} mm · eminencias ${en.medido.piezas.map((x) => `${x.fdi}: ${x.eminencia_mm?.toFixed(2)}`).join(', ')} · ${en.avisos.join(' ')}` : (re.ok ? '' : re.error) });
+            // 9. la misma, con la cara de abajo convexa (la casilla de la pantalla del puente): el pedido pasa de punta a punta
+            // y vuelve la medida por corte; el diente sigue más cerca que la encía y el Motor sigue sin aprobarla
+            const rc = await pedir<EnciaPuente>('encia_puente', { malla: pilares[0].arc.malla, eje: Array.from(armado.eje), piezas: armado.piezas,
+                cotas: { cubre_mm: 2, separacion_mm: 0.5, base_convexa: true, fuente: 'arnés del banco, NO clínico (prueba interna)' } });
+            const ec = rc.ok ? rc.resultado : null;
+            anota({ titulo: '9. Con la cara de abajo convexa: vuelve la medida por corte y sigue sin aprobarla', ok: !!ec && !ec.aprueba && !!ec.medido.base?.convexa && ec.avisos.some((x) => x.includes('más cerca que la encía')),
+                detalle: ec ? `${ec.aprueba ? 'la aprueba' : 'no la aprueba'} · concavidad máx ${ec.medido.base?.concavidad_max_mm ?? '—'} mm · por unidad ${JSON.stringify(ec.medido.base?.por_unidad)} · falta ${JSON.stringify(ec.medido.base?.falta_mm)} · ${ec.avisos.join(' ')}` : (rc.ok ? '' : rc.error) });
             setLienzo({ url: archivoDelMotor(pilares[0].arc.archivo), vivo: { posiciones: mas.t.posiciones, indices: mas.t.indices, version: 1 }, oclusal: pilares[0].cor.oclusal ?? undefined });
         } catch (e) {
             anota({ titulo: 'Error', ok: false, detalle: (e as Error).message });

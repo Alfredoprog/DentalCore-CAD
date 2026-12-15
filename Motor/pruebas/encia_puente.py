@@ -204,7 +204,7 @@ ok(r0["medido"]["separacion"]["min_mm"] < 0.03 and r0["medido"]["apoya_mm2"] > 2
    "contraprueba: con separación 0 apoya en el reborde", f"{r0['medido']['separacion']} · {r0['medido']['apoya_mm2']} mm²")
 rs = ep.disenar(V, F, Z, {11: unidad(-8), 13: unidad(8)}, cot)
 ok(not rs["aprueba"] and rs["medido"]["pedazos"] == 2 and not rs["medido"]["troneras"]
-   and any("pedazos" in a for a in rs["avisos"]),
+   and any("no son vecinas" in a for a in rs["avisos"]),
    "contraprueba: el 11 y el 13 no son vecinos: dos pedazos, no aprueba y lo dice", f"{rs['avisos']}")
 rc = ep.disenar(V, F, Z, {11: unidad(-4, 0.3), 21: unidad(4)}, cot)
 ok(not rc["aprueba"] and any("la 11 queda a 0,30" in a for a in rc["avisos"]),
@@ -297,6 +297,14 @@ ok(not o["aprueba"], "sin unidades en el encerado, la operación lo dice", o["av
 # las unidades del puente de la pantalla (sin encerado): las mismas dos, mandadas como posiciones e índices
 uu = {11: unidad(-4), 21: unidad(4)}
 pz = [{"fdi": f, "posiciones": np.asarray(u["V"]).ravel().tolist(), "indices": np.asarray(u["F"]).ravel().tolist()} for f, u in uu.items()]
+# la casilla «cara de abajo convexa» llega al Motor: antes el servidor armaba las cotas sin ella y devolvía la encía de
+# siempre (se vio en el navegador, paso 9 de la prueba del puente)
+oc = op({**est, "mallas": {**est["mallas"], "cresta": (Vh, Fh)}},
+        {"malla": "cresta", "eje": [0, 0, 1], "piezas": pz, "cotas": {"cubre_mm": 2, "separacion_mm": 0.5, "fuente": FU, "base_convexa": True}})
+json.dumps(oc)
+ok((oc["medido"].get("base") or {}).get("convexa") is True and oc["medido"]["base"]["concavidad_max_mm"] <= 0.2,
+   "la operación con base_convexa devuelve la cara de abajo convexa y su medida (se puede mandar como JSON)",
+   f"{oc['medido'].get('base')} · {oc['avisos']}")
 o_enc = op(est, {"malla": "reb", "eje": [0, 0, 1], "cotas": {"cubre_mm": 2, "separacion_mm": 0.5, "fuente": FU}})
 o_pz = op({**est, "encerados": {}}, {"malla": "reb", "eje": [0, 0, 1], "piezas": pz, "cotas": {"cubre_mm": 2, "separacion_mm": 0.5, "fuente": FU}})
 ok(o_pz["aprueba"] and abs(o_pz["volumen_mm3"] - o_enc["volumen_mm3"]) < 1e-6 and o_pz["medido"]["separacion"] == o_enc["medido"]["separacion"],

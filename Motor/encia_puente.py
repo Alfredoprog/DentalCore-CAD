@@ -709,9 +709,13 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
         raise ValueError("no queda encía: las unidades apoyan en el reborde.")
     avisos = []
     if len(pedazos) > 1:
-        avisos.append(f"la encía salió en {len(pedazos)} pedazos ({', '.join(f'{p.volume():.0f}' for p in pedazos)} "
-                      f"mm³): entre unidades que no son vecinas en la arcada no se une. Si es un solo puente, falta "
-                      f"una unidad en el medio.")
+        vols = ', '.join(f'{p.volume():.0f}' for p in pedazos)
+        if len(pares) == len(orden) - 1:     # todas vecinas: la cortó el reborde, no un hueco entre unidades
+            avisos.append(f"la encía salió en {len(pedazos)} pedazos ({vols} mm³) aunque las unidades son vecinas: el "
+                          f"reborde más la separación la corta (las unidades apoyan en él o casi).")
+        else:
+            avisos.append(f"la encía salió en {len(pedazos)} pedazos ({vols} mm³): entre unidades que no son vecinas en "
+                          f"la arcada no se une. Si es un solo puente, falta una unidad en el medio.")
     Ve, Fe = _malla(encia)
     me = trimesh.Trimesh(Ve, Fe, process=False)
     # con la encía ya sin los dientes, la unión los dejaría tocándose cara contra cara y salen dos cáscaras: se une la llena
