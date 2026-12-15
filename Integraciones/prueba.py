@@ -45,7 +45,7 @@ def generar(carpeta, tipo):
 
 async def probar(carpeta, tipo):
     generar(carpeta, tipo)
-    env = dict(DENTALCORE_CASO=str(carpeta), DENTALCORE_DOCUMENTO="caso.json")
+    env = dict(DENTALCORE_CASO=str(carpeta), DENTALCORE_DOCUMENTO="caso.json", DENTALCORE_SIN_VENTANA="1")
     if "DENTALCORE_SOLIDOS" in os.environ:
         env["DENTALCORE_SOLIDOS"] = os.environ["DENTALCORE_SOLIDOS"]
     servidor = StdioServerParameters(command=sys.executable, args=[str(BASE/"mcp/dentalcore.py")], env=env)

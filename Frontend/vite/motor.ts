@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -140,6 +141,36 @@ function rechazar(res: ServerResponse) {
     res.end(JSON.stringify({ ok: false, error: 'pedido de otra página: el Motor sólo atiende a la pantalla del CAD' }));
 }
 
+
+// ══ EL PUENTE DEL CHAT ══════════════════════════════════════════════════════════════════════
+//
+// El conector del asistente (`Integraciones/mcp/`) le habla al MISMO Motor que la pantalla, así lo que se pide en el
+// chat aparece en la ventana. Lo encuentra en `puente.json`, en la carpeta de datos de la app (la misma que usa la app
+// de escritorio, que escribe el suyo): la dirección y una clave al azar que cambia en cada arranque. Sólo el usuario
+// puede leer ese archivo; sin la clave, el Motor no atiende. Y un pedido con `Origin` es de una página, no del
+// conector: se rechaza aunque traiga la clave.
+export function carpetaDeDatos(): string {
+    const id = 'app.dentalcore.cad';
+    if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', id);
+    if (process.platform === 'win32') return path.join(process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), id);
+    return path.join(process.env.XDG_DATA_HOME ?? path.join(os.homedir(), '.local', 'share'), id);
+}
+
+function escribirPuente(base: string, clave: string): string {
+    const carpeta = carpetaDeDatos();
+    fs.mkdirSync(carpeta, { recursive: true });
+    const archivo = path.join(carpeta, 'puente.json');
+    fs.writeFileSync(archivo, JSON.stringify({ base, clave, origen: 'desarrollo', pid: process.pid }), { mode: 0o600 });
+    fs.chmodSync(archivo, 0o600);
+    return archivo;
+}
+
+function claveValida(req: IncomingMessage, clave: string): boolean {
+    const dada = Buffer.from(String(req.headers.authorization ?? '').replace(/^Bearer /, ''));
+    const esperada = Buffer.from(clave);
+    return !req.headers.origin && dada.length === esperada.length && crypto.timingSafeEqual(dada, esperada);
+}
+
 export function motor(raiz: string): Plugin {
     const puente = new Puente(raiz);
     return {
@@ -196,6 +227,44 @@ export function motor(raiz: string): Plugin {
                 req.pipe(destino);
                 destino.on('finish', () => res.end(JSON.stringify({ ok: true, resultado: { carpeta } })));
                 destino.on('error', (e) => res.end(JSON.stringify({ ok: false, error: e.message })));
+            });
+
+            // El chat: `POST /motor/chat` con la clave de `puente.json`. Pasa al Motor igual que un pedido de la pantalla,
+            // y la pantalla se entera (op, argumentos y respuesta) para mostrarlo.
+            const clave = crypto.randomBytes(32).toString('hex');
+            let archivoPuente: string | null = null;
+            server.httpServer?.once('listening', () => {
+                const dir = server.httpServer?.address();
+                const puerto = typeof dir === 'object' && dir ? dir.port : 5281;
+                archivoPuente = escribirPuente(`http://localhost:${puerto}`, clave);
+            });
+            server.httpServer?.on('close', () => {
+                // sólo se borra si sigue siendo el nuestro: la app de escritorio pudo haber escrito el suyo después
+                try {
+                    if (archivoPuente && JSON.parse(fs.readFileSync(archivoPuente, 'utf8')).clave === clave) fs.rmSync(archivoPuente);
+                } catch { /* ya no está */ }
+            });
+            server.middlewares.use('/motor/chat', (req, res) => {
+                res.setHeader('Content-Type', 'application/json');
+                if (req.method !== 'POST' || !claveValida(req, clave)) {
+                    res.statusCode = 403;
+                    res.end(JSON.stringify({ ok: false, error: 'el puente del chat pide la clave de puente.json' }));
+                    return;
+                }
+                const trozos: Buffer[] = [];
+                req.on('data', (c: Buffer) => trozos.push(c));
+                req.on('end', async () => {
+                    let pedido: { op?: string; args?: Record<string, unknown> };
+                    try { pedido = JSON.parse(Buffer.concat(trozos).toString() || '{}'); } catch (e) {
+                        res.end(JSON.stringify({ ok: false, error: `pedido ilegible: ${(e as Error).message}` }));
+                        return;
+                    }
+                    const { op, args = {} } = pedido;
+                    let r: unknown;
+                    try { r = await puente.pedir(String(op), args); } catch (e) { r = { ok: false, error: (e as Error).message }; }
+                    server.ws.send({ type: 'custom', event: 'dentalcore:chat', data: { op, args, respuesta: r } });
+                    res.end(JSON.stringify(r));
+                });
             });
 
             server.middlewares.use('/motor', (req, res) => {

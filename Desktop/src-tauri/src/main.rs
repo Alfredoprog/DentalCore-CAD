@@ -24,7 +24,10 @@ use std::thread;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{Manager, UriSchemeResponder};
 
-type Pendientes = Arc<Mutex<HashMap<u64, UriSchemeResponder>>>;
+/// Quien espera la respuesta de un pedido: la pantalla (protocolo `motor://`) o el puente del chat. Recibe la línea
+/// JSON que contestó el Motor.
+type Respondedor = Box<dyn FnOnce(Vec<u8>) + Send>;
+type Pendientes = Arc<Mutex<HashMap<u64, Respondedor>>>;
 
 /// El registro de la app (`<datos de la app>/registro.txt`): cada pedido al Motor y cómo terminó. Es lo que se pide
 /// cuando alguien reporta un error en un equipo que no es el nuestro. Sin datos del caso: la ruta y el resultado.
@@ -60,9 +63,17 @@ fn json(estado: StatusCode, cuerpo: Vec<u8>, tipo: &str) -> Response<Vec<u8>> {
         .unwrap()
 }
 
+fn linea_negativa(texto: &str) -> Vec<u8> {
+    serde_json::json!({ "ok": false, "error": texto }).to_string().into_bytes()
+}
+
 fn negativa(texto: &str) -> Response<Vec<u8>> {
-    let v = serde_json::json!({ "ok": false, "error": texto });
-    json(StatusCode::OK, v.to_string().into_bytes(), "application/json")
+    json(StatusCode::OK, linea_negativa(texto), "application/json")
+}
+
+/// La pantalla espera la respuesta como una respuesta del protocolo `motor://`.
+fn a_la_pantalla(responder: UriSchemeResponder) -> Respondedor {
+    Box::new(move |linea| responder.respond(json(StatusCode::OK, linea, "application/json")))
 }
 
 impl Motor {
@@ -118,14 +129,14 @@ impl Motor {
                     if let Some(r) = id.and_then(|id| pendientes.lock().unwrap().remove(&id)) {
                         let ok = linea.contains("\"ok\": true") || linea.contains("\"ok\":true");
                         registrar(&format!("motor ← pedido {} {}", id.unwrap_or(0), if ok { "ok" } else { "negativa" }));
-                        r.respond(json(StatusCode::OK, linea.into_bytes(), "application/json"));
+                        r(linea.into_bytes());
                     }
                 }
                 // stdout cerrado: el Motor murió. Lo que esperaba respuesta se entera de por qué.
                 let causa = format!("el Motor terminó.\n{}", errores.lock().unwrap().join("\n"));
                 registrar(&causa);
                 for (_, r) in pendientes.lock().unwrap().drain() {
-                    r.respond(negativa(&causa));
+                    r(linea_negativa(&causa));
                 }
             });
             self.hijo = Some((hijo, stdin));
@@ -133,10 +144,10 @@ impl Motor {
         Ok(&mut self.hijo.as_mut().unwrap().1)
     }
 
-    fn pedir(&mut self, cuerpo: &[u8], responder: UriSchemeResponder) {
+    fn pedir(&mut self, cuerpo: &[u8], responder: Respondedor) {
         let pedido: serde_json::Value = match serde_json::from_slice(cuerpo) {
             Ok(v) => v,
-            Err(e) => return responder.respond(negativa(&format!("pedido ilegible: {e}"))),
+            Err(e) => return responder(linea_negativa(&format!("pedido ilegible: {e}"))),
         };
         self.n += 1;
         let id = self.n;
@@ -150,7 +161,7 @@ impl Motor {
             // el proceso estaba muerto: se descarta y el próximo pedido levanta uno nuevo
             self.hijo = None;
             if let Some(r) = self.pendientes.lock().unwrap().remove(&id) {
-                r.respond(negativa(&format!("sin Motor: {e}")));
+                r(linea_negativa(&format!("sin Motor: {e}")));
             }
         }
     }
@@ -234,6 +245,144 @@ fn mostrar_descarga(archivo: &Path) -> std::io::Result<()> {
     return abrir_con_el_sistema(archivo.parent().unwrap_or(archivo));
 }
 
+// ══ EL PUENTE DEL CHAT ══════════════════════════════════════════════════════════════════════
+//
+// El conector del asistente (`Integraciones/mcp/`) le habla al MISMO Motor que la ventana, así lo que se pide en el chat
+// aparece en pantalla. Escucha sólo en 127.0.0.1, en un puerto que elige el sistema, y deja la dirección y una clave al
+// azar en `<datos de la app>/puente.json`, que sólo puede leer el usuario. Sin la clave no atiende, y un pedido con
+// `Origin` es de una página web, no del conector: se rechaza. Cada pedido llega a la pantalla como el evento
+// `dentalcore-chat` (`Frontend/src/features/chat/chat.ts`). Lo mismo hace `Frontend/vite/motor.ts` en desarrollo.
+
+static PUENTE: OnceLock<(PathBuf, String)> = OnceLock::new();
+
+/// 256 bits al azar del sistema. En Windows no hay /dev/urandom y la biblioteca estándar no expone el generador del
+/// sistema: ahí sale de las claves de `RandomState`, que el sistema siembra al azar en cada proceso (128 bits).
+fn clave_al_azar() -> String {
+    let mut b = [0u8; 32];
+    if std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).is_err() {
+        use std::hash::{BuildHasher, Hasher};
+        for (i, trozo) in b.chunks_mut(8).enumerate() {
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_usize(i);
+            trozo.copy_from_slice(&h.finish().to_le_bytes());
+        }
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn escribir_puente(carpeta: &Path, base: &str, clave: &str) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(carpeta)?;
+    let archivo = carpeta.join("puente.json");
+    let mut opciones = std::fs::OpenOptions::new();
+    opciones.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        opciones.mode(0o600);
+        if archivo.exists() {
+            std::fs::set_permissions(&archivo, std::fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    let datos = serde_json::json!({ "base": base, "clave": clave, "origen": "escritorio", "pid": std::process::id() });
+    opciones.open(&archivo)?.write_all(datos.to_string().as_bytes())?;
+    Ok(archivo)
+}
+
+/// Al cerrar: se borra sólo si sigue siendo el nuestro (otra ventana o el servidor de desarrollo pudo escribir el suyo).
+fn borrar_puente() {
+    if let Some((archivo, clave)) = PUENTE.get() {
+        let nuestro = std::fs::read_to_string(archivo).map(|t| t.contains(clave.as_str())).unwrap_or(false);
+        if nuestro {
+            let _ = std::fs::remove_file(archivo);
+        }
+    }
+}
+
+/// Comparación en tiempo constante: no deja adivinar la clave de a un carácter por lo que tarda en contestar.
+fn misma_clave(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+fn responder_http(s: &mut std::net::TcpStream, estado: &str, cuerpo: &[u8]) {
+    let cabecera = format!(
+        "HTTP/1.1 {estado}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        cuerpo.len()
+    );
+    let _ = s.write_all(cabecera.as_bytes()).and_then(|_| s.write_all(cuerpo)).and_then(|_| s.flush());
+}
+
+fn atender_chat(mut s: std::net::TcpStream, motor: Arc<Mutex<Motor>>, app: tauri::AppHandle, clave: &str) {
+    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+    let Ok(copia) = s.try_clone() else { return };
+    let mut lector = BufReader::new(copia);
+    let mut primera = String::new();
+    if lector.read_line(&mut primera).is_err() {
+        return;
+    }
+    let (mut largo, mut autorizacion, mut de_una_pagina) = (0usize, String::new(), false);
+    loop {
+        let mut l = String::new();
+        if lector.read_line(&mut l).unwrap_or(0) == 0 {
+            break;
+        }
+        let l = l.trim_end();
+        if l.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = l.split_once(':') {
+            match k.trim().to_ascii_lowercase().as_str() {
+                "content-length" => largo = v.trim().parse().unwrap_or(0),
+                "authorization" => autorizacion = v.trim().trim_start_matches("Bearer ").to_string(),
+                "origin" => de_una_pagina = true,
+                _ => {}
+            }
+        }
+    }
+    if !primera.starts_with("POST /motor/chat ") || de_una_pagina || !misma_clave(&autorizacion, clave) {
+        registrar("puente del chat: pedido rechazado (sin clave, de una página o ruta desconocida)");
+        return responder_http(&mut s, "403 Forbidden", &linea_negativa("el puente del chat pide la clave de puente.json"));
+    }
+    if largo > 16 * 1024 * 1024 {
+        return responder_http(&mut s, "413 Payload Too Large", &linea_negativa("pedido demasiado grande"));
+    }
+    let mut cuerpo = vec![0u8; largo];
+    if lector.read_exact(&mut cuerpo).is_err() {
+        return responder_http(&mut s, "400 Bad Request", &linea_negativa("pedido incompleto"));
+    }
+
+    // sin tiempo límite para la respuesta: voxelizar una corona son minutos
+    let (tx, rx) = std::sync::mpsc::channel();
+    motor.lock().unwrap().pedir(&cuerpo, Box::new(move |linea| {
+        let _ = tx.send(linea);
+    }));
+    let linea = rx.recv().unwrap_or_else(|_| linea_negativa("el Motor no contestó"));
+
+    let pedido: serde_json::Value = serde_json::from_slice(&cuerpo).unwrap_or_default();
+    let respuesta: serde_json::Value = serde_json::from_slice(&linea).unwrap_or_default();
+    let detalle = serde_json::json!({ "op": pedido["op"], "args": pedido["args"], "respuesta": respuesta });
+    if let Some(ventana) = app.get_webview_window("principal") {
+        let _ = ventana.eval(&format!("window.dispatchEvent(new CustomEvent('dentalcore-chat', {{ detail: {detalle} }}))"));
+    }
+    responder_http(&mut s, "200 OK", &linea);
+}
+
+fn abrir_puente(motor: Arc<Mutex<Motor>>, app: tauri::AppHandle, carpeta: &Path) -> std::io::Result<()> {
+    let escucha = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://127.0.0.1:{}", escucha.local_addr()?.port());
+    let clave = clave_al_azar();
+    let archivo = escribir_puente(carpeta, &base, &clave)?;
+    let _ = PUENTE.set((archivo, clave.clone()));
+    registrar(&format!("puente del chat en {base}"));
+    let clave = Arc::new(clave);
+    thread::spawn(move || {
+        for s in escucha.incoming().flatten() {
+            let (motor, app, clave) = (motor.clone(), app.clone(), clave.clone());
+            thread::spawn(move || atender_chat(s, motor, app, &clave));
+        }
+    });
+    Ok(())
+}
+
 fn atender(motor: &Arc<Mutex<Motor>>, pedido: Request<Vec<u8>>, responder: UriSchemeResponder) {
     if pedido.method() == "OPTIONS" {
         return responder.respond(json(StatusCode::NO_CONTENT, Vec::new(), "text/plain"));
@@ -287,7 +436,7 @@ fn atender(motor: &Arc<Mutex<Motor>>, pedido: Request<Vec<u8>>, responder: UriSc
     }
     if ruta == "/motor" && pedido.method() == "POST" {
         let cuerpo = pedido.body().clone();
-        return m.pedir(&cuerpo, responder);
+        return m.pedir(&cuerpo, a_la_pantalla(responder));
     }
     responder.respond(json(StatusCode::NOT_FOUND, b"ruta desconocida".to_vec(), "text/plain"));
 }
@@ -388,7 +537,7 @@ fn main() {
                 })
                 .build()?;
 
-            *motor.lock().unwrap() = Some(Arc::new(Mutex::new(Motor {
+            let el_motor = Arc::new(Mutex::new(Motor {
                 programa,
                 argumentos,
                 carpeta,
@@ -398,13 +547,24 @@ fn main() {
                 n: 0,
                 pendientes: Arc::new(Mutex::new(HashMap::new())),
                 stderr: Arc::new(Mutex::new(Vec::new())),
-            })));
+            }));
+            *motor.lock().unwrap() = Some(el_motor.clone());
+            // sin el puente la ventana anda igual: el chat no la encuentra y usa su propio Motor
+            match app.path().app_data_dir() {
+                Ok(datos) => {
+                    if let Err(e) = abrir_puente(el_motor, app.handle().clone(), &datos) {
+                        registrar(&format!("sin puente del chat: {e}"));
+                    }
+                }
+                Err(e) => registrar(&format!("sin puente del chat: {e}")),
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("no se pudo armar la ventana")
         .run(move |_app, evento| {
             if let tauri::RunEvent::Exit = evento {
+                borrar_puente();
                 if let Some(m) = para_cierre.lock().unwrap().as_ref() {
                     m.lock().unwrap().cerrar();
                 }

@@ -1,5 +1,10 @@
-"""Servidor local de DentalCore CAD por stdio."""
+"""Servidor local de DentalCore CAD por stdio.
+
+Si hay una ventana del CAD abierta, cada pedido va a SU Motor (`ventana.py`): el asistente ve lo que el odontólogo
+abrió en la pantalla, y lo que diseña aparece en la ventana («Lo que pidió el asistente»). Sin ventana, el conector
+arranca su propio Motor, como antes."""
 import asyncio
+import contextvars
 import json
 import os
 import sys
@@ -8,8 +13,9 @@ import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-import httpx
 from mcp.server.fastmcp import FastMCP
+
+import ventana
 
 EMPAQUETADO = getattr(sys, "frozen", False)
 RAIZ = Path(sys._MEIPASS) if EMPAQUETADO else Path(__file__).resolve().parents[2]
@@ -17,7 +23,6 @@ if EMPAQUETADO:
     os.environ["DENTALCORE_CASO"] = str(RAIZ / "demo")
     os.environ["DENTALCORE_DOCUMENTO"] = "caso.json"
     os.environ["DENTALCORE_SOLIDOS"] = str(RAIZ / ("dentalcore-solidos.exe" if os.name == "nt" else "dentalcore-solidos"))
-    os.environ.pop("DENTALCORE_PUERTO_CAD", None)
 CASO = Path(os.environ["DENTALCORE_CASO"]).expanduser().resolve(strict=True)
 if not CASO.is_dir():
     raise ValueError("DENTALCORE_CASO debe ser una carpeta")
@@ -85,9 +90,48 @@ async def consultar(*args, **kwargs):
         return await motor(*args, **kwargs)
 
 
+def _estado():
+    return app.get_context().request_context.lifespan_context
+
+
+# La prueba de conexión usa el caso sintético que trae el conector: va a su propio Motor y no le carga nada a la
+# ventana, que puede tener abierto el trabajo del odontólogo.
+SOLO_PROPIO = contextvars.ContextVar("solo_propio", default=False)
+
+
+async def _en_ventana(op, args):
+    """La respuesta del Motor de la ventana abierta, o None si no hay ventana."""
+    estado = _estado()
+    puente = None if SOLO_PROPIO.get() else ventana.leer_puente()
+    if puente is None:
+        estado["ventana"] = None
+        return None
+    try:
+        respuesta = await asyncio.to_thread(ventana.pedir, op, args)
+        if estado.get("ventana") != puente[0]:
+            # los archivos que escribe ese Motor quedan en SU carpeta de salida
+            cap = await asyncio.to_thread(ventana.pedir, "capacidades", {})
+            estado.update(ventana=puente[0], salida_ventana=cap["resultado"]["salida"])
+        return respuesta
+    except ventana.SinVentana:
+        estado["ventana"] = None
+        return None
+
+
+def salida_actual() -> Path:
+    """Dónde escribió el Motor que contestó el último pedido."""
+    estado = _estado()
+    return Path(estado["salida_ventana"] if estado.get("ventana") else estado["salida"])
+
+
 async def motor(op, **args):
     global contador
-    estado = app.get_context().request_context.lifespan_context
+    respuesta = await _en_ventana(op, args)
+    if respuesta is not None:
+        if not respuesta.get("ok"):
+            raise ValueError(respuesta.get("error"))
+        return respuesta["resultado"]
+    estado = _estado()
     if estado["proceso"] is None:
         estado["proceso"] = await iniciar(estado["salida"])
     proceso = estado["proceso"]
@@ -115,26 +159,9 @@ async def motor(op, **args):
 
 
 @app.tool()
-async def consultar_sesion_web() -> dict:
-    """Consulta las mallas y márgenes en memoria del CAD web local, sin modificarlo.
-    El Motor del chat trabaja por separado sobre el documento guardado."""
-    if not os.getenv("DENTALCORE_PUERTO_CAD"):
-        raise ValueError("Configurá DENTALCORE_PUERTO_CAD con el puerto del CAD web local.")
-    puerto = int(os.environ["DENTALCORE_PUERTO_CAD"])
-    async with httpx.AsyncClient(trust_env=False, timeout=15) as cliente:
-        r = await cliente.post(f"http://localhost:{puerto}/motor",
-                               json={"op": "capacidades", "args": {}})
-        r.raise_for_status()
-        respuesta = r.json()
-    if not respuesta["ok"]:
-        raise ValueError(respuesta["error"])
-    datos = respuesta["resultado"]
-    return {k: datos[k] for k in ("mallas_en_memoria", "margenes_en_memoria")}
-
-
-@app.tool()
 async def capacidades() -> dict:
-    """Lista las operaciones del Motor y las mallas de esta sesión."""
+    """Lista las operaciones del Motor y lo que tiene cargado. Con la ventana del CAD abierta, son las mallas y los
+    márgenes que abrió el odontólogo en la pantalla."""
     return await consultar("capacidades")
 
 
@@ -154,7 +181,7 @@ async def abrir_malla(ruta: str) -> dict:
     if archivo.suffix.lower() not in {".stl", ".ply"}:
         raise ValueError("Se requiere STL o PLY")
     datos = await consultar("abrir_malla", ruta=str(archivo))
-    return {**datos, "ruta_stl": str(Path(app.get_context().request_context.lifespan_context["salida"]) / datos["stl"])}
+    return {**datos, "ruta_stl": str(salida_actual() / datos["stl"])}
 
 
 def verificar_documento(ruta, carpeta):
@@ -201,7 +228,7 @@ if EMPAQUETADO:
                 return {"seleccion": "Cancelada"}
             ruta = Path(seleccion).resolve(strict=True)
             verificar_documento(ruta, ruta.parent)
-            estado = app.get_context().request_context.lifespan_context
+            estado = _estado()
             anterior = estado["proceso"]
             if anterior is not None and anterior.returncode is None:
                 anterior.kill()
@@ -256,7 +283,7 @@ def propuesta(datos, avisos, etapa):
                  "aprueba_motor": datos["aprueba"],
                  "avisos": avisos + datos.get("avisos", [])}
     if datos.get("stl") and datos["aprueba"]:
-        archivo = Path(app.get_context().request_context.lifespan_context["salida"]) / datos["stl"]
+        archivo = salida_actual() / datos["stl"]
         if not archivo.is_file():
             raise RuntimeError("Falta el STL anunciado por el Motor")
         copia = archivo.with_name(f"{contador}_{archivo.name}")
@@ -314,12 +341,14 @@ async def _construir(fdi, tipo, eje, espaciador_mm, espacio_margen_mm, rampa_mm,
     exe = Path(os.getenv("DENTALCORE_SOLIDOS", RAIZ / "Integraciones/solidos/target/release" / ("dentalcore-solidos.exe" if os.name == "nt" else "dentalcore-solidos")))
     if not exe.is_file():
         raise ValueError("Compilá Integraciones/solidos antes de construir.")
+    if demo:
+        SOLO_PROPIO.set(True)
     async with turno:
         if demo and EMPAQUETADO and CASO != (RAIZ / "demo").resolve():
             raise ValueError("Reiniciá la demostración.")
         nombre, caso, avisos = await preparar(fdi)
         margen = next(p["margen"] for p in caso["piezas"] if int(p["fdi"]) == fdi)
-        base = Path(app.get_context().request_context.lifespan_context["salida"])
+        base = salida_actual()
         arcada = base / caso["mallas"][margen["malla"]]["stl"]
         if pieza_stl:
             pieza = (CASO / pieza_stl).resolve(strict=True)

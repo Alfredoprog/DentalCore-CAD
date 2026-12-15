@@ -1,7 +1,9 @@
 # DentalCore CAD desde el chat
 
-Prototipo para revisión con casos de prueba sin datos personales. Cada sesión abre
-su propio proceso del Motor. No guarda cambios en el documento original. Los nombres y resultados llegan al cliente del chat.
+Prototipo para revisión con casos de prueba sin datos personales. Con la ventana de DentalCore CAD abierta,
+el conector trabaja sobre el mismo Motor que la ventana y lo que pide el chat aparece en pantalla (ver «Con la
+ventana abierta»). Sin ventana, cada sesión abre su propio proceso del Motor. No guarda cambios en el documento
+original. Los nombres y resultados llegan al cliente del chat.
 
 ## Conexión de escritorio
 
@@ -23,7 +25,8 @@ Los archivos de cada compilación corresponden a la arquitectura del Mac que los
   «Ejecutá elegir_caso» y seleccionarlo en el cuadro de diálogo del Mac.
   Solo usar una carpeta dedicada con datos de prueba. Cambiar de documento
   reinicia el Motor del conector y descarta su estado anterior. Reiniciar el
-  conector vuelve a la demostración. No se cambia la ventana del CAD.
+  conector vuelve a la demostración. probar_conexion usa siempre el Motor propio del conector: no le carga nada
+  a la ventana.
 
 La carpeta seleccionada queda accesible para las herramientas durante la
 sesión. El procesamiento geométrico es local. El asistente puede enviar
@@ -128,14 +131,23 @@ auditoría incluso si el Motor aprueba. No se calcula ajuste oclusal, compensaci
 de fresa ni validación de material. Usar solo para pruebas técnicas.
 proponer_corona y preparar_carilla siguen produciendo referencias intermedias.
 
-## Consultar la sesión web
+## Con la ventana abierta
 
-Agregar DENTALCORE_PUERTO_CAD al entorno del cliente con el puerto local del CAD web
-(por defecto 5281). consultar_sesion_web consulta las mallas y los márgenes del
-Motor compartido por el servidor web. No identifica la pestaña ni la pieza
-seleccionada. Guardar el documento antes de construir. El chat trabaja con su
-propio Motor y no inserta objetos en la escena. La aplicación de escritorio
-usa un protocolo interno y necesita un canal explícito para consultar su estado.
+La app de escritorio (y `npm run dev` en desarrollo) deja en la carpeta de datos de la app un `puente.json` con
+una dirección de 127.0.0.1 y una clave al azar que cambia en cada arranque; sólo el usuario puede leerlo. El
+conector lo lee (`mcp/ventana.py`) y manda cada pedido al Motor de la ventana:
+
+- el asistente ve lo que el odontólogo abrió en la pantalla (`capacidades`: mallas y márgenes cargados);
+- lo que diseña aparece en la ventana, en «Lo que pidió el asistente» (`?pantalla=chat`): cada pedido con los
+  avisos del Motor tal cual, y el último resultado en 3D. La ventana se pasa sola a esa pantalla cuando llega
+  algo para mirar; una consulta no le cambia la pantalla a quien está trabajando.
+
+Sin la clave el puente no atiende, y un pedido con `Origin` (de una página web) se rechaza aunque la traiga. Si la
+ventana se cierra a mitad de la sesión, el conector vuelve a su propio Motor, que no tiene lo que estaba cargado
+en la ventana. `DENTALCORE_SIN_VENTANA=1` ignora la ventana (lo usan las pruebas y la demostración aislada).
+
+Carpetas de datos: macOS `~/Library/Application Support/app.dentalcore.cad`, Windows
+`%APPDATA%\app.dentalcore.cad`, Linux `~/.local/share/app.dentalcore.cad`.
 
 ## Prueba reproducible
 
@@ -155,7 +167,7 @@ lectura. No utiliza datos de pacientes, biblioteca ni registro preoperatorio.
 Con los requisitos de la prueba instalados, registrar en el cliente MCP local
 el intérprete de ese entorno como comando y las rutas absolutas de
 Integraciones/demo.py y el argumento corona (o carilla) como argumentos.
-Se crea un caso sintético por proceso, sin conexión a la sesión web.
+Se crea un caso sintético por proceso, sin conexión a la ventana.
 La demostración usa la pieza 11 y pieza.stl. Las medidas del ensayo están en
 prueba.py y solo corresponden a esta geometría.
 

@@ -15,7 +15,7 @@ def main():
     generar(carpeta, tipo)
     os.environ.update(DENTALCORE_DEMO=tipo, DENTALCORE_CASO=str(carpeta), DENTALCORE_DOCUMENTO="caso.json",
                       DENTALCORE_PYTHON=sys.executable)
-    os.environ.pop("DENTALCORE_PUERTO_CAD", None)
+    os.environ["DENTALCORE_SIN_VENTANA"] = "1"  # aislada: no le carga nada a una ventana abierta
     os.execv(sys.executable, [sys.executable, str(BASE / "mcp/dentalcore.py")])
 
 

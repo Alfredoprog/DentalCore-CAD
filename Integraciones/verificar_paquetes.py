@@ -31,7 +31,7 @@ async def verificar(destino, recursos):
                     assert exe.read_bytes() == z.read(ruta)
         exe.chmod(0o755)
         config = StdioServerParameters(command=str(exe), args=[],
-                                      env={"DENTALCORE_RECURSOS": str(recursos.resolve())})
+                                      env={"DENTALCORE_RECURSOS": str(recursos.resolve()), "DENTALCORE_SIN_VENTANA": "1"})
         async with stdio_client(config) as canales, ClientSession(*canales) as cliente:
             await cliente.initialize()
             herramientas = {h.name for h in (await cliente.list_tools()).tools}

@@ -24,12 +24,14 @@ import { usePantalla } from './features/navegacion/pantallas';
 import { PantallaManual } from './features/manual/PantallaManual';
 import { Buscador } from './features/navegacion/Buscador';
 import { PasateADentalCore } from './features/comunidad/PasateADentalCore';
+// importarla arranca la escucha del chat (features/chat/chat.ts) aunque la pantalla no esté abierta
+import { PantallaChat } from './features/chat/PantallaChat';
 
 // `?pantalla=…` elige la pantalla; dentro de la app se cambia con `irA` (features/navegacion), sin recargar.
 const Raiz = () => {
     const p = usePantalla();
     return p === 'biblioteca' ? <PantallaBibliotecaApex /> : p === 'margen' ? <PantallaMargenApex />
-        : p === 'prueba-solido' ? <PruebaSolido /> : p === 'prueba-puente' ? <PruebaPuente /> : p === 'prueba-carilla' ? <PruebaCarilla /> : p === 'plan' ? <PantallaPlan /> : p === 'ferula' ? <PantallaFerula /> : p === 'barra' ? <PantallaBarra /> : p === 'disco' ? <PantallaDisco /> : p === 'encerado' ? <PantallaEncerado /> : p === 'protesis' ? <PantallaProtesis /> : p === 'esqueletico' ? <PantallaEsqueletico /> : p === 'cubeta' ? <PantallaCubeta /> : p === 'llave' ? <PantallaLlave /> : p === 'manual' ? <PantallaManual /> : <PantallaCAD />;
+        : p === 'prueba-solido' ? <PruebaSolido /> : p === 'prueba-puente' ? <PruebaPuente /> : p === 'prueba-carilla' ? <PruebaCarilla /> : p === 'plan' ? <PantallaPlan /> : p === 'ferula' ? <PantallaFerula /> : p === 'barra' ? <PantallaBarra /> : p === 'disco' ? <PantallaDisco /> : p === 'encerado' ? <PantallaEncerado /> : p === 'protesis' ? <PantallaProtesis /> : p === 'esqueletico' ? <PantallaEsqueletico /> : p === 'cubeta' ? <PantallaCubeta /> : p === 'llave' ? <PantallaLlave /> : p === 'manual' ? <PantallaManual /> : p === 'chat' ? <PantallaChat /> : <PantallaCAD />;
 };
 
 createRoot(document.getElementById('root')!).render(
