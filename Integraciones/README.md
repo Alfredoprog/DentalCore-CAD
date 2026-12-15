@@ -105,6 +105,23 @@ un puente seguro o un servicio remoto autenticado, pendiente de implementación.
 Los STL temporales quedan en la carpeta indicada por capacidades. Copiar los
 que se quieran conservar y eliminar la carpeta de esa sesión al terminar.
 
+## Todo el CAD: `ayuda` y `operar`
+
+Además de las herramientas de arriba, el chat tiene las 57 operaciones del Motor (márgenes, coronas, puentes,
+férulas, barras, prótesis total, esqueléticos, cubetas, llaves, modelos, articulador, envío) con dos herramientas:
+
+- `ayuda` (operación): qué hace, qué argumentos lee —obligatorios y opcionales, con lo que vale si falta— y su
+  documentación. Sale del código del Motor y de `docs/general-protocolo.md`, no de una copia escrita en el conector:
+  una operación nueva del Motor queda disponible en el chat sin tocar nada acá.
+- `operar` (operación, argumentos): la ejecuta y devuelve lo que contesta el Motor, avisos incluidos. Las rutas de
+  archivo tienen que estar en la carpeta del caso o en la salida del CAD (con `../` o absolutas afuera, se niega).
+  Las listas largas de números (puntos, vértices) llegan resumidas; `completo=true` las devuelve enteras. Con la
+  ventana abierta, lo que se puede mirar (una malla, una pieza, un margen) aparece en la pantalla.
+
+Las instrucciones que el conector le da al asistente al conectarse dicen las reglas: los avisos se muestran tal
+cual, ninguna cota clínica se inventa (si falta la `fuente`, se le pregunta al odontólogo) y el resultado es una
+propuesta para revisar, no una autorización para fabricar.
+
 ## Construir un sólido desde el chat
 
 Con Rust y Cargo instalados, desde la raíz del repositorio ejecutar
@@ -139,7 +156,8 @@ conector lo lee (`mcp/ventana.py`) y manda cada pedido al Motor de la ventana:
 
 - el asistente ve lo que el odontólogo abrió en la pantalla (`capacidades`: mallas y márgenes cargados);
 - lo que diseña aparece en la ventana, en «Lo que pidió el asistente» (`?pantalla=chat`): cada pedido con los
-  avisos del Motor tal cual, y el último resultado en 3D. La ventana se pasa sola a esa pantalla cuando llega
+  avisos del Motor tal cual, y el último resultado en 3D (la malla, la pieza sobre su escaneo, o el margen con sus
+  anclajes). La ventana se pasa sola a esa pantalla cuando llega
   algo para mirar; una consulta no le cambia la pantalla a quien está trabajando.
 
 Sin la clave el puente no atiende, y un pedido con `Origin` (de una página web) se rechaza aunque la traiga. Si la

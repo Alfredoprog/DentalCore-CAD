@@ -7,6 +7,7 @@ import asyncio
 import contextvars
 import json
 import os
+import re
 import sys
 import tempfile
 import shutil
@@ -80,7 +81,25 @@ async def sesion(app):
                 await proceso.wait()
 
 
-app = FastMCP("DentalCore CAD", lifespan=sesion)
+INSTRUCCIONES = """DentalCore CAD: el CAD odontológico de escritorio (coronas, carillas, puentes, férulas, barras sobre
+implantes, prótesis total, esqueléticos, cubetas, llaves, modelos con troqueles, articulador y envío al laboratorio).
+
+Cómo trabajar:
+1. `capacidades` dice qué operaciones hay y qué está cargado. Con la ventana del CAD abierta, son las mallas y los
+   márgenes que abrió el odontólogo en la pantalla, y lo que hagas aparece en su ventana.
+2. Antes de usar una operación que no conocés, `ayuda` con su nombre: qué hace, qué argumentos lee y su documentación.
+3. `operar` la ejecuta. Las mallas se nombran como las cargó `abrir_malla` (el nombre del archivo sin extensión).
+
+Reglas que no se negocian:
+- Los avisos (`avisos`) del CAD se le muestran al odontólogo tal cual, sin resumirlos ni suavizarlos, y `aprueba: false`
+  se dice claramente.
+- Ninguna cota clínica (espesor mínimo, espaciador, holgura, fresa) se inventa ni se completa con un valor típico:
+  el CAD exige `fuente` y la tiene que dar el odontólogo o el laboratorio. Si falta, preguntásela.
+- Lo que sale es una propuesta para revisar en la pantalla; no autoriza fabricar.
+- Sólo se leen archivos de la carpeta del caso (DENTALCORE_CASO o la elegida con `elegir_caso`) y de la salida del CAD.
+"""
+
+app = FastMCP("DentalCore CAD", instructions=INSTRUCCIONES, lifespan=sesion)
 turno = asyncio.Lock()
 contador = 0
 
@@ -124,7 +143,7 @@ def salida_actual() -> Path:
     return Path(estado["salida_ventana"] if estado.get("ventana") else estado["salida"])
 
 
-async def motor(op, **args):
+async def motor(op, /, **args):  # `op` sólo posicional: `ayuda` manda un argumento que se llama op
     global contador
     respuesta = await _en_ventana(op, args)
     if respuesta is not None:
@@ -156,6 +175,81 @@ async def motor(op, **args):
     if not respuesta["ok"]:
         raise ValueError(respuesta["error"])
     return respuesta["resultado"]
+
+
+# ══ TODO EL CAD: `ayuda` + `operar` ═══════════════════════════════════════════════════════════
+#
+# Una herramienta por operación serían 57 que mantener a mano y que se desactualizan solas. El Motor dice cómo se usa
+# cada una (`ayuda`, del código y de docs/general-protocolo.md) y `operar` la ejecuta: una operación nueva del Motor
+# queda disponible en el chat sin tocar este archivo.
+
+# los argumentos que el Motor abre como archivo o carpeta (Motor/servidor.py); además, cualquier ruta absoluta
+CLAVES_RUTA = {"ruta", "carpeta", "carpetas", "destino", "preforma"}
+
+
+def _parece_ruta(v: str) -> bool:
+    return v.startswith(("/", "~")) or bool(re.match(r"^[A-Za-z]:[\\/]", v))
+
+
+def _raices() -> list[Path]:
+    estado = _estado()
+    return [CASO, Path(estado["salida"]).resolve()] + (
+        [Path(estado["salida_ventana"]).resolve()] if estado.get("ventana") else [])
+
+
+def _validar_rutas(x, raices, clave=None):
+    """Cada ruta del pedido, absoluta y adentro de la carpeta del caso o de la salida del CAD; si no, se niega."""
+    if isinstance(x, dict):
+        return {k: _validar_rutas(v, raices, k) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_validar_rutas(v, raices, clave) for v in x]
+    if isinstance(x, str) and (clave in CLAVES_RUTA or _parece_ruta(x)):
+        p = Path(x).expanduser()
+        p = (p if p.is_absolute() else CASO / p).resolve()
+        if not any(p == r or p.is_relative_to(r) for r in raices):
+            raise ValueError(f"«{x}» está fuera de la carpeta del caso ({CASO}) y de la salida del CAD")
+        return str(p)
+    return x
+
+
+def _es_numerica(x) -> bool:
+    return isinstance(x, (int, float)) or (isinstance(x, list) and all(_es_numerica(v) for v in x))
+
+
+def _para_el_chat(x, salida: Path, clave=None):
+    """El resultado tal cual, salvo las listas largas de números (puntos, vértices), que se resumen: el Motor las
+    tiene en memoria y llenarían la conversación. `completo` las devuelve enteras. A cada `stl` se le agrega su ruta."""
+    if isinstance(x, dict):
+        out = {k: _para_el_chat(v, salida, k) for k, v in x.items()}
+        if isinstance(x.get("stl"), str):
+            out["stl_ruta"] = str(salida / x["stl"])
+        return out
+    if isinstance(x, list):
+        if len(x) > 24 and _es_numerica(x):
+            return {"lista_numerica_recortada": len(x), "primeros": x[:3],
+                    "nota": "el Motor la tiene en memoria; operar con completo=true la devuelve entera"}
+        return [_para_el_chat(v, salida, clave) for v in x]
+    return x
+
+
+@app.tool()
+async def ayuda(operacion: str) -> dict:
+    """Cómo se usa una operación del CAD: qué hace, qué argumentos lee (obligatorios y opcionales, con lo que vale
+    si falta) y su documentación. Consultala antes de `operar` con una operación que no usaste."""
+    return await consultar("ayuda", op=operacion)
+
+
+@app.tool()
+async def operar(operacion: str, argumentos: dict | None = None, completo: bool = False) -> dict:
+    """Ejecuta cualquier operación del CAD (la lista sale de `capacidades`; cómo se usa, de `ayuda`). Devuelve lo que
+    contesta el CAD: `aprueba`, `avisos` (mostrarlos tal cual), lo medido y la procedencia. Con la ventana del CAD
+    abierta, el resultado aparece en la pantalla del odontólogo. Las rutas de archivos tienen que estar en la carpeta
+    del caso. Las listas largas de números vienen resumidas salvo con `completo`."""
+    async with turno:
+        await motor("capacidades")  # ubica la ventana (y su carpeta de salida) antes de validar rutas
+        args = _validar_rutas(argumentos or {}, _raices())
+        resultado = await motor(operacion, **args)
+        return resultado if completo else _para_el_chat(resultado, salida_actual())
 
 
 @app.tool()

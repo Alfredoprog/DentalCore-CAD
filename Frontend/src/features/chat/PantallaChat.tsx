@@ -5,28 +5,15 @@
  * diseña él aparece acá. A la izquierda, cada pedido con lo que contestó el Motor —los avisos tal cual, sin
  * reescribirlos—; a la derecha, el último resultado con algo para mirar, o el que se elija de la lista.
  *
- * Lo que se dibuja sale de los nombres que usa el Motor: el escaneo de la malla del pedido es `<malla>.drc` (lo
- * escribe `abrir_malla`), el antagonista igual, y el resultado es su `archivo`.
+ * Qué se dibuja de cada pedido lo decide `vista` (`chat.ts`), la misma regla que abre esta pantalla.
  */
 import { useEffect, useState } from 'react';
 import { VolverAlDiseno } from '../navegacion/pantallas';
 import { archivoDelMotor, pedir } from '../../motor';
 import { LienzoCAD } from '../diseno/LienzoCAD';
-import { usePedidosChat, type PedidoChat } from './chat';
+import { usePedidosChat, vista } from './chat';
 
 const texto = (x: unknown) => (typeof x === 'string' ? x : JSON.stringify(x));
-const nombre = (x: unknown) => (typeof x === 'string' && x ? x : null);
-
-function vista(p: PedidoChat) {
-    const archivo = nombre(p.resultado?.archivo);
-    if (!archivo) return null;
-    const malla = nombre(p.args.malla);
-    // la malla misma (abrirla, sanearla, editarla): se mira sola, no encima de sí misma
-    if (p.op === 'abrir_malla' || !malla || archivo.startsWith(`${malla}.`)) return { url: archivo, pieza: null, antagonista: null };
-    const ant = nombre(p.args.antagonista);
-    return { url: `${malla}.drc`, pieza: archivo, antagonista: ant ? `${ant}.drc` : null };
-}
-
 export function PantallaChat() {
     const pedidos = usePedidosChat();
     const [elegido, setElegido] = useState<number | null>(null);
@@ -90,7 +77,8 @@ export function PantallaChat() {
             <div className="flex-1 relative">
                 {v
                     ? <LienzoCAD url={archivoDelMotor(v.url)} pieza={v.pieza && archivoDelMotor(v.pieza)}
-                                 antagonista={v.antagonista && archivoDelMotor(v.antagonista)} onClic={null} />
+                                 antagonista={v.antagonista && archivoDelMotor(v.antagonista)}
+                                 margen={v.margen} anclajes={v.anclajes} onClic={null} />
                     : <div className="h-full grid place-items-center text-muted">Lo que diseñe el asistente se va a ver acá.</div>}
             </div>
         </div>

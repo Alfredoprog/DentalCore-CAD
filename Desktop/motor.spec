@@ -17,6 +17,8 @@ propios = [m for m in propios if m != 'servidor' and 'modal' not in m]  # las de
 
 # Las fuentes también van como datos: `caso.procedencia` guarda el sha256 del archivo de cada módulo.
 datos = [(os.path.join(MOTOR, m + '.py'), '.') for m in propios + ['servidor']]
+# la tabla de operaciones, para la operación `ayuda` (lo que lee el conector del chat)
+datos.append((os.path.join(RAIZ, 'docs', 'general-protocolo.md'), '.'))
 binarios = []
 ocultos = list(propios)
 for paquete in ('trimesh', 'skimage', 'potpourri3d', 'DracoPy', 'fast_simplification', 'rtree', 'manifold3d'):

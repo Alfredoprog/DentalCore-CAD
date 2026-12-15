@@ -131,6 +131,80 @@ def _capacidades(estado, a):
     }
 
 
+@operacion("ayuda", "cómo se usa una operación: qué hace, qué argumentos lee y su fila en docs/general-protocolo.md")
+def _ayuda(estado, a):
+    """Para quien le habla al Motor sin la pantalla (el conector del chat): la explicación sale del código y de la
+    documentación, no de una copia escrita aparte que se desactualiza.
+
+    Los argumentos son los que la operación LEE de `a` —`a["x"]` es obligatorio; `a.get("x", d)` o `"x" in a`,
+    opcional con lo que vale si falta—, incluidos los que lee una función de este archivo a la que le pasa `a`. Es lo
+    que el código pide, no lo que tiene sentido clínico mandar: eso lo dicen `explicacion` y `protocolo`."""
+    import inspect
+    op = a["op"]
+    if op not in OPERACIONES:
+        raise ValueError(f"«{op}» no es una operación de este Motor")
+    f, resumen = OPERACIONES[op]
+    return {"op": op, "resumen": resumen, "argumentos": _argumentos_de(f.__name__),
+            "explicacion": inspect.getdoc(f), "protocolo": _fila_protocolo(op)}
+
+
+def _fuente_propia() -> str:
+    # congelado (PyInstaller), servidor.py va como dato al lado (Desktop/motor.spec)
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "servidor.py"), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _argumentos_de(nombre: str, param: str = "a", vistos: set | None = None) -> list[dict]:
+    import ast
+    arbol = ast.parse(_fuente_propia())
+    funciones = {n.name: n for n in arbol.body if isinstance(n, ast.FunctionDef)}
+    vistos = vistos if vistos is not None else set()
+    if nombre in vistos or nombre not in funciones:
+        return []
+    vistos.add(nombre)
+    args: dict[str, dict] = {}
+
+    def anotar(k, obligatorio, por_defecto=None):
+        previo = args.get(k)
+        # leído con [] en algún lado y con .get en otro: manda el .get (si falta no revienta)
+        if previo is None or (previo["obligatorio"] and not obligatorio):
+            args[k] = {"nombre": k, "obligatorio": obligatorio, **({} if obligatorio else {"si_falta": por_defecto})}
+
+    for n in ast.walk(funciones[nombre]):
+        if (isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name) and n.value.id == param
+                and isinstance(n.slice, ast.Constant) and isinstance(n.slice.value, str)):
+            anotar(n.slice.value, True)
+        elif (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get"
+              and isinstance(n.func.value, ast.Name) and n.func.value.id == param
+              and n.args and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str)):
+            anotar(n.args[0].value, False, ast.unparse(n.args[1]) if len(n.args) > 1 else "None")
+        elif (isinstance(n, ast.Compare) and isinstance(n.left, ast.Constant) and isinstance(n.left.value, str)
+              and len(n.comparators) == 1 and isinstance(n.comparators[0], ast.Name) and n.comparators[0].id == param):
+            anotar(n.left.value, False, "None")
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in funciones:
+            # `a` pasado a otra función de este archivo: lo que lea ella también lo pide la operación
+            g = funciones[n.func.id]
+            for i, x in enumerate(n.args):
+                if isinstance(x, ast.Name) and x.id == param and i < len(g.args.args):
+                    for d in _argumentos_de(g.name, g.args.args[i].arg, vistos):
+                        anotar(d["nombre"], d["obligatorio"], d.get("si_falta"))
+    return sorted(args.values(), key=lambda d: (not d["obligatorio"], d["nombre"]))
+
+
+def _fila_protocolo(op: str) -> str | None:
+    aqui = os.path.dirname(os.path.abspath(__file__))
+    for ruta in (os.path.join(aqui, "general-protocolo.md"), os.path.join(aqui, "..", "docs", "general-protocolo.md")):
+        if os.path.exists(ruta):
+            with open(ruta, encoding="utf-8") as fh:
+                for linea in fh:
+                    # la primera celda puede nombrar varias: «| `ferula_propuesta` · `ferula` | …»
+                    celdas = linea.split("|")
+                    if len(celdas) > 3 and f"`{op}`" in [c.strip() for c in celdas[1].split("·")]:
+                        return "|".join(celdas[2:-1]).strip()
+            return None
+    return None
+
+
 @operacion("catalogar", "qué es cada archivo de una carpeta — piezas_caso.catalogar")
 def _catalogar(estado, a):
     from dataclasses import asdict
