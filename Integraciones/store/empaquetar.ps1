@@ -17,7 +17,7 @@ foreach ($icono in 'StoreLogo','Square150x150Logo','Square44x44Logo') {
     Copy-Item "Desktop/src-tauri/icons/$icono.png" "$contenido/Assets/"
 }
 [xml]$xml = Get-Content "$PSScriptRoot/AppxManifest.xml" -Raw -Encoding utf8
-$nombre = "DentalCore-CAD-PRUEBA-x64"
+$nombre = "DentalCore-CAD-Store-x64"
 if ($env:STORE_NAME -or $env:STORE_PUBLISHER -or $env:STORE_DISPLAY) {
     if (!$env:STORE_NAME -or !$env:STORE_PUBLISHER -or !$env:STORE_DISPLAY) { throw "Identidad incompleta" }
     $xml.Package.Identity.Name = $env:STORE_NAME
