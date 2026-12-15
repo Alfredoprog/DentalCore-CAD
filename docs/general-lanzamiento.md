@@ -16,6 +16,7 @@ colaborativamente por la comunidad dental y tecnológica mundial.*
 | Hoja de ruta pública con criterio de prioridad (seguridad clínica → votos → esfuerzo) | `ROADMAP.md` |
 | Plantillas de *issue* (error, funcionalidad, fuente clínica) y de *pull request* | `.github/` |
 | Botón «Reportar / sugerir» en la cabecera del CAD: tipo, rol, texto, contexto técnico; nunca manda el nombre del caso ni la malla | `Frontend/src/features/comunidad/ReportarCAD.tsx` |
+| Instrucciones para agentes: `AI_CONTEXT.md` es público (regla del Motor, orden de decisión, pruebas); lo interno va en `AI_CONTEXT.interno.md`, que no sale. El `CLAUDE.md` local importa los dos; el público sale de `_subir-github/publico-cad/` | `AI_CONTEXT.md` |
 | Espejo para GitHub sin nombres de otros programas: 33 archivos reescritos en neutro (comentarios y docs), sin firmas ni cadenas de binarios ajenos | `_subir-github/subir.sh cad`, `excluir-cad.txt` |
 
 `./subir.sh cad "mensaje" --probar` da hoy: **193 archivos, sin nombres de terceros**.
@@ -34,7 +35,6 @@ colaborativamente por la comunidad dental y tecnológica mundial.*
 | Qué | Por qué | Cómo |
 |---|---|---|
 | **Biblioteca de coronas libre por defecto** | `Frontend/public/coronas/` es desde el 12/12 la **biblioteca modelada**: 32 piezas y 9 formas, construcción propia (jaula subdividida en Blender) con la forma, los contornos y las medidas de LXT. Es derivada de LXT, y LXT es uso libre «dicho, sin documento»: hasta tener el permiso por escrito no se publica (sigue en `excluir-cad.txt`) y el repo público no tiene biblioteca | Falta el permiso escrito del colega para redistribuirla bajo licencia libre (borrador en `Desktop/SAAS/AUTORIZACION_LXT.md`). Con eso se saca la línea de `excluir-cad.txt` y sale con el código. Sin permiso, el camino es la de 32 dientes de Apex (GPL-3.0, en `Geometria/`), generada por código y no anatómica |
-| **Instrucciones para agentes** | `AI_CONTEXT.md` tiene reglas internas (repos de otros, Modal): no sale | Un `AI_CONTEXT.md` público con la regla del Motor y el orden de decisión, sin lo interno |
 | **App de escritorio** | El público objetivo no instala Python, Node y Rust | Ver abajo |
 
 ## App de escritorio
