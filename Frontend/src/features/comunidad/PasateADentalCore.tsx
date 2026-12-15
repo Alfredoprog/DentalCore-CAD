@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { abrirDentalCore } from '../../motor';
 import { usePantalla } from '../navegacion/pantallas';
 
 /**
@@ -9,6 +8,9 @@ import { usePantalla } from '../navegacion/pantallas';
  * izquierda (arriba de las medidas de abajo); en las otras pantallas la columna de la izquierda es de controles y va a
  * la derecha.
  */
+// La marca `utm_*` dice en las estadísticas del sitio cuántos llegaron desde el CAD. En la app de escritorio el enlace lo
+// abre el navegador del sistema (`Desktop/src-tauri/src/main.rs`, `on_new_window`).
+const SITIO = 'https://dentalcore.app/?utm_source=dentalcore-cad&utm_medium=app&utm_campaign=pasate';
 const CLAVE = 'dentalcore-pasate-oculto-hasta';
 const SEMANA_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -45,11 +47,11 @@ export const PasateADentalCore: React.FC = () => {
             <p className="relative mt-1 text-[12.5px] leading-snug text-white/80">
                 Pasate a DentalCore: la ficha clínica, las imágenes y la agenda de tu consultorio en un solo lugar.
             </p>
-            <button onClick={() => void abrirDentalCore()}
-                    className="relative mt-3 flex items-center gap-1.5 pl-3.5 pr-3 h-[32px] rounded-full bg-white text-[#0d3d9e] text-[12.5px] font-extrabold hover:bg-sky-50">
+            <a href={SITIO} target="_blank" rel="noreferrer"
+               className="relative mt-3 inline-flex items-center gap-1.5 pl-3.5 pr-3 h-[32px] rounded-full bg-white text-[#0d3d9e] text-[12.5px] font-extrabold hover:bg-sky-50">
                 Conocer DentalCore
                 <span className="material-symbols-outlined text-[16px]">open_in_new</span>
-            </button>
+            </a>
         </aside>
     );
 };

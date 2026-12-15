@@ -11,6 +11,8 @@
     "windows": [
       {
         "label": "principal",
+        "create": false,
+        "dragDropEnabled": false,
         "title": "DentalCore CAD",
         "width": 1440,
         "height": 900,

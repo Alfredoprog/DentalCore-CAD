@@ -198,9 +198,6 @@ fn decodificar(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// El sitio de DentalCore, para el aviso «Pasate a DentalCore». Fijo acá: la página pide abrirlo, no dice qué abrir.
-const SITIO_DENTALCORE: &str = "https://dentalcore.app/?utm_source=dentalcore-cad&utm_medium=app&utm_campaign=pasate";
-
 /// Abre con el programa del sistema una carpeta (Finder, Explorador) o una dirección web (el navegador).
 fn abrir_con_el_sistema(destino: impl AsRef<std::ffi::OsStr>) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
@@ -210,6 +207,31 @@ fn abrir_con_el_sistema(destino: impl AsRef<std::ffi::OsStr>) -> std::io::Result
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     let programa = "xdg-open";
     Command::new(programa).arg(destino).spawn().map(|_| ())
+}
+
+/// Un enlace a otro sitio (o un correo). La ventana sólo muestra el CAD: lo demás va al navegador o al programa de
+/// correo del sistema. Lo propio es `tauri://localhost` y `http://tauri.localhost` (la app), `localhost:5281` (`tauri
+/// dev`) y `motor://` / `http://motor.localhost` (el Motor).
+fn es_externo(url: &tauri::Url) -> bool {
+    match url.scheme() {
+        "mailto" => true,
+        "http" | "https" => !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "tauri.localhost" | "motor.localhost")),
+        _ => false,
+    }
+}
+
+/// Después de una descarga: el archivo marcado en el Finder o el Explorador, como hace un navegador.
+fn mostrar_descarga(archivo: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    return Command::new("open").arg("-R").arg(archivo).spawn().map(|_| ());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        // `/select,` y la ruta van juntos y con comillas propias: con las de Rust, el Explorador no la encuentra
+        return Command::new("explorer").raw_arg(format!("/select,\"{}\"", archivo.display())).spawn().map(|_| ());
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    return abrir_con_el_sistema(archivo.parent().unwrap_or(archivo));
 }
 
 fn atender(motor: &Arc<Mutex<Motor>>, pedido: Request<Vec<u8>>, responder: UriSchemeResponder) {
@@ -260,14 +282,6 @@ fn atender(motor: &Arc<Mutex<Motor>>, pedido: Request<Vec<u8>>, responder: UriSc
                 Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }),
             },
             None => serde_json::json!({ "ok": false, "error": "esa carpeta no es de la salida del CAD" }),
-        };
-        return responder.respond(json(StatusCode::OK, v.to_string().into_bytes(), "application/json"));
-    }
-    if ruta == "/motor/dentalcore" && pedido.method() == "POST" {
-        // la ventana de escritorio no abre enlaces a otra página: el sitio va al navegador del sistema
-        let v = match abrir_con_el_sistema(SITIO_DENTALCORE) {
-            Ok(_) => serde_json::json!({ "ok": true, "resultado": {} }),
-            Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }),
         };
         return responder.respond(json(StatusCode::OK, v.to_string().into_bytes(), "application/json"));
     }
@@ -324,6 +338,56 @@ fn main() {
                     vec![("DENTALCORE_BIBLIOTECA".to_string(), biblioteca.to_string_lossy().into_owned())],
                 )
             };
+            // La ventana, desde su configuración, con lo que la configuración no puede decir. Sin esto, en Mac toda
+            // descarga se cancela (wry sin manejador de descargas: los «Descargar STL» no hacían nada) y un enlace a
+            // otra página o un `target="_blank"` no abre nada.
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "principal")
+                .cloned()
+                .ok_or("falta la ventana «principal» en tauri.conf.json")?;
+            let descargas: Arc<Mutex<HashMap<String, PathBuf>>> = Arc::default();
+            tauri::WebviewWindowBuilder::from_config(app, &config)?
+                .on_navigation(|url| {
+                    if es_externo(url) {
+                        if let Err(e) = abrir_con_el_sistema(url.as_str()) {
+                            registrar(&format!("no se pudo abrir {url}: {e}"));
+                        }
+                        return false;
+                    }
+                    true
+                })
+                .on_new_window(|url, _| {
+                    if es_externo(&url) {
+                        if let Err(e) = abrir_con_el_sistema(url.as_str()) {
+                            registrar(&format!("no se pudo abrir {url}: {e}"));
+                        }
+                    }
+                    tauri::webview::NewWindowResponse::Deny
+                })
+                .on_download(move |_, evento| {
+                    // a la carpeta de descargas del sistema (sin pisar: «x (1).stl»), y al terminar, marcado en el Finder.
+                    // En Mac el aviso de «terminó» no trae la ruta: se guarda la del pedido.
+                    match evento {
+                        tauri::webview::DownloadEvent::Requested { url, destination } => {
+                            descargas.lock().unwrap().insert(url.to_string(), destination.clone());
+                        }
+                        tauri::webview::DownloadEvent::Finished { url, path, success } => {
+                            let destino = path.or_else(|| descargas.lock().unwrap().remove(url.as_str()));
+                            registrar(&format!("descarga {url}: {}", if success { "ok" } else { "falló" }));
+                            if let (true, Some(p)) = (success, destino) {
+                                let _ = mostrar_descarga(&p);
+                            }
+                        }
+                        _ => {}
+                    }
+                    true
+                })
+                .build()?;
+
             *motor.lock().unwrap() = Some(Arc::new(Mutex::new(Motor {
                 programa,
                 argumentos,
