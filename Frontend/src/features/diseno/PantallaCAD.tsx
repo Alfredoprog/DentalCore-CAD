@@ -788,7 +788,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const [notaFabricante, setNotaFabricante] = useState<string | null>(null);
     const [enciaPuente, setEnciaPuente] = useState({ usar: false, separacion_mm: 0, fuente: '' });
     // la encía rosa del puente (`encia_puente`): las cotas las pone quien diseña, con su fuente; sin valores por defecto
-    const [enciaRosa, setEnciaRosa] = useState({ cubre_mm: '', separacion_mm: '', papila_mm: '', fuente: '' });
+    const [enciaRosa, setEnciaRosa] = useState({ cubre_mm: '', separacion_mm: '', papila_mm: '', fuente: '', convexa: false });
     const [enciaRosaHecha, setEnciaRosaHecha] = useState<EnciaPuente | null>(null);
     const [errorEnciaRosa, setErrorEnciaRosa] = useState<string | null>(null);
     const [armandoEnciaRosa, setArmandoEnciaRosa] = useState(false);
@@ -1361,6 +1361,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
         const n = (x: string) => Number(x.replace(',', '.'));
         const cotas: Record<string, unknown> = { cubre_mm: n(enciaRosa.cubre_mm), separacion_mm: n(enciaRosa.separacion_mm), fuente: enciaRosa.fuente };
         if (enciaRosa.papila_mm.trim()) cotas.papila_mm = n(enciaRosa.papila_mm);
+        if (enciaRosa.convexa) cotas.base_convexa = true;
         setErrorEnciaRosa(null); setEnciaRosaHecha(null); setArmandoEnciaRosa(true);
         const r = await pedir<EnciaPuente>('encia_puente', { malla: arcada, eje: Array.from(a.eje), piezas: a.piezas, cotas });
         setArmandoEnciaRosa(false);
@@ -3207,6 +3208,10 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                                    className="w-20 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
                                         </label>
                                     ))}
+                                    <label className="flex items-center gap-1.5" title="Toca sólo la cresta y sube hacia vestibular y lingual, para que pase el hilo dental (superficie interna convexa, sin concavidades)">
+                                        <input id="encia-rosa-convexa" type="checkbox" checked={enciaRosa.convexa} onChange={(e) => setEnciaRosa((x) => ({ ...x, convexa: e.target.checked }))} />
+                                        <span>Cara de abajo convexa (higiénica)</span>
+                                    </label>
                                     <input id="encia-rosa-fuente" value={enciaRosa.fuente} onChange={(e) => setEnciaRosa((x) => ({ ...x, fuente: e.target.value }))}
                                            placeholder="Fuente de las cotas (protocolo, literatura)"
                                            className="w-full h-7 rounded-md bg-surface border border-line px-1.5" />
@@ -3221,6 +3226,9 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                             </div>
                                             {enciaRosaHecha.medido?.separacion && (
                                                 <div className="text-[11px] text-muted">separación al reborde: mínima {enciaRosaHecha.medido.separacion.min_mm.toFixed(2)} mm, mediana {enciaRosaHecha.medido.separacion.mediana_mm.toFixed(2)} mm · {enciaRosaHecha.medido.pedazos} pedazo(s)</div>
+                                            )}
+                                            {enciaRosaHecha.medido?.base?.concavidad_max_mm != null && (
+                                                <div className="text-[11px] text-muted">cara de abajo: se hunde hasta {enciaRosaHecha.medido.base.concavidad_max_mm.toFixed(2)} mm en un corte vestíbulo-lingual</div>
                                             )}
                                             {enciaRosaHecha.avisos.map((x, i) => <div key={i} className="text-[11px] text-riesgo break-words">{x}</div>)}
                                             {enciaRosaHecha.archivo && (

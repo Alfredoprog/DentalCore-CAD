@@ -100,5 +100,32 @@ ok(e["estanca"] and e["medido"]["pedazos"] == 1 and sep is not None and sep["min
    "la encía del puente sobre el reborde real: una pieza cerrada, a 1 mm del reborde",
    f"separación mín {sep['min_mm'] if sep else None} mm · {e['volumen_mm3']} mm³")
 
+# la cara de abajo convexa sobre el reborde real (el marco de cada diente, del montaje): toca la cresta a la separación
+# y no se hunde en ningún corte vestíbulo-lingual; contra la misma encía copiando el reborde
+ec = ep.disenar(V, F, eje, {f_: {"V": q["V"], "F": q["F"], "marco": q["marco"]} for f_, q in r["piezas"].items()},
+                ep.CotasEncia(3.0, 1.0, FU, base_convexa=True))
+bc, sc = ec["medido"]["base"], ec["medido"]["separacion"]
+ok(ec["estanca"] and ec["medido"]["pedazos"] == 1 and sc is not None and sc["min_mm"] >= 0.9,
+   "convexa sobre el reborde real: una pieza cerrada, a 1 mm del reborde", f"sep {sc} · láminas {ec['medido']['laminas_mm3']}")
+Rm = ep.ferula.marco(np.asarray(eje, float) / np.linalg.norm(eje))
+import trimesh  # noqa: E402
+cc = {f_: ep.concavidad(e["vertices"], e["caras"], np.asarray(eje, float) / np.linalg.norm(eje), Rm, (np.asarray(q["V"]) @ Rm.T)[:, :2],
+                        np.asarray(q["marco"], float)[:, 1], trimesh.Trimesh(V, F, process=False), 3.0) for f_, q in r["piezas"].items()}
+ok(max(x for x in cc.values() if x is not None) > 0.5, "contraprueba: copiando el reborde real, la cara de abajo es cóncava",
+   f"máx {max(x for x in cc.values() if x is not None):.2f} mm")
+pu = bc["por_unidad"]
+# medido 15/12: en 10 de 12 dientes baja a un cuarto o menos; el 11 (0,28 de 0,93) y el 21 (0,57 de 1,13), junto a la
+# línea media, donde el reborde sube por encima del cuello (docs/general-deuda.md)
+ok(all(pu[f_] is not None and cc[f_] is not None and pu[f_] < cc[f_] for f_ in pu)
+   and np.median([pu[f_] for f_ in pu]) <= np.median([cc[f_] for f_ in pu]) / 4,
+   "convexa: debajo de cada diente la concavidad es menor que la copiada, y la mediana baja a menos de un cuarto",
+   str({f_: (pu[f_], None if cc[f_] is None else round(cc[f_], 2)) for f_ in pu}))
+# donde el reborde escaneado sube por encima del cuello de los dientes (falta_tras_levantar: el 11-21, el 15-14), ninguna
+# cara convexa respeta la separación sin pasar por arriba del diente: el recorte deja hasta 0,6 y el Motor lo dice
+quedan = [f_ for f_, x in pu.items() if x is not None and x > 0.2]
+ok(not quedan or (not ec["aprueba"] and any("se hunde" in a for a in ec["avisos"]) and bc["falta_tras_levantar"]),
+   "donde queda más de 0,2 el Motor no la aprueba, lo avisa y dice dónde no alcanzó a levantar",
+   f"{quedan} · {bc['falta_tras_levantar']} · {ec['avisos']}")
+
 print("TODO OK" if FALLAS == 0 else f"{FALLAS} FALLAS")
 sys.exit(1 if FALLAS else 0)

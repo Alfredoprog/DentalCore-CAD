@@ -679,11 +679,14 @@ def _prisma(mf, borde_local, T):
     return mf.Manifold.extrude(mf.CrossSection([P]), 400.0).translate([0.0, 0.0, -200.0]).transform(T)
 
 
-def _bajo_el_tejido(escaneo, R, borde_local, alto_mm, paso_mm, redondo=False):
+def _bajo_el_tejido(escaneo, R, borde_local, alto_mm, paso_mm, redondo=False, relleno_mm=None):
     """El sólido debajo del tejido de adentro de `borde_local` más `alto_mm`, columna por columna (rayos a lo largo del
     eje, cada `paso_mm`): una grilla de alturas cerrada por los costados y por abajo, en el mundo. None si no hay tejido.
     `redondo`: `alto_mm` medido en cualquier dirección y no sólo a lo largo del eje (la grilla dilatada por una bola: en
-    una cara inclinada, `alto_mm` en vertical queda más cerca que eso del tejido)."""
+    una cara inclinada, `alto_mm` en vertical queda más cerca que eso del tejido). Una columna cuyo rayo no pega en el
+    escaneo (un agujero o más allá de su borde) toma lo más alto del escaneo entero; con `relleno_mm`, lo más alto de las
+    columnas que sí pegaron en el anillo más cercano (hasta esa distancia), y sólo si no hay ninguna, lo más alto del todo (en la encía del puente un
+    agujero chico del escaneo debajo de un diente subía el tejido 4 mm ahí: lo más alto de toda la arcada)."""
     B = np.asarray(borde_local, float)[:, :2]
     orilla = 2 * paso_mm + (alto_mm if redondo else 0.0)   # redondo: el tejido de al lado también acerca
     lo, hi = B.min(0) - orilla, B.max(0) + orilla
@@ -693,6 +696,27 @@ def _bajo_el_tejido(escaneo, R, borde_local, alto_mm, paso_mm, redondo=False):
     z = lo_mas_alto(escaneo.vertices, escaneo.faces, R, np.c_[X.ravel(), Y.ravel()], escaneo)
     if not np.isfinite(z).any():
         return None
+    if relleno_mm:
+        # por anillos: cada hueco toma lo más alto del anillo más cercano que tenga columnas con escaneo (no lo más alto a
+        # `relleno_mm`, que en una pared empinada sube de más)
+        zg, k = z.reshape(X.shape), int(np.ceil(relleno_mm / paso_mm))
+        base = np.where(np.isfinite(zg), zg, -np.inf)
+        for anillo in range(1, k + 1):
+            hueco = ~np.isfinite(zg)
+            if not hueco.any():
+                break
+            cerca = np.full_like(base, -np.inf)
+            for i in range(-anillo, anillo + 1):
+                for j in range(-anillo, anillo + 1):
+                    if max(abs(i), abs(j)) != anillo:
+                        continue
+                    corr = np.full_like(base, -np.inf)
+                    corr[max(i, 0):base.shape[0] + min(i, 0), max(j, 0):base.shape[1] + min(j, 0)] = \
+                        base[max(-i, 0):base.shape[0] - max(i, 0), max(-j, 0):base.shape[1] - max(j, 0)]
+                    cerca = np.maximum(cerca, corr)
+            llena = hueco & np.isfinite(cerca)
+            zg[llena] = cerca[llena]
+        z = zg.ravel()
     z[~np.isfinite(z)] = z[np.isfinite(z)].max()
     Z = z.reshape(X.shape) + alto_mm
     if redondo and alto_mm > 0:

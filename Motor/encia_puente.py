@@ -36,8 +36,19 @@ su fuente: dependen de la línea de la sonrisa, del material y de cómo se va a 
    línea de la tronera, con el mismo perfil 4t(1−t): nada en la línea de la encía ni en el reborde. Va después de las
    eminencias y antes del festoneado.
 
-Lo que NO hace: la cara de abajo convexa para el hilo dental (copia el reborde a la
-separación) ni la línea de transición escondida bajo el labio. Ver docs/general-deuda.md.
+8. La **cara de abajo convexa** (con `base_convexa`): en vez de bajar la franja de cada unidad hasta debajo del reborde
+   (y recortarla a la separación, que deja la cara de abajo cóncava copiando el reborde), la cápsula es la de la franja
+   y la CRESTA del reborde debajo de la unidad subida la separación: la cara de abajo toca sólo en la cresta y sube
+   hacia vestibular y lingual, como un póntico ovoide o de silla modificada, y el hilo pasa. Es lo que pide la guía
+   de diseño protésico contra la periimplantitis: superficie interna lisa, pulida y convexa, sin concavidades, en
+   contacto leve con el tejido (CDEWorld, curso 23201 «Prosthetic Design to Reduce the Risk of Peri-Implantitis»,
+   que retoma el 1.er Consenso Global de guías clínicas, grupo 4, Clin Oral Implants Res 2026). La guía no da una
+   curvatura: no hay cota nueva, la forma sale de la cresta y de la franja. Se mide cuánto se aparta la cara de abajo
+   de su envolvente convexa (`base.concavidad_max_mm`). La cresta, por tramos de 1 mm a lo largo de la arcada (el mesial
+   del marco de cada unidad): el punto más alto del reborde en cada tramo.
+
+Lo que NO hace: la línea de transición escondida bajo el labio (depende de la línea de la sonrisa del paciente, que
+sale de una foto, no del escaneo: hoy la pone quien diseña con `cubre_mm`). Ver docs/general-deuda.md.
 """
 from __future__ import annotations
 
@@ -47,12 +58,19 @@ import numpy as np
 from distancia import mas_cercano
 
 import ferula
-from esqueletico import ESQUIRLA_MM3, _bajo_el_tejido
+from esqueletico import _bajo_el_tejido
 
 #: la encía de cada unidad baja hasta esto por debajo de lo más bajo del reborde debajo de ella (después se corta)
 BAJAR_MM = 2.0
 #: radio en planta (mm) alrededor de cada unidad donde se busca el reborde que tiene debajo
 RADIO_REBORDE_MM = 6.0
+#: LO QUE QUEDA SUELTO después de restar el reborde y los dientes y pesa menos que esto (un cubo de 0,8 mm) es una lámina
+#: del recorte, no encía: no se fresa ni se estratifica. Se saca de la malla y se cuenta (`medido.laminas_mm3`). Medido:
+#: una de 0,079 mm³ en el extremo distal del 17 de la herradura con la cara de abajo convexa.
+LAMINA_MM3 = 0.5
+#: Un rayo que no pega en el escaneo debajo de la encía (un agujero chico de la malla) toma lo más alto del escaneo a esta
+#: distancia, no de la arcada entera (`esqueletico._bajo_el_tejido`): medido en el reborde de Mendeley, 4 mm de más.
+RELLENO_MM = 1.0
 #: un vértice está «sobre» otra superficie a menos de esto (mm)
 SOBRE_MM = 0.02
 
@@ -65,6 +83,7 @@ class CotasEncia:
     papila_mm: float = 0.0      # 0 = la línea recta de antes; > 0, el festoneado
     eminencia_mm: float = 0.0   # 0 = sin eminencias; > 0, cuánto sobresale cada raíz por vestibular
     depresion_mm: float = 0.0   # 0 = sin depresiones; > 0, cuánto se hunde la tronera vestibular entre dos raíces
+    base_convexa: bool = False  # la cara de abajo convexa, tocando sólo la cresta (punto 8 del docstring)
 
     def verificar(self) -> None:
         f = (self.fuente or "").strip()
@@ -81,6 +100,144 @@ class CotasEncia:
             raise ValueError(f"eminencia de {self.eminencia_mm} mm: fuera de rango (0,2 a 3).")
         if self.depresion_mm and not (np.isfinite(self.depresion_mm) and 0.2 <= self.depresion_mm <= 2.0):
             raise ValueError(f"depresión de {self.depresion_mm} mm: fuera de rango (0,2 a 2).")
+        if self.base_convexa and self.eminencia_mm:
+            raise ValueError("la cara de abajo convexa y las eminencias no se combinan: la eminencia baja hasta el "
+                             "reborde por vestibular y colgaría debajo de la cara convexa. Elegir una de las dos.")
+
+
+def cresta(L: np.ndarray, arbol, Lp: np.ndarray, mesial_l: np.ndarray, paso_mm: float = 1.0) -> np.ndarray:
+    """La cresta del reborde debajo de una unidad (en el marco local, z hacia la boca): los puntos del reborde debajo de
+    su franja cervical, por tramos de `paso_mm` a lo largo de `mesial_l` (en planta), el más alto de cada tramo."""
+    from scipy.spatial import Delaunay
+    planta = Lp[:, :2]
+    c = planta.mean(0)
+    cerca = np.asarray(arbol.query_ball_point(c, float(np.linalg.norm(planta - c, axis=1).max()) + 0.5), int)
+    if not len(cerca):
+        return np.zeros((0, 3))
+    adentro = cerca[Delaunay(planta).find_simplex(L[cerca, :2]) >= 0]
+    if not len(adentro):
+        return np.zeros((0, 3))
+    m = mesial_l[:2] / np.linalg.norm(mesial_l[:2])
+    s = (L[adentro, :2] - c) @ m
+    tramo = np.floor(s / paso_mm).astype(int)
+    out = []
+    for t in np.unique(tramo):
+        k = adentro[tramo == t]
+        out.append(L[k[np.argmax(L[k, 2])]])
+    return np.asarray(out)
+
+
+def concavidad(Vm: np.ndarray, Fm: np.ndarray, n: np.ndarray, R, planta: np.ndarray, mesial, reborde=None,
+               hasta_mm: float = 0.0, tramo_mm: float = 0.5) -> float | None:
+    """Cuánto se hunde la cara de abajo (normal·eje < −0,2) debajo de UNA unidad (en planta, adentro de su franja
+    `planta`) respecto de su envolvente convexa EN EL CORTE vestíbulo-lingual: por tramos de `tramo_mm` a lo largo de
+    `mesial`, la envolvente en el plano (vestibular, oclusal) de lo de abajo y el techo de la encía; 0 si es convexa. Es el
+    perfil que recorre el hilo al pasar por debajo (el de un póntico de silla); a lo largo de la arcada, la unión de las
+    cápsulas de las vecinas deja un pliegue que no es eso (medido en los anteriores de la herradura). La cara de abajo se
+    muestrea (un corte plano deja triángulos grandes, y con sus pocos vértices la envolvente pasaría por ellos: daba 0
+    sobre una cara cóncava). Con `reborde`, sólo la cara interna, a menos de `hasta_mm` de él (la pared que abraza el
+    cuello del diente también mira un poco hacia abajo, porque el diente se angosta hacia cervical: 1,39 mm en el 26)."""
+    import trimesh
+    from scipy.spatial import ConvexHull, Delaunay
+    m = trimesh.Trimesh(Vm, Fm, process=False)
+    zona = Delaunay(planta)
+    mw = np.asarray(mesial, float) - float(np.asarray(mesial, float) @ n) * n
+    mw = mw / np.linalg.norm(mw)
+    # las caras que miran a mesial o distal (los extremos de la unidad) no son el perfil vestíbulo-lingual: en un tramo
+    # su pendiente a lo largo de la arcada se vería como una nube y daría una concavidad falsa (0,56 en el analítico)
+    abajo = ((m.face_normals @ n) < -0.2) & (np.abs(m.face_normals @ mw) < 0.5)
+    if not abajo.any():
+        return None
+    sub = m.submesh([np.flatnonzero(abajo)], append=True)
+    Q, _ = trimesh.sample.sample_surface(sub, int(np.clip(sub.area / 0.02, 500, 40000)), seed=0)
+    Q = Q[zona.find_simplex((Q @ R.T)[:, :2]) >= 0]
+    if reborde is not None and len(Q):
+        Q = Q[mas_cercano(reborde, Q)[1] <= hasta_mm]
+    if len(Q) < 8:
+        return None
+    techo = float((Vm[zona.find_simplex((Vm @ R.T)[:, :2]) >= 0] @ n).max())
+    ml = np.asarray(R @ mw)[:2]
+    ml = ml / np.linalg.norm(ml)
+    vl = np.array([-ml[1], ml[0]])
+    L = Q @ R.T
+    s_, t_, z_ = L[:, :2] @ ml, L[:, :2] @ vl, Q @ n
+    peor = 0.0
+    for k in np.unique(np.floor(s_ / tramo_mm)):
+        e = np.floor(s_ / tramo_mm) == k
+        if e.sum() < 4 or np.ptp(t_[e]) < 0.5:
+            continue
+        P2 = np.c_[t_[e], z_[e]]
+        P2 = np.vstack([P2, [[t_[e].min(), techo], [t_[e].max(), techo]]])
+        h = ConvexHull(P2)
+        d = -(h.equations[:, :2] @ P2[:-2].T + h.equations[:, 2:3])   # adentro: positivo
+        peor = max(peor, float(np.clip(d.min(0), 0, None).max()))
+    return peor
+
+
+def _fondo(P: np.ndarray, xy: np.ndarray) -> np.ndarray:
+    """La altura (z) de la cara de abajo de la envolvente convexa de `P` en cada punto de planta `xy`."""
+    from scipy.spatial import ConvexHull
+    eq = ConvexHull(P).equations
+    b = eq[eq[:, 2] < -1e-9]
+    return (-(xy @ b[:, :2].T + b[:, 3]) / b[:, 2]).max(1)
+
+
+def levantar_crestas(crestas: dict, bandas: dict, pares, L: np.ndarray, arbol, separacion_mm: float,
+                     vueltas: int = 40, tol_mm: float = 0.02) -> dict:
+    """La cara convexa más baja que respeta la separación: donde la envolvente de una unidad (o de un par de vecinas, que
+    llena la tronera) queda debajo de `L` (el reborde ya dilatado por la separación) más `separacion_mm`, el punto de
+    cresta más cercano en planta
+    sube lo que falta; se repite hasta que no falte nada. Sin esto el recorte del reborde la dejaba cóncava donde la
+    cuerda entre dos crestas cruza la curva de la arcada (0,53 mm en el canino de la herradura)."""
+    from scipy.spatial import Delaunay, cKDTree
+    grupos = [[f] for f in crestas] + [[a, b] for a, b in pares if a in crestas and b in crestas]
+    queda = {}
+    for _ in range(vueltas):
+        subio = False
+        queda = {}
+        for g in grupos:
+            P = np.vstack([np.vstack([bandas[f], crestas[f]]) for f in g])
+            cerca = np.asarray(arbol.query_ball_point(P[:, :2].mean(0), float(np.linalg.norm(P[:, :2] - P[:, :2].mean(0), axis=1).max())), int)
+            if not len(cerca):
+                continue
+            r = L[cerca[Delaunay(P[:, :2]).find_simplex(L[cerca, :2]) >= 0]]
+            if not len(r):
+                continue
+            falta = r[:, 2] + separacion_mm - _fondo(P, r[:, :2])
+            malo = falta > tol_mm
+            if not malo.any():
+                continue
+            queda["-".join(map(str, g))] = round(float(falta.max()), 3)
+            C = np.vstack([crestas[f] for f in g])
+            dueno = np.concatenate([[f] * len(crestas[f]) for f in g])
+            idx = np.concatenate([np.arange(len(crestas[f])) for f in g])
+            _, j = cKDTree(C[:, :2]).query(r[malo, :2])
+            # la cara va de la cresta (que sube) al borde de la franja (fijo, el cuello del diente): en un punto a fracción
+            # f del camino desde el borde, subir la cresta δ la sube f·δ; se divide por f (con piso 0,2, cerca del borde)
+            B = np.vstack([bandas[f] for f in g])[:, :2]
+            u = r[malo, :2] - C[j, :2]
+            du = np.linalg.norm(u, axis=1)
+            u = u / np.maximum(du, 1e-9)[:, None]
+            proy = (B[None, :, :] - C[j, None, :2])
+            a_lo = (proy * u[:, None, :]).sum(2)
+            perp = np.abs(proy[:, :, 0] * u[:, None, 1] - proy[:, :, 1] * u[:, None, 0])
+            borde = np.where(perp < 1.0, a_lo, -np.inf).max(1)
+            frac = np.clip(1.0 - du / np.maximum(borde, 1e-6), 0.2, 1.0)
+            frac[~np.isfinite(borde) | (du < 1e-6)] = 1.0
+            sube = np.zeros(len(C))
+            np.maximum.at(sube, j, falta[malo] / frac)
+            for k in np.flatnonzero(sube > 0):
+                tope = float(bandas[dueno[k]][:, 2].min())          # nunca por encima del cuello del diente
+                antes = crestas[dueno[k]][idx[k], 2]
+                crestas[dueno[k]][idx[k], 2] = min(antes + sube[k], tope)
+                if crestas[dueno[k]][idx[k], 2] <= antes + 1e-9:
+                    sube[k] = 0.0
+            if not (sube > 0).any():
+                continue
+            subio = True
+        if not subio:
+            break
+    return queda
 
 
 def _lugar(fdi: int) -> tuple[int, int]:
@@ -393,7 +550,9 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
     L = V @ R.T
     arbol = cKDTree(L[:, :2])
 
-    franjas, capsulas, minimos = {}, [], {}
+    if cotas.base_convexa and any(pz.get("marco") is None for pz in piezas.values()):
+        marcos_del_puente(piezas, n, None)
+    franjas, capsulas, minimos, crestas, bandas = {}, [], {}, {}, {}
     for fdi, pz in piezas.items():
         Vp = np.asarray(pz["V"], float)
         Lp = Vp @ R.T
@@ -404,13 +563,34 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
         h = Lp[:, 2]
         minimos[fdi] = float(h.min())
         franja = Lp[h <= h.min() + cotas.cubre_mm + cotas.papila_mm]
-        abajo = franja.copy()
-        abajo[:, 2] = hasta
+        if cotas.base_convexa:
+            cr = cresta(L, arbol, franja, R @ np.asarray(pz["marco"], float)[:, 1])
+            if not len(cr):
+                raise ValueError(f"debajo de la {fdi} no hay reborde escaneado para la cresta.")
+            abajo = cr + np.array([0.0, 0.0, cotas.separacion_mm])
+            crestas[int(fdi)], bandas[int(fdi)] = abajo, franja
+        else:
+            abajo = franja.copy()
+            abajo[:, 2] = hasta
         franjas[int(fdi)] = np.vstack([franja, abajo])
         capsulas.append(franjas[int(fdi)])
     orden = sorted(franjas, key=_lugar)
     pares = [(a, b) for a, b in zip(orden, orden[1:])
              if _lugar(a)[0] == _lugar(b)[0] and _lugar(b)[1] - _lugar(a)[1] == 1]
+    if cotas.base_convexa:
+        # el obstáculo es el mismo que el recorte de abajo: el reborde más la separación en cualquier dirección (no sólo
+        # en vertical, que en una pendiente o un bulto del escaneo queda más cerca: 0,77 mm de concavidad en el real)
+        todo0 = np.vstack([np.vstack([bandas[f], crestas[f]]) for f in crestas])[:, :2]
+        c0 = todo0[ConvexHull(todo0).vertices]
+        c0 = c0 + (c0 - c0.mean(0)) / np.linalg.norm(c0 - c0.mean(0), axis=1)[:, None] * 1.0
+        t0 = _bajo_el_tejido(escaneo, R, c0, cotas.separacion_mm, paso_mm, redondo=True, relleno_mm=RELLENO_MM)
+        if t0 is None:
+            raise ValueError("debajo de las unidades no hay reborde escaneado.")
+        Lo = np.asarray(t0[0], float) @ R.T
+        quedo = levantar_crestas(crestas, bandas, pares, Lo, cKDTree(Lo[:, :2]), 0.0)
+        for f in crestas:
+            franjas[f] = np.vstack([bandas[f], crestas[f]])
+        capsulas = [franjas[f] for f in franjas]
     for a, b in pares:
         capsulas.append(np.vstack([franjas[a], franjas[b]]))
 
@@ -466,7 +646,7 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
     todo = np.vstack(capsulas)[:, :2]
     contorno = todo[ConvexHull(todo).vertices]
     contorno = contorno + (contorno - contorno.mean(0)) / np.linalg.norm(contorno - contorno.mean(0), axis=1)[:, None] * 1.0
-    tejido = _bajo_el_tejido(escaneo, R, contorno, cotas.separacion_mm, paso_mm, redondo=True)
+    tejido = _bajo_el_tejido(escaneo, R, contorno, cotas.separacion_mm, paso_mm, redondo=True, relleno_mm=RELLENO_MM)
     if tejido is None:
         raise ValueError("debajo de las unidades no hay reborde escaneado.")
     encia = encia - _solido(*tejido)
@@ -476,7 +656,12 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
         dientes = s if dientes is None else dientes + s
     llena = encia                                       # sin los dientes restados: el puente entero se arma con ésta
     encia = encia - dientes
-    pedazos = sorted((p for p in encia.decompose() if p.volume() > ESQUIRLA_MM3), key=lambda p: -p.volume())
+    todos = encia.decompose()
+    laminas = [p.volume() for p in todos if p.volume() <= LAMINA_MM3]
+    pedazos = sorted((p for p in todos if p.volume() > LAMINA_MM3), key=lambda p: -p.volume())
+    if laminas and pedazos:
+        import manifold3d as mf
+        encia = mf.Manifold.batch_boolean(pedazos, mf.OpType.Add)
     if not pedazos:
         raise ValueError("no queda encía: las unidades apoyan en el reborde.")
     avisos = []
@@ -498,6 +683,10 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
     cerca = d < cotas.separacion_mm + 3.0
     separacion = ({"min_mm": round(float(d[cerca].min()), 3), "mediana_mm": round(float(np.median(d[cerca])), 3),
                    "caras": int(cerca.sum())} if cerca.any() else None)
+    if separacion is not None and cotas.base_convexa:
+        # convexa, toca sólo en la línea de la cresta: lo más cerca está en los vértices, no en el centro de una cara
+        dv = mas_cercano(escaneo, me.vertices[np.unique(me.faces[abajo].ravel())])[1]
+        separacion["min_mm"] = round(float(min(separacion["min_mm"], dv.min())), 3)
     apoya = float(me.area_faces[np.flatnonzero(abajo)[d < SOBRE_MM + 0.05]].sum()) if abajo.any() else 0.0
     if separacion is None:
         avisos.append("la encía no llega al reborde (a más de 3 mm más la separación): revisar el eje.")
@@ -546,7 +735,20 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
     if cotas.papila_mm:
         papilas, av = medir_papilas(fest, np.asarray(me.vertices) @ R.T, cotas.cubre_mm, cotas.papila_mm)
         avisos += av
+    base = None
+    if cotas.base_convexa:
+        conc = {int(f): concavidad(Ve, Fe, n, R, franjas[int(f)][:, :2], np.asarray(piezas[f]["marco"], float)[:, 1], escaneo,
+                                   cotas.separacion_mm + 2.0) for f in piezas}
+        medidas = [x for x in conc.values() if x is not None]
+        base = {"convexa": True, "concavidad_max_mm": round(max(medidas), 3) if medidas else None, "falta_tras_levantar": quedo,
+                "por_unidad": {f: None if x is None else round(x, 3) for f, x in conc.items()}}
+        if medidas and max(medidas) > paso_mm:
+            peor = max((f for f in conc if conc[f] is not None), key=lambda f: conc[f])
+            avisos.append(f"debajo de la {peor} la cara de abajo se hunde {max(medidas):.2f} mm adentro de su envolvente "
+                          f"convexa: el reborde la recortó (más alto que la cresta en algún lado). Ahí no pasa el hilo; "
+                          f"subir la separación o revisar el eje.".replace(".", ",", 1))
     ok = bool(me.is_watertight and len(pedazos) == 1 and separacion is not None
+              and (base is None or base["concavidad_max_mm"] is None or base["concavidad_max_mm"] <= paso_mm)
               and separacion["min_mm"] >= cotas.separacion_mm - paso_mm / 2
               and all(m["encia_sobre_el_cuello_mm"] >= cotas.cubre_mm - 0.1 and m["al_reborde_mm"] >= cotas.separacion_mm
                       for m in medido.values()))
@@ -555,5 +757,6 @@ def disenar(V: np.ndarray, F: np.ndarray, eje, piezas: dict, cotas: CotasEncia, 
             "volumen_mm3": round(float(me.volume), 1) if me.is_watertight else None,
             "medido": {"piezas": medido, "separacion": separacion, "apoya_mm2": round(apoya, 1),
                        "pedazos": len(pedazos), "troneras": [[int(a), int(b)] for a, b in pares],
-                       "papilas": papilas, "depresiones": depresiones},
+                       "papilas": papilas, "depresiones": depresiones, "base": base,
+                       "laminas_mm3": [round(float(x), 4) for x in laminas]},
             "cotas": cotas}

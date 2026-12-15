@@ -225,6 +225,54 @@ for que, f in (("sin fuente", lambda: ep.disenar(V, F, Z, {11: unidad(0)}, ep.Co
     except ValueError as e:
         ok(True, f"se niega: {que}", str(e)[:90])
 
+# ══ 1e. La cara de abajo convexa, sobre un reborde con cresta ══════════════════════════════════════════════════════
+# El reborde: un medio cilindro R 6 a lo largo de x (la arcada), con la cresta en z = 0 (en y = ±3,5 está en z = −1,127),
+# abierto por abajo. Las mismas dos unidades (cuello en z = 3, R 3,5). Convexa: la cara de abajo toca la cresta a 0,5 y
+# sube en línea recta hasta el borde de la franja (z = 3 en y = ±3,5): en y = 2,5, z = 0,5 + 2,5·2,5/3,5 = 2,286.
+# Copiando el reborde: en y = 2,5 el reborde está en −0,546 y la cara de abajo a 0,5 de él (cóncava).
+def reborde_con_cresta():
+    import manifold3d as mf
+    c = mf.Manifold.cylinder(40, 6, 6, 96).translate([0, 0, -20]).rotate([0, 90, 0]).translate([0, 0, -6])
+    Vc, Fc = malla(c)
+    t = trimesh.Trimesh(Vc, Fc, process=False)
+    t.update_faces(t.triangles_center[:, 2] > -4.0)
+    t.remove_unreferenced_vertices()
+    return np.asarray(t.vertices), np.asarray(t.faces)
+
+
+Vh, Fh = reborde_con_cresta()
+ok(abs(Vh[:, 2].max()) < 0.05, "el reborde con cresta tiene la cresta en z = 0", f"{Vh[:, 2].max():.3f}")
+uh = {11: unidad(-4), 21: unidad(4)}
+cv = ep.CotasEncia(cubre_mm=2.0, separacion_mm=0.5, fuente=FU, base_convexa=True)
+rv = ep.disenar(Vh, Fh, Z, {f: dict(u) for f, u in uh.items()}, cv)
+bv = rv["medido"]["base"]
+ok(rv["aprueba"] and rv["estanca"] and rv["medido"]["pedazos"] == 1 and bv["concavidad_max_mm"] is not None
+   and bv["concavidad_max_mm"] <= 0.2,
+   "convexa: aprueba, estanca, en una pieza, y la cara de abajo no se aparta de su envolvente convexa (≤ 0,2)",
+   f"{bv} · {rv['avisos']}")
+ok(abs(rv["medido"]["separacion"]["min_mm"] - 0.5) < 0.1, "convexa: toca la cresta a la separación pedida (0,5)",
+   str(rv["medido"]["separacion"]))
+mv = trimesh.Trimesh(rv["vertices"], rv["caras"])
+zc = cruces(mv, [-4, 2.5, 20], [0, 0, -1])
+ok(len(zc) >= 1 and abs(zc[0] - 2.286) < 0.25, "convexa: en y = 2,5 la cara de abajo sube a z = 2,29 (recta de la cresta al cuello)",
+   f"{zc}")
+zc0 = cruces(mv, [-4, 0, 20], [0, 0, -1])
+ok(len(zc0) >= 1 and abs(zc0[0] - 0.5) < 0.1, "convexa: sobre la cresta, a 0,5", f"{zc0}")
+# contraprueba: copiando el reborde la cara de abajo es cóncava, y la medida lo ve
+rc = ep.disenar(Vh, Fh, Z, {f: dict(u) for f, u in uh.items()}, ep.CotasEncia(cubre_mm=2.0, separacion_mm=0.5, fuente=FU))
+mc = trimesh.Trimesh(rc["vertices"], rc["caras"])
+zr = cruces(mc, [-4, 2.5, 20], [0, 0, -1])
+Rz = ep.ferula.marco(Z)
+conc_c = ep.concavidad(rc["vertices"], rc["caras"], Z, Rz, (np.asarray(uh[11]["V"]) @ Rz.T)[:, :2], [1.0, 0, 0], trimesh.Trimesh(Vh, Fh, process=False), 2.5)
+ok(len(zr) >= 1 and abs(zr[0] - (-0.046)) < 0.15 and conc_c is not None and conc_c > 1.0,
+   "contraprueba: copiando el reborde, en y = 2,5 baja a −0,05 y la cara de abajo es cóncava (la medida lo ve)",
+   f"{zr} · concavidad {conc_c} mm")
+try:
+    ep.CotasEncia(2.0, 0.5, FU, eminencia_mm=1.0, base_convexa=True).verificar()
+    ok(False, "convexa con eminencias se niega")
+except ValueError as e:
+    ok(True, "convexa con eminencias se niega", str(e)[:70])
+
 # ══ 4. La operación ══════════════════════════════════════════════════════════════════════════════════════════════
 import servidor  # noqa: E402
 
@@ -316,6 +364,21 @@ try:
     ok(False, "una unidad sin vecinas ni arcada se niega")
 except ValueError as e:
     ok(True, "una unidad sin vecinas ni arcada se niega", str(e)[:70])
+
+# convexa sobre la herradura: la cresta debajo de cada uno de los 14, por tramos de 1 mm a lo largo del mesial del montaje
+rcv = ep.disenar(Vr, Fr, eje, {f: {"V": p["V"], "F": p["F"], "marco": p["marco"]} for f, p in mo["piezas"].items()},
+                 ep.CotasEncia(3.0, 1.0, FU, base_convexa=True))
+bcv = rcv["medido"]["base"]
+ok(rcv["estanca"] and rcv["medido"]["pedazos"] == 1 and bcv["concavidad_max_mm"] is not None and bcv["concavidad_max_mm"] <= 0.2
+   and rcv["medido"]["separacion"]["min_mm"] >= 1.0 - 0.1,
+   "herradura convexa: estanca, una pieza, sin concavidades debajo de ninguno de los 14 (≤ 0,2) y a la separación pedida",
+   f"{bcv} · sep {rcv['medido']['separacion']} · {rcv['avisos']}")
+rcc = ep.disenar(Vr, Fr, eje, piezas, ep.CotasEncia(3.0, 1.0, FU))
+Rr = ep.ferula.marco(eje)
+cc = {f: ep.concavidad(rcc["vertices"], rcc["caras"], eje, Rr, (np.asarray(p["V"]) @ Rr.T)[:, :2], np.asarray(p["marco"], float)[:, 1], trimesh.Trimesh(Vr, Fr, process=False), 3.0) for f, p in mo["piezas"].items()}
+ok(max(x for x in cc.values() if x is not None) > 0.5,
+   "contraprueba herradura: copiando el reborde la cara de abajo es cóncava debajo de los dientes",
+   str({f: None if x is None else round(x, 2) for f, x in cc.items()}))
 
 # contraprueba real: con papila de 3, entre el 17 y el 16 los dientes se tocan a 2,43 sobre la línea de la encía
 rf3 = ep.disenar(Vr, Fr, eje, piezas, ep.CotasEncia(3.0, 1.0, FU, papila_mm=3.0))
