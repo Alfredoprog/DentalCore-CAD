@@ -17,8 +17,11 @@
 Las papilas, las eminencias y las depresiones entre las raíces, como en la encía del puente (`papila_mm`,
 `eminencia_mm`, `depresion_mm`; ver encia_puente).
 
-Lo que NO hace: la oclusión balanceada con el
-antagonista ni la relación intermaxilar. Ver docs/general-deuda.md.
+4. EL JUEGO POSTERIOR (`juego_desde_piezas`, `estatica_lado`, `colocar_juego`, `mover_bloque`): los posteriores de
+   arriba y de abajo de cada lado, engranados una vez por quien arma el juego (la relación cúspide-fosa), se guardan
+   juntos y se montan en bloque donde lo dice la estática del inferior (FUENTE_ESTATICA); el bloque se mueve entero.
+
+Lo que NO hace: la oclusión balanceada con el antagonista. Ver docs/general-deuda.md.
 """
 from __future__ import annotations
 
@@ -564,6 +567,250 @@ def montar(V: np.ndarray, F: np.ndarray, eje, arcada: str, cotas: CotasMontaje, 
                                                   "radio_mm": cotas.radio_compensacion_mm}
     return {"piezas": salida, "plano": {"normal": (n @ R).tolist(), "punto": (A @ R).tolist()}, "esfera": esfera,
             "cresta": cr["puntos"], "medido": medido, "vecinas": vecinas, "avisos": avisos, "cotas": cotas}
+
+
+# ══ EL JUEGO POSTERIOR: arriba y abajo engranados, montados en bloque ══════════════════════════════════════════════
+# Los posteriores (4 a 7) de los dos cuadrantes de un lado se arman UNA vez engranados —la relación cúspide-fosa la decide
+# quien arma el juego— y se montan juntos: el bloque se mueve entero y la relación no se pierde. Dónde va el bloque lo
+# dice la estática del inferior (FUENTE_ESTATICA): el 6 inferior sobre el punto más profundo de la cresta, la fisura de
+# los posteriores sobre la estática base (del 4 al cojinete retromolar) y nada más atrás de la línea de stop.
+
+FUENTE_ESTATICA = ("bredent GmbH & Co. KG. neo.lign Vollzähne: Aufstellanleitung. Doc. 0004680D-20220118, págs. 3–4 y "
+                   "15–17: el primer molar inferior (la mayor unidad masticatoria) sobre el punto más profundo del "
+                   "recorrido de la cresta, perpendicular al plano oclusal; la línea de stop a 22,5° desde ahí hacia "
+                   "distal (donde corta la cresta termina el montaje); la estática base del inferior por la posición del 4 "
+                   "y el centro del cojinete retromolar, con la fisura central de los posteriores sobre ella.")
+STOP_GRADOS = 22.5
+#: los dos cuadrantes de cada lado del paciente: (superior, inferior)
+LADOS_JUEGO = {"derecho": (1, 4), "izquierdo": (2, 3)}
+POSTERIORES = (4, 5, 6, 7)
+
+
+def _al_plano(x, n, P0):
+    """`x` llevado por la normal hasta el plano (n, P0)."""
+    x = np.asarray(x, float)
+    return x + np.outer((np.asarray(P0, float) - x) @ n, n) if x.ndim == 2 else x + float((P0 - x) @ n) * n
+
+
+def cresta_a_la_malla(C, V, n, radio_mm=1.0) -> np.ndarray:
+    """Cada punto de la cresta, a la altura (hacia `n`) del vértice de la malla más alto a menos de `radio_mm` en planta
+    (la misma regla que `cresta` para cada sector). La curva de `cresta` sale suavizada —mediana de cinco sectores y spline—
+    y eso achata un pozo angosto del reborde: la profundidad se mide sobre la malla, no sobre la curva."""
+    from scipy.spatial import cKDTree
+    n = np.asarray(n, float) / np.linalg.norm(n)
+    a = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
+    a /= np.linalg.norm(a)
+    B = np.vstack([a, np.cross(n, a)])
+    V = np.asarray(V, float)
+    C = np.asarray(C, float)
+    t = cKDTree(V @ B.T)
+    h = V @ n
+    out = C.copy()
+    for i, vec in enumerate(t.query_ball_point(C @ B.T, radio_mm)):
+        if vec:                                          # el punto queda sobre la curva; sólo cambia su altura
+            out[i] = C[i] + (h[vec].max() - C[i] @ n) * n
+    return out
+
+
+def estatica_lado(C, n, P0, premolar, retromolar, borde_retromolar) -> dict:
+    """La estática de un lado del inferior (FUENTE_ESTATICA) sobre la cresta `C` (sus puntos, en orden a lo largo del
+    reborde, cada ~0,1 mm), con el plano oclusal (`n`, `P0`) y los tres clics: la posición del 4 (`premolar`), el
+    centro del cojinete retromolar (`retromolar`) y su borde mesial (`borde_retromolar`, donde empieza: no se carga).
+
+    · El punto más profundo: entre el 4 y el borde del cojinete, el de la cresta más lejos del plano (por la normal).
+    · La línea de stop: desde ese punto hacia distal, la recta que sube STOP_GRADOS contra el plano; donde la cresta la
+      alcanza (el ángulo desde el punto más profundo llega a STOP_GRADOS), termina el montaje. Si no la alcanza antes del
+      borde del cojinete, el límite es el borde.
+    · La estática base: la recta por los dos clics, en el plano. El 6 va donde la perpendicular al plano por el punto más
+      profundo cae sobre ella.
+
+    Devuelve todo en el mundo; `arriba` es la normal orientada del reborde hacia el plano (hacia la otra arcada) y
+    `mesial` la dirección de la estática base hacia el 4."""
+    C = np.asarray(C, float)
+    n = np.asarray(n, float) / np.linalg.norm(n)
+    P0 = np.asarray(P0, float)
+    h = (P0 - C) @ n
+    if np.median(h) < 0:
+        n, h = -n, -h
+    # el clic cae sobre el reborde, no justo en la cresta ni a su altura: el punto de la cresta más cerca EN EL PLANO
+    Cp = _al_plano(C, n, P0)
+    ip = int(np.argmin(np.linalg.norm(Cp - _al_plano(np.asarray(premolar, float), n, P0), axis=1)))
+    ir = int(np.argmin(np.linalg.norm(Cp - _al_plano(np.asarray(borde_retromolar, float), n, P0), axis=1)))
+    if abs(ip - ir) < 10:
+        raise ValueError("los clics del 4 y del borde del cojinete retromolar caen en el mismo lugar de la cresta: "
+                         "marcá el 4 adelante y el cojinete atrás, del mismo lado.")
+    idx = np.arange(ip, ir + 1) if ir > ip else np.arange(ip, ir - 1, -1)     # de mesial a distal
+    T, d = C[idx], h[idx]
+    k = int(np.argmax(d))
+    D = T[k]
+    plano = _al_plano(T, n, P0)
+    horiz = np.linalg.norm(plano[k + 1:] - plano[k], axis=1)
+    sube = d[k] - d[k + 1:]
+    ang = np.degrees(np.arctan2(sube, horiz))
+    j = np.nonzero(ang >= STOP_GRADOS)[0]
+    stop = T[-1] if not len(j) else T[k + 1 + int(j[0])]
+    a, b = _al_plano(np.asarray(premolar, float), n, P0), _al_plano(np.asarray(retromolar, float), n, P0)
+    mesial = (a - b) / np.linalg.norm(a - b)
+    Dp = _al_plano(D, n, P0)
+    molar = a + float((Dp - a) @ mesial) * mesial
+    return {"profundo": D, "profundidad_mm": float(d[k]), "molar": molar, "mesial": mesial, "arriba": n,
+            "stop": stop, "stop_por_angulo": bool(len(j)), "stop_mm": float((molar - _al_plano(stop, n, P0)) @ mesial),
+            "profundo_a_la_estatica_mm": float(np.linalg.norm(Dp - molar)),
+            "profundo_en_el_extremo": k in (0, len(T) - 1)}
+
+
+def juego_desde_piezas(superior: dict, inferior: dict, n, P0, nombre: str, autor: str, formas=(None, None)) -> dict:
+    """El juego de los posteriores de dos encerados ya engranados (`superior`, `inferior`: {fdi: {V, F, marco}}), con el
+    plano oclusal (`n`, `P0`). Cada lado en su marco: origen = el centro del 6 inferior llevado al plano, x = hacia el 4
+    inferior (en el plano), z = la normal del inferior hacia el superior. Del 4 al 6 en las dos arcadas son obligatorios;
+    el 7, si está en las dos. Los dientes, de biblioteca sin esculpir (`formas` = la forma de cada arcada, superior e
+    inferior): así el encerado donde se pongan los sigue guardando como cualquier diente de biblioteca."""
+    if not (autor or "").strip():
+        raise ValueError("el juego va con su autor (quién lo engranó y con qué criterio): sin eso no se guarda.")
+    if not (nombre or "").strip():
+        raise ValueError("el juego necesita un nombre.")
+    tallados = sorted(f for arc in (superior, inferior) for f, p in arc.items() if f % 10 in POSTERIORES
+                      and (p.get("esculpida") or "afin" in p))
+    if tallados:
+        raise ValueError(f"{', '.join(map(str, tallados))} están esculpidos: el juego se arma con dientes de biblioteca "
+                         f"movidos, girados o escalados, sin esculpir.")
+    n = np.asarray(n, float) / np.linalg.norm(n)
+    cen = lambda p: np.asarray(p["V"], float).mean(0)
+    sube = np.mean([cen(p) for p in superior.values()], 0) - np.mean([cen(p) for p in inferior.values()], 0)
+    if sube @ n < 0:
+        n = -n
+    lados = {}
+    for lado, (qs, qi) in LADOS_JUEGO.items():
+        falta = [10 * q + p for q, arc in ((qs, superior), (qi, inferior)) for p in (4, 5, 6) if 10 * q + p not in arc]
+        if falta:
+            raise ValueError(f"para el lado {lado} faltan {', '.join(map(str, falta))}: el juego lleva del 4 al 6 en las "
+                             f"dos arcadas.")
+        c6, c4 = cen(inferior[10 * qi + 6]), cen(inferior[10 * qi + 4])
+        O = _al_plano(c6, n, P0)
+        e1 = c4 - c6 - float((c4 - c6) @ n) * n
+        e1 /= np.linalg.norm(e1)
+        M = np.vstack([e1, np.cross(n, e1), n])
+        con7 = 10 * qs + 7 in superior and 10 * qi + 7 in inferior
+        dientes = {}
+        for q, arc in ((qs, superior), (qi, inferior)):
+            for p in POSTERIORES:
+                f = 10 * q + p
+                if p == 7 and not con7:
+                    continue
+                pz = arc[f]
+                dientes[f] = {"V": (np.asarray(pz["V"], float) - O) @ M.T, "F": np.asarray(pz["F"]),
+                              "marco": M @ np.asarray(pz["marco"], float)}
+        lados[lado] = dientes
+    return {"nombre": nombre.strip(), "autor": autor.strip(), "lados": lados,
+            "formas": {"superior": formas[0], "inferior": formas[1]}}
+
+
+def colocar_juego(juego: dict, lado: str, molar, mesial, arriba) -> dict:
+    """Los dientes de ese lado del juego en el paciente: el origen del juego en `molar`, su x en `mesial`, su z en
+    `arriba`. El mismo movimiento rígido para los de arriba y los de abajo: la relación entre ellos queda como se armó."""
+    n = np.asarray(arriba, float) / np.linalg.norm(arriba)
+    e1 = np.asarray(mesial, float) - float(np.asarray(mesial, float) @ n) * n
+    e1 /= np.linalg.norm(e1)
+    M = np.vstack([e1, np.cross(n, e1), n])
+    O = np.asarray(molar, float)
+    return {f: {"V": np.asarray(d["V"]) @ M + O, "F": np.asarray(d["F"]), "marco": M.T @ np.asarray(d["marco"]),
+                "origen": "juego", "procedencia": {"metodo": "juego posterior", "juego": juego["nombre"],
+                                                   "autor": juego["autor"]}}
+            for f, d in juego["lados"][lado].items()}
+
+
+def montar_juego(juego: dict, cresta_inferior, n, P0, clics: dict, anteriores: dict | None = None) -> dict:
+    """El juego en el paciente, lado por lado (`clics` = {lado: {premolar, retromolar, borde_retromolar}} sobre el
+    inferior, `cresta_inferior` = sus puntos de `cresta`): el bloque donde lo pone `estatica_lado`. Si el 7 de abajo
+    pasa la línea de stop, ese lado va sin los 7 (los dos: el bloque); si la pasa el 6, se dice y no aprueba.
+    `anteriores` ({fdi: {V, F}}, los 3 ya montados) para medir el paso del 3 al 4 de cada cuadrante."""
+    import trimesh
+    piezas, estat, avisos, pasos = {}, {}, [], []
+    for lado, c in clics.items():
+        if lado not in juego["lados"]:
+            raise ValueError(f"el juego «{juego['nombre']}» no tiene el lado {lado}.")
+        e = estatica_lado(cresta_inferior, n, P0, c["premolar"], c["retromolar"], c["borde_retromolar"])
+        pz = colocar_juego(juego, lado, e["molar"], e["mesial"], e["arriba"])
+        qs, qi = LADOS_JUEGO[lado]
+        distal = lambda f: float(((pz[f]["V"] - e["molar"]) @ e["mesial"]).min())
+        sin7 = 10 * qi + 7 in pz and distal(10 * qi + 7) < -e["stop_mm"] - 1e-9
+        if sin7:
+            del pz[10 * qi + 7], pz[10 * qs + 7]
+            avisos.append(f"lado {lado}: el 7 pasa la línea de stop ({'22,5°' if e['stop_por_angulo'] else 'el borde del cojinete'}"
+                          f"): ese lado va sin segundos molares.")
+        if distal(10 * qi + 6) < -e["stop_mm"] - 1e-9:
+            avisos.append(f"lado {lado}: el 6 de abajo pasa la línea de stop por {-distal(10 * qi + 6) - e['stop_mm']:.1f} mm: "
+                          f"sobre esa parte del reborde la prótesis se desliza. Revisar los clics o achicar el juego.")
+        if e["profundo_en_el_extremo"]:
+            avisos.append(f"lado {lado}: el punto más profundo del reborde cae en la punta del tramo marcado: revisar los "
+                          f"clics (un alvéolo de extracción reciente también lo puede correr).")
+        for q in (qs, qi):
+            tres = (anteriores or {}).get(10 * q + 3)
+            if tres is not None and 10 * q + 4 in pz:
+                m3 = trimesh.Trimesh(np.asarray(tres["V"], float), np.asarray(tres["F"]), process=False)
+                gap = float(mas_cercano(m3, pz[10 * q + 4]["V"])[1].min())
+                sol = float((_solido(np.asarray(tres["V"], float), tres["F"], "") ^
+                             _solido(pz[10 * q + 4]["V"], pz[10 * q + 4]["F"], "")).volume())
+                pasos.append({"piezas": [10 * q + 3, 10 * q + 4], "separacion_mm": round(gap, 4),
+                              "solape_mm3": round(sol, 5)})
+        estat[lado] = {"profundo": e["profundo"].tolist(), "profundidad_mm": round(e["profundidad_mm"], 3),
+                       "molar": e["molar"].tolist(), "stop": e["stop"].tolist(), "stop_mm": round(e["stop_mm"], 3),
+                       "stop_por_angulo": e["stop_por_angulo"], "sin_7": bool(sin7),
+                       "profundo_a_la_estatica_mm": round(e["profundo_a_la_estatica_mm"], 3)}
+        piezas.update(pz)
+    malos = [p for p in pasos if p["solape_mm3"] > SOLAPE_MAX_MM3 or p["separacion_mm"] > 0.3]
+    if malos:
+        def cual(p):
+            a, b = p["piezas"]
+            return f"{a}-{b} se meten" if p["solape_mm3"] > SOLAPE_MAX_MM3 else f"{a}-{b} quedan a {p['separacion_mm']:.2f} mm"
+        avisos.append("del 3 al 4: " + ", ".join(cual(p) for p in malos)
+                      + ". El bloque va donde dice la estática; correr el 3 o el bloque.")
+    return {"piezas": piezas, "estatica": estat, "pasos_3_4": pasos, "avisos": avisos}
+
+
+def guardar_juego(juego: dict, carpeta: str) -> str:
+    import json
+    import os
+    os.makedirs(carpeta, exist_ok=True)
+    nombre = "".join(c if c.isalnum() or c in "-_ " else "_" for c in juego["nombre"]).strip()
+    datos = {"meta": np.array(json.dumps({"nombre": juego["nombre"], "autor": juego["autor"], "version": 1,
+                                          "formas": juego.get("formas") or {},
+                                          "dientes": {l: sorted(d) for l, d in juego["lados"].items()}}))}
+    for l, d in juego["lados"].items():
+        for f, x in d.items():
+            for k in ("V", "F", "marco"):
+                datos[f"{l}_{f}_{k}"] = np.asarray(x[k])
+    ruta = os.path.join(carpeta, f"{nombre}.juego.npz")
+    np.savez_compressed(ruta, **datos)
+    return ruta
+
+
+def leer_juego(ruta: str) -> dict:
+    import json
+    z = np.load(ruta, allow_pickle=False)
+    meta = json.loads(str(z["meta"]))
+    return {"nombre": meta["nombre"], "autor": meta["autor"], "formas": meta.get("formas") or {},
+            "lados": {l: {int(f): {k: z[f"{l}_{f}_{k}"] for k in ("V", "F", "marco")} for f in fs}
+                      for l, fs in meta["dientes"].items()}}
+
+
+def mover_bloque(piezas: list[dict], centro, arriba, mesial, mesial_mm=0.0, vestibular_mm=0.0, giro_grados=0.0,
+                 vestibular=None):
+    """El bloque de un lado (las piezas de arriba y de abajo, `piezas`: [{V, marco}]) movido entero: giro alrededor de la
+    normal por `centro` y corrimiento hacia mesial y hacia vestibular, en el plano. Devuelve las piezas nuevas."""
+    n = np.asarray(arriba, float) / np.linalg.norm(arriba)
+    e1 = np.asarray(mesial, float) - float(np.asarray(mesial, float) @ n) * n
+    e1 /= np.linalg.norm(e1)
+    e2 = np.asarray(vestibular, float) if vestibular is not None else np.cross(n, e1)
+    e2 = e2 - float(e2 @ n) * n - float(e2 @ e1) * e1
+    e2 /= np.linalg.norm(e2)
+    g = np.radians(giro_grados)
+    K = np.array([[0, -n[2], n[1]], [n[2], 0, -n[0]], [-n[1], n[0], 0]])
+    Rg = np.eye(3) + np.sin(g) * K + (1 - np.cos(g)) * K @ K
+    c = np.asarray(centro, float)
+    t = mesial_mm * e1 + vestibular_mm * e2
+    return [{**p, "V": (np.asarray(p["V"], float) - c) @ Rg.T + c + t, "marco": Rg @ np.asarray(p["marco"], float)}
+            for p in piezas]
 
 
 def borde_propuesto(V: np.ndarray, F: np.ndarray, eje, arcada: str, vestibular_mm: float,

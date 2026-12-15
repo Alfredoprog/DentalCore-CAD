@@ -562,6 +562,19 @@ export interface ProtesisMontaje {
     vecinas: { piezas: [number, number]; separacion_mm: number; solape_mm3: number }[];
     esfera: { centro: [number, number, number]; radio_mm: number } | null;
 }
+/** `protesis_juegos`: los juegos posteriores guardados (arriba y abajo engranados). */
+export interface ProtesisJuegos {
+    aprueba: boolean; avisos: string[];
+    juegos: { nombre: string; autor: string; archivo: string; dientes: Record<'derecho' | 'izquierdo', number[]> }[];
+}
+/** `protesis_juego_montar`: el juego en bloque por lado, donde lo pone la estática del inferior. */
+export interface ProtesisJuegoMontado {
+    aprueba: boolean; avisos: string[]; archivos?: { inferior: string; superior: string };
+    estatica?: Record<string, { profundo: number[]; profundidad_mm: number; molar: number[]; stop: number[]; stop_mm: number;
+        stop_por_angulo: boolean; sin_7: boolean; profundo_a_la_estatica_mm: number }>;
+    pasos_3_4?: { piezas: [number, number]; separacion_mm: number; solape_mm3: number }[];
+    procedencia?: { juego: string; autor: string; fuente: string };
+}
 /** `protesis_base`: la base con la encía y los alvéolos, lo medido y los STL. */
 export interface ProtesisBase {
     aprueba: boolean; avisos: string[]; archivo: string; stl: { base: string; dientes: string; entera: string };

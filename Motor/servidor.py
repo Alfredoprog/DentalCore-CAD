@@ -3778,7 +3778,6 @@ def _protesis_montaje(estado, a):
     quedan como el ENCERADO de esa arcada: se ajustan con sus herramientas (mover, esculpir, guardar)."""
     import protesis_total as pt
     from colocar_corona import carpeta_forma
-    from exportar_draco import codificar
 
     nombre = a.get("malla")
     if nombre not in estado["mallas"]:
@@ -3812,20 +3811,176 @@ def _protesis_montaje(estado, a):
     except ValueError as e:
         return {"aprueba": False, "avisos": [str(e)]}
     antes = (estado.setdefault("encerados", {}).get(nombre) or {}).get("version", 0)
-    e = estado["encerados"][nombre] = {"piezas": r["piezas"], "S": None, "geo": None, "forma": a.get("forma"),
-                                       "version": antes + 1}
+    estado["encerados"][nombre] = {"piezas": r["piezas"], "S": None, "geo": None, "forma": a.get("forma"),
+                                   "version": antes}
     estado.setdefault("protesis", {})[nombre] = {"arcada": a.get("arcada"), "eje": eje,
-                                                  "plano_normal": np.asarray(r["plano"]["normal"])}
-    P = r["piezas"]
+                                                  "plano_normal": np.asarray(r["plano"]["normal"]),
+                                                  "plano_punto": np.asarray(r["plano"]["punto"]),
+                                                  "cresta_marcada": a.get("cresta_marcada") or None}
+    nom = _encerado_a_vista(estado, nombre)
+    return {"aprueba": not r["avisos"], "avisos": r["avisos"], "archivo": nom, "plano": r["plano"], "esfera": r["esfera"],
+            "piezas": [{"fdi": f, **m} for f, m in sorted(r["medido"].items())], "vecinas": r["vecinas"],
+            "procedencia": {"modulo": "Motor/protesis_total.py montar", "fuente": cotas.fuente}}
+
+
+def _encerado_a_vista(estado, nombre):
+    """Las piezas del encerado de `nombre` en un solo Draco nuevo (otra versión: la vista no se queda con la vieja)."""
+    from exportar_draco import codificar
+    e = estado["encerados"][nombre]
+    e["version"] = e.get("version", 0) + 1
+    P = e["piezas"]
     Vt = np.vstack([q["V"] for q in P.values()])
     off = np.cumsum([0] + [len(q["V"]) for q in P.values()])[:-1]
     Ft = np.vstack([np.asarray(q["F"]) + o for q, o in zip(P.values(), off)])
     nom = f"encerado_{nombre}_{e['version']}.drc"
     with open(os.path.join(estado["salida"], nom), "wb") as fh:
         fh.write(codificar(Vt, Ft, tolerancia_mm=0.01).datos)
-    return {"aprueba": not r["avisos"], "avisos": r["avisos"], "archivo": nom, "plano": r["plano"], "esfera": r["esfera"],
-            "piezas": [{"fdi": f, **m} for f, m in sorted(r["medido"].items())], "vecinas": r["vecinas"],
-            "procedencia": {"modulo": "Motor/protesis_total.py montar", "fuente": cotas.fuente}}
+    return nom
+
+
+def _par_de_protesis(estado, a):
+    """Las dos arcadas de la prótesis (`inferior`, `superior`: nombres de malla), la inferior ya montada (de ella sale el
+    plano). Devuelve (inferior, superior, plano normal hacia arriba, punto del plano) o un aviso."""
+    inf, sup = a.get("inferior"), a.get("superior")
+    pr = estado.get("protesis", {})
+    if inf not in estado["mallas"] or sup not in estado["mallas"]:
+        return "faltan las dos arcadas cargadas (`inferior` y `superior`)."
+    if (pr.get(inf) or {}).get("arcada") != "inferior" or "plano_punto" not in pr[inf]:
+        return f"«{inf}» no tiene montaje de inferior: el plano oclusal sale de ahí. Montá los dientes de abajo primero."
+    n = np.asarray(pr[inf]["plano_normal"], float)
+    P0 = np.asarray(pr[inf]["plano_punto"], float)
+    Vi = np.asarray(estado["mallas"][inf][0], float)
+    if np.median((P0 - Vi) @ n) < 0:                       # hacia arriba = del reborde de abajo hacia el plano
+        n = -n
+    return inf, sup, n, P0
+
+
+def _carpeta_juegos(estado):
+    return os.path.join(estado["salida"], "juegos")
+
+
+@operacion("protesis_juegos", "prótesis total: los juegos posteriores guardados (arriba y abajo engranados) — protesis_total.leer_juego")
+def _protesis_juegos(estado, a):
+    """Los juegos de `<salida>/juegos`, con su autor y qué dientes tiene cada lado."""
+    import protesis_total as pt
+    c = _carpeta_juegos(estado)
+    out = []
+    for f in sorted(os.listdir(c)) if os.path.isdir(c) else []:
+        if f.endswith(".juego.npz"):
+            j = pt.leer_juego(os.path.join(c, f))
+            out.append({"nombre": j["nombre"], "autor": j["autor"], "archivo": f,
+                        "dientes": {l: sorted(d) for l, d in j["lados"].items()}})
+    return {"aprueba": True, "avisos": [], "juegos": out}
+
+
+@operacion("protesis_juego_guardar", "prótesis total: los posteriores de los dos encerados, engranados, como juego — protesis_total.juego_desde_piezas")
+def _protesis_juego_guardar(estado, a):
+    """`inferior`, `superior` (con sus encerados: del 4 al 6, el 7 opcional, en los cuatro cuadrantes), `nombre` y `autor`
+    (quién lo engranó y con qué criterio). Se guarda en `<salida>/juegos`."""
+    import protesis_total as pt
+    par = _par_de_protesis(estado, a)
+    if isinstance(par, str):
+        return {"aprueba": False, "avisos": [par]}
+    inf, sup, n, P0 = par
+    enc = estado.get("encerados", {})
+    try:
+        j = pt.juego_desde_piezas((enc.get(sup) or {}).get("piezas") or {}, (enc.get(inf) or {}).get("piezas") or {},
+                                  n, P0, a.get("nombre") or "", a.get("autor") or "",
+                                  formas=((enc.get(sup) or {}).get("forma"), (enc.get(inf) or {}).get("forma")))
+        ruta = pt.guardar_juego(j, _carpeta_juegos(estado))
+    except ValueError as x:
+        return {"aprueba": False, "avisos": [str(x)]}
+    return {"aprueba": True, "avisos": [], "archivo": os.path.basename(ruta),
+            "dientes": {l: sorted(d) for l, d in j["lados"].items()},
+            "procedencia": {"modulo": "Motor/protesis_total.py juego_desde_piezas", "autor": j["autor"]}}
+
+
+@operacion("protesis_juego_montar", "prótesis total: el juego posterior en bloque por lado, donde lo pone la estática del inferior — protesis_total.montar_juego")
+def _protesis_juego_montar(estado, a):
+    """`inferior`, `superior`, `juego` (el archivo de `protesis_juegos`) y `clics` {derecho|izquierdo: {premolar,
+    retromolar, borde_retromolar}} sobre el reborde de abajo. Los posteriores de esos lados se reemplazan en los dos
+    encerados; los anteriores quedan (se mide el paso del 3 al 4)."""
+    import protesis_total as pt
+    from colocar_corona import carpeta_forma
+    par = _par_de_protesis(estado, a)
+    if isinstance(par, str):
+        return {"aprueba": False, "avisos": [par]}
+    inf, sup, n, P0 = par
+    ruta = os.path.join(_carpeta_juegos(estado), os.path.basename(str(a.get("juego") or "")))
+    if not os.path.isfile(ruta):
+        return {"aprueba": False, "avisos": [f"no está el juego «{a.get('juego')}»: los guardados salen de `protesis_juegos`."]}
+    if not a.get("clics"):
+        return {"aprueba": False, "avisos": ["faltan los clics de cada lado: el 4, el centro del cojinete retromolar y su "
+                                             "borde mesial."]}
+    pr = estado["protesis"][inf]
+    Vi, Fi = (np.asarray(x) for x in estado["mallas"][inf])
+    enc = estado.setdefault("encerados", {})
+    for m in (inf, sup):
+        enc.setdefault(m, {"piezas": {}, "S": None, "geo": None, "version": 0})
+    try:
+        j = pt.leer_juego(ruta)
+        cr = pt.cresta_a_la_malla(pt.cresta(Vi, Fi, pr["eje"], marcada=pr.get("cresta_marcada"))["puntos"], Vi, n)
+        ant = {f: q for m in (inf, sup) for f, q in enc[m]["piezas"].items() if f % 10 == 3}
+        clics = {l: {k: np.asarray(v, float) for k, v in c.items()} for l, c in a["clics"].items()}
+        r = pt.montar_juego(j, cr, n, P0, clics, anteriores=ant)
+    except KeyError as x:
+        return {"aprueba": False, "avisos": [f"faltan datos del juego: {x}"]}
+    except ValueError as x:
+        return {"aprueba": False, "avisos": [str(x)]}
+    formas = j.get("formas") or {}
+    for lado in clics:
+        qs, qi = pt.LADOS_JUEGO[lado]
+        for m, q, arc in ((sup, qs, "superior"), (inf, qi, "inferior")):
+            for p in pt.POSTERIORES:
+                enc[m]["piezas"].pop(10 * q + p, None)
+                if 10 * q + p in r["piezas"]:
+                    enc[m]["piezas"][10 * q + p] = {**r["piezas"][10 * q + p],
+                                                     "biblioteca": carpeta_forma(formas.get(arc))}
+            enc[m]["S"] = None
+    for m in (inf, sup):
+        pr_m = estado["protesis"].setdefault(m, {"arcada": "superior" if m == sup else "inferior"})
+        pr_m["juego"] = {"nombre": j["nombre"], "autor": j["autor"], "lados": sorted(clics), "estatica": r["estatica"]}
+    return {"aprueba": not r["avisos"], "avisos": r["avisos"],
+            "archivos": {"inferior": _encerado_a_vista(estado, inf), "superior": _encerado_a_vista(estado, sup)},
+            "estatica": r["estatica"], "pasos_3_4": r["pasos_3_4"],
+            "procedencia": {"modulo": "Motor/protesis_total.py montar_juego", "juego": j["nombre"], "autor": j["autor"],
+                            "fuente": pt.FUENTE_ESTATICA}}
+
+
+@operacion("protesis_juego_mover", "prótesis total: el bloque posterior de un lado (arriba y abajo juntos) corrido o girado — protesis_total.mover_bloque")
+def _protesis_juego_mover(estado, a):
+    """`inferior`, `superior`, `lado` (derecho|izquierdo), `mesial_mm`, `vestibular_mm` y `giro_grados` (sobre la normal
+    del plano, por el centro del 6 de abajo). Los de arriba y los de abajo se mueven juntos: el engranaje no cambia."""
+    import protesis_total as pt
+    par = _par_de_protesis(estado, a)
+    if isinstance(par, str):
+        return {"aprueba": False, "avisos": [par]}
+    inf, sup, n, _ = par
+    lado = a.get("lado")
+    if lado not in pt.LADOS_JUEGO:
+        return {"aprueba": False, "avisos": ["el lado es «derecho» o «izquierdo»."]}
+    qs, qi = pt.LADOS_JUEGO[lado]
+    enc = estado.get("encerados", {})
+    pi, ps = (enc.get(inf) or {}).get("piezas") or {}, (enc.get(sup) or {}).get("piezas") or {}
+    if 10 * qi + 6 not in pi or 10 * qi + 4 not in pi:
+        return {"aprueba": False, "avisos": [f"el lado {lado} no tiene el bloque posterior montado (falta el "
+                                             f"{10 * qi + 6} o el {10 * qi + 4})."]}
+    llaves = [(pi, 10 * qi + p) for p in pt.POSTERIORES if 10 * qi + p in pi] + \
+             [(ps, 10 * qs + p) for p in pt.POSTERIORES if 10 * qs + p in ps]
+    c6, c4 = pi[10 * qi + 6]["V"].mean(0), pi[10 * qi + 4]["V"].mean(0)
+    # vestibular: del centro del reborde de abajo hacia afuera, en el plano
+    hacia = c6 - np.asarray(estado["mallas"][inf][0], float).mean(0)
+    try:
+        nuevas = pt.mover_bloque([d[f] for d, f in llaves], centro=c6, arriba=n, mesial=c4 - c6,
+                                 mesial_mm=float(a.get("mesial_mm") or 0), vestibular_mm=float(a.get("vestibular_mm") or 0),
+                                 giro_grados=float(a.get("giro_grados") or 0), vestibular=hacia)
+    except (TypeError, ValueError) as x:
+        return {"aprueba": False, "avisos": [f"el movimiento no se entiende: {x}"]}
+    for (d, f), q in zip(llaves, nuevas):
+        d[f] = q
+    return {"aprueba": True, "avisos": [],
+            "archivos": {"inferior": _encerado_a_vista(estado, inf), "superior": _encerado_a_vista(estado, sup)},
+            "procedencia": {"modulo": "Motor/protesis_total.py mover_bloque"}}
 
 
 @operacion("protesis_base", "prótesis total: la base con la encía debajo de los dientes del encerado, con sus alvéolos — protesis_total.disenar_base")

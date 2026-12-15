@@ -5,6 +5,9 @@
  * 2. Eje y borde: el Motor los PROPONE (`protesis_propuesta`) y se confirman o se corrigen; el borde se puede marcar a mano.
  * 3. El montaje (`protesis_montaje`): las alturas del plano oclusal y cuánto van los anteriores por vestibular, tipeadas
  *    con su fuente. Los dientes quedan como el encerado de esta arcada.
+ * 3b. Con las dos arcadas montadas, los posteriores en BLOQUE desde un juego (arriba y abajo engranados una vez): tres
+ *    clics por lado sobre el reborde de abajo y el Motor los pone donde dice la estática (`protesis_juego_montar`); el
+ *    bloque se corre entero (`protesis_juego_mover`) y el engranaje que esté en pantalla se guarda como juego.
  * 4. Removible, la base (`protesis_base`): espesor, mínimo, alivio y cuánto cubre la encía, con su fuente. O fija (sobre
  *    implantes), la encía del puente (`encia_puente`): cuánto del cuello cubre y la separación al reborde, con su fuente.
  *    La pantalla muestra lo que el Motor midió y sus avisos tal cual.
@@ -12,7 +15,7 @@
 import { useMemo, useState } from 'react';
 import { VolverAlDiseno } from '../navegacion/pantallas';
 import { archivoDelMotor, pedir, subirAlMotor, type Catalogo, type MallaAbierta, type PiezaCaso, type ProtesisBase, type ProtesisMontaje,
-    type ProtesisPropuesta, type EnciaPuente } from '../../motor';
+    type ProtesisPropuesta, type EnciaPuente, type ProtesisJuegos, type ProtesisJuegoMontado } from '../../motor';
 import { CasoCAD } from '../diseno/CasoCAD';
 import { LienzoCAD } from '../diseno/LienzoCAD';
 import { BotonGuia, GuiaTrabajo, useGuiaAbierta } from '../tour/GuiaTrabajo';
@@ -41,6 +44,15 @@ const PD = [
 const ALIVIO = [
     { k: 'alivio_mm', etiqueta: 'Alivio de las zonas', ayuda: 'cuánto más se separa la base del tejido, adentro de cada zona' },
     { k: 'rampa_mm', etiqueta: 'Rampa desde el contorno', ayuda: 'en cuánto sube desde el borde de la zona (0 = escalón)' },
+] as const;
+/** Los tres clics de cada lado del juego, en orden, sobre el reborde de abajo. */
+const CLICS_JUEGO = [
+    ['derecho', 'premolar', 'Derecho del paciente: dónde va el 4 (en la prolongación del frenillo, sobre la cresta)'],
+    ['derecho', 'borde_retromolar', 'Derecho: el borde mesial del cojinete retromolar (hasta ahí, nada)'],
+    ['derecho', 'retromolar', 'Derecho: el centro del cojinete retromolar'],
+    ['izquierdo', 'premolar', 'Izquierdo del paciente: dónde va el 4'],
+    ['izquierdo', 'borde_retromolar', 'Izquierdo: el borde mesial del cojinete retromolar'],
+    ['izquierdo', 'retromolar', 'Izquierdo: el centro del cojinete retromolar'],
 ] as const;
 const ENCIA = [
     { k: 'cubre_mm', etiqueta: 'Encía sobre el cuello del diente', ayuda: 'cuánto del diente queda adentro de la encía rosa' },
@@ -90,6 +102,15 @@ export function PantallaProtesis() {
     const [ce, setCe] = useState<Record<string, string>>({});
     const [fuenteE, setFuenteE] = useState('');
     const [encia, setEncia] = useState<EnciaPuente | null>(null);
+    const [juegos, setJuegos] = useState<ProtesisJuegos['juegos'] | null>(null);
+    const [juego, setJuego] = useState('');
+    const [clicsJuego, setClicsJuego] = useState<number[][]>([]);
+    const [marcandoJuego, setMarcandoJuego] = useState(false);
+    const [juegoPuesto, setJuegoPuesto] = useState<ProtesisJuegoMontado | null>(null);
+    const [mov, setMov] = useState<Record<string, string>>({});
+    const [ladoMov, setLadoMov] = useState<'derecho' | 'izquierdo'>('derecho');
+    const [nombreJuego, setNombreJuego] = useState('');
+    const [autorJuego, setAutorJuego] = useState('');
 
     const piezas = useMemo(() => (catalogo ? [...catalogo.identificadas, ...catalogo.sin_identificar] : []), [catalogo]);
     const catalogar = async (dir = carpeta) => {
@@ -118,6 +139,7 @@ export function PantallaProtesis() {
         if (!r.ok) { setErrorCaso(r.error); return; }
         setArcada({ pieza: p, malla: r.resultado });
         setEje(null); setBorde([]); setCresta([]); setMarcandoCresta(false); setPostDam([]); setMarcandoPd(false); setZonas([]); setZona([]); setMarcandoZona(false); setMontaje(null); setBase(null); setEncia(null); setAviso([]);
+        setClicsJuego([]); setMarcandoJuego(false); setJuegoPuesto(null);
     };
     // la cresta marcada a mano (si la automática se niega): de un extremo de atrás al otro, pasando por adelante
     const crestaMarcada = cresta.length >= 4 ? { cresta_marcada: cresta } : {};
@@ -188,11 +210,55 @@ export function PantallaProtesis() {
         if (r.resultado.archivo) setEncia(r.resultado);
     };
 
+    // el juego posterior: la inferior es la que está abierta y la superior, la montada en esta sesión
+    const superiorMontada = montadas.find((m) => m.cual === 'superior')?.malla;
+    const parJuego = arcada && cual === 'inferior' && montaje && superiorMontada
+        ? { inferior: arcada.malla.malla, superior: superiorMontada } : null;
+    const leerJuegos = async () => {
+        const r = await pedir<ProtesisJuegos>('protesis_juegos', {});
+        if (r.ok) { setJuegos(r.resultado.juegos); if (!juego && r.resultado.juegos[0]) setJuego(r.resultado.juegos[0].archivo); }
+        else setAviso([r.error]);
+    };
+    const alVerseLaInferior = (archivos?: { inferior: string }) => {
+        if (archivos && montaje) setMontaje({ ...montaje, archivo: archivos.inferior });
+    };
+    const ponerJuego = async () => {
+        if (!parJuego || clicsJuego.length < CLICS_JUEGO.length) return;
+        const clics: Record<string, Record<string, number[]>> = {};
+        CLICS_JUEGO.forEach(([lado, k], i) => { clics[lado] = { ...clics[lado], [k]: clicsJuego[i] }; });
+        setOcupado('Poniendo los posteriores en bloque…'); setBase(null);
+        const r = await pedir<ProtesisJuegoMontado>('protesis_juego_montar', { ...parJuego, juego, clics });
+        setOcupado(null);
+        if (!r.ok) { setAviso([r.error]); return; }
+        setAviso(r.resultado.avisos);
+        if (r.resultado.archivos) { setJuegoPuesto(r.resultado); alVerseLaInferior(r.resultado.archivos); setMarcandoJuego(false); }
+    };
+    const moverBloque = async () => {
+        if (!parJuego) return;
+        setOcupado('Moviendo el bloque…'); setBase(null);
+        const r = await pedir<ProtesisJuegoMontado>('protesis_juego_mover', { ...parJuego, lado: ladoMov,
+            mesial_mm: num(mov.mesial_mm || '0'), vestibular_mm: num(mov.vestibular_mm || '0'), giro_grados: num(mov.giro_grados || '0') });
+        setOcupado(null);
+        if (!r.ok) { setAviso([r.error]); return; }
+        setAviso(r.resultado.avisos);
+        alVerseLaInferior(r.resultado.archivos);
+    };
+    const guardarJuego = async () => {
+        if (!parJuego) return;
+        setOcupado('Guardando el juego…');
+        const r = await pedir<{ aprueba: boolean; avisos: string[]; archivo?: string }>('protesis_juego_guardar',
+            { ...parJuego, nombre: nombreJuego, autor: autorJuego });
+        setOcupado(null);
+        if (!r.ok) { setAviso([r.error]); return; }
+        setAviso(r.resultado.avisos.length ? r.resultado.avisos : r.resultado.archivo ? [`Juego guardado: ${r.resultado.archivo}`] : []);
+        if (r.resultado.archivo) { setJuego(r.resultado.archivo); void leerJuegos(); }
+    };
+
     const montajeListo = MONTAJE.every(({ k }) => lleno(cm[k] ?? '')) && fuenteM.trim() !== '';
     const baseLista = BASE.every(({ k }) => lleno(cb[k] ?? '')) && fuenteB.trim() !== ''
         && (postDam.length < 2 || (PD.every(({ k }) => lleno(cpd[k] ?? '')) && fuentePd.trim() !== ''))
         && (!zonas.length || (ALIVIO.every(({ k }) => lleno(cal[k] ?? '')) && fuenteAl.trim() !== ''));
-    const apagarMarcas = () => { setMarcando(false); setMarcandoCresta(false); setMarcandoPd(false); setMarcandoZona(false); };
+    const apagarMarcas = () => { setMarcando(false); setMarcandoCresta(false); setMarcandoPd(false); setMarcandoZona(false); setMarcandoJuego(false); };
     const enciaLista = ENCIA.every(({ k }) => lleno(ce[k] ?? '')) && fuenteE.trim() !== '';
     const hecha = fija ? encia : base;
     const [guia, setGuia] = useGuiaAbierta('protesis');
@@ -300,6 +366,60 @@ export function PantallaProtesis() {
                                 <div className="text-muted">Para correr o girar un diente: pantalla «Encerado diagnóstico», con esta misma arcada (los dientes quedan como su encerado).</div>
                             </div>
                         )}
+                    </div>
+                )}
+
+                {parJuego && (
+                    <div id="protesis-juego" className="p-3 rounded-xl bg-surface border border-line space-y-1.5">
+                        <div className="font-bold">3b · Posteriores en bloque (juego)</div>
+                        <div className="text-muted">Arriba y abajo engranados una vez, puestos juntos por lado: el 6 de abajo sobre lo más profundo del reborde, la fisura sobre la línea del 4 al cojinete y nada detrás de la línea de stop (22,5°). Reemplaza los posteriores de las dos arcadas.</div>
+                        <div className="flex gap-1.5 items-center">
+                            <select id="protesis-juego-cual" value={juego} onChange={(e) => setJuego(e.target.value)} onFocus={() => { if (!juegos) void leerJuegos(); }}
+                                    className="flex-1 h-7 rounded-md bg-app border border-line px-1">
+                                {!juegos?.length && <option value="">{juegos ? 'Ningún juego guardado todavía' : 'Elegir un juego…'}</option>}
+                                {juegos?.map((j) => <option key={j.archivo} value={j.archivo}>{j.nombre} · {j.autor}</option>)}
+                            </select>
+                            <button onClick={() => void leerJuegos()} className="h-7 px-2 rounded-md border border-line">Actualizar</button>
+                        </div>
+                        <div className="flex gap-1.5 items-center">
+                            <span className="text-muted flex-1">Clics: {clicsJuego.length} de {CLICS_JUEGO.length}</span>
+                            <button id="protesis-juego-marcar" onClick={() => { if (!marcandoJuego) { apagarMarcas(); setClicsJuego([]); } setMarcandoJuego(!marcandoJuego); }}
+                                    className={`h-7 px-2 rounded-md border ${marcandoJuego ? 'border-acento text-acento font-bold' : 'border-line'}`}>{marcandoJuego ? 'Listo' : 'Marcar'}</button>
+                            {marcandoJuego && clicsJuego.length > 0 && <button onClick={() => setClicsJuego((c) => c.slice(0, -1))} className="h-7 px-2 rounded-md border border-line">Deshacer</button>}
+                        </div>
+                        {marcandoJuego && clicsJuego.length < CLICS_JUEGO.length && <div className="text-acento">Clic {clicsJuego.length + 1}: {CLICS_JUEGO[clicsJuego.length][2]}</div>}
+                        <button id="protesis-juego-poner" disabled={!!ocupado || !juego || clicsJuego.length < CLICS_JUEGO.length} onClick={() => void ponerJuego()}
+                                className="w-full h-8 rounded-md bg-acento text-white font-bold disabled:opacity-50">Poner el juego</button>
+                        {juegoPuesto?.estatica && (
+                            <div id="protesis-juego-medido" className="text-[12px] tabular-nums space-y-0.5">
+                                {Object.entries(juegoPuesto.estatica).map(([l, e]) => (
+                                    <div key={l}>{l === 'derecho' ? 'Derecho' : 'Izquierdo'}: reborde a {mm(e.profundidad_mm, 1)} del plano en lo más profundo · stop a {mm(e.stop_mm, 1)} del 6 ({e.stop_por_angulo ? '22,5°' : 'borde del cojinete'}){e.sin_7 ? ' · sin 7' : ''}</div>
+                                ))}
+                                {juegoPuesto.pasos_3_4?.map((p) => <div key={p.piezas.join('-')}>{p.piezas.join('-')}: {p.solape_mm3 > 0.001 ? `se meten ${p.solape_mm3.toFixed(1).replace('.', ',')} mm³` : `a ${mm(p.separacion_mm)}`}</div>)}
+                                {juegoPuesto.procedencia && <div className="text-muted">Juego «{juegoPuesto.procedencia.juego}» de {juegoPuesto.procedencia.autor}. {juegoPuesto.procedencia.fuente}</div>}
+                            </div>
+                        )}
+                        <div className="space-y-1 rounded-lg border border-line p-2">
+                            <div className="font-semibold">Mover un bloque (arriba y abajo juntos)</div>
+                            <select id="protesis-juego-lado" value={ladoMov} onChange={(e) => setLadoMov(e.target.value as 'derecho' | 'izquierdo')}
+                                    className="w-full h-7 rounded-md bg-app border border-line px-1">
+                                <option value="derecho">Lado derecho del paciente</option>
+                                <option value="izquierdo">Lado izquierdo del paciente</option>
+                            </select>
+                            {([['mesial_mm', 'Hacia mesial (mm; − distal)'], ['vestibular_mm', 'Hacia vestibular (mm; − lingual)'], ['giro_grados', 'Giro sobre el plano (°)']] as const)
+                                .map(([k, t]) => campo(`protesis-juego-${k}`, mov[k] ?? '', (v) => setMov((m) => ({ ...m, [k]: v })), t, 'el bloque entero, por el centro del 6 de abajo'))}
+                            <button id="protesis-juego-mover" disabled={!!ocupado} onClick={() => void moverBloque()} className="w-full h-7 rounded-md border border-line font-bold">Mover</button>
+                        </div>
+                        <div className="space-y-1 rounded-lg border border-line p-2">
+                            <div className="font-semibold">Guardar este engranaje como juego</div>
+                            <div className="text-muted">Los posteriores que están ahora arriba y abajo (engranados en «Encerado diagnóstico»), del 4 al 6 o al 7, sin esculpir.</div>
+                            <input id="protesis-juego-nombre" value={nombreJuego} placeholder="Nombre" onChange={(e) => setNombreJuego(e.target.value)}
+                                   className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
+                            <input id="protesis-juego-autor" value={autorJuego} placeholder="Quién lo engranó y con qué criterio" onChange={(e) => setAutorJuego(e.target.value)}
+                                   className="w-full h-7 rounded-md bg-app border border-line px-1.5" />
+                            <button id="protesis-juego-guardar" disabled={!!ocupado || !nombreJuego.trim() || !autorJuego.trim()} onClick={() => void guardarJuego()}
+                                    className="w-full h-7 rounded-md border border-line font-bold disabled:opacity-50">Guardar juego</button>
+                        </div>
                     </div>
                 )}
 
@@ -427,9 +547,10 @@ export function PantallaProtesis() {
                     <LienzoCAD url={archivoDelMotor(arcada.malla.archivo)} antagonista={montaje ? archivoDelMotor(montaje.archivo) : null}
                                pieza={hecha?.archivo ? archivoDelMotor(hecha.archivo) : null} margen={fija ? null : curva}
                                materiales={{ antagonista: 'esmalte', pieza: 'encia' }}
-                               anclajes={marcando ? borde : marcandoCresta ? cresta : marcandoPd ? postDam : marcandoZona ? zona : null}
+                               anclajes={marcando ? borde : marcandoCresta ? cresta : marcandoPd ? postDam : marcandoZona ? zona : marcandoJuego ? clicsJuego : null}
                                onClic={marcando ? (p) => setBorde((b) => [...b, p]) : marcandoCresta ? (p) => setCresta((c) => [...c, p])
-                                   : marcandoPd ? (p) => setPostDam((c) => [...c, p]) : marcandoZona ? (p) => setZona((c) => [...c, p]) : null} clicSoloEscaneo />
+                                   : marcandoPd ? (p) => setPostDam((c) => [...c, p]) : marcandoZona ? (p) => setZona((c) => [...c, p])
+                                   : marcandoJuego ? (p) => setClicsJuego((c) => (c.length < CLICS_JUEGO.length ? [...c, p] : c)) : null} clicSoloEscaneo />
                 ) : (
                     <CasoCAD angosta={false} carpeta={carpeta} onCarpeta={setCarpeta} catalogo={catalogo} error={errorCaso}
                              cargando={leyendo} subiendo={subiendo} abierta={null}

@@ -44,7 +44,9 @@ SALIDA=$(mktemp -d)
 # `llave_reduccion`: 5,9 GB y 235 s (ocho llaves a paso 0,2, una sobre el sector anterior del caso 001)
 # `protesis_mendeley`: 3,5 GB y 94 s (40 modelos reales y la encía del puente sobre uno)
 # `encia_puente`: 2,4 GB y 64 s (la encía de 14 dientes sobre la herradura a paso 0,2)
-PESADAS="exportar_corona telescopica sonrisa_removible protesis_total esqueletico cubeta llave_reduccion protesis_mendeley encia_puente"
+# `protesis_juego`: 112 s y 430 % de CPU (dos montajes con dientes de biblioteca y el juego puesto dos veces; la memoria
+# no se midió)
+PESADAS="exportar_corona telescopica sonrisa_removible protesis_total esqueletico cubeta llave_reduccion protesis_mendeley encia_puente protesis_juego"
 
 # `grabar_id` NO CORRE EN LA SUITE, y no es pereza: medido con `/usr/bin/time -l`, pide
 # **45,0 GB de pico** en una máquina de 17 GB. No es una regresión —la versión anterior media
