@@ -41,8 +41,9 @@ def empaquetar(destino):
                         str(BASE / "mcp/dentalcore.py")], check=True)
         if firma:
             subprocess.run(["codesign", "--verify", "--strict", "--verbose", str(trabajo / binario)], check=True)
-        comun = dict(name="dentalcore-cad", version="0.2.0",
-                     description="DentalCore CAD · Consulta y mide restauraciones sintéticas en este equipo.")
+        comun = dict(name="dentalcore-cad", version="0.3.0",
+                     description="DentalCore CAD · Diseñá desde el chat con el CAD instalado en este equipo: coronas, "
+                                 "carillas, puentes, férulas y más, y lo ves en su ventana.")
         extension = dict(**comun, manifest_version="0.3", display_name="DentalCore CAD",
                          author={"name": "DentalCore CAD"}, compatibility={"platforms": [sys.platform]},
                          server={"type": "binary", "entry_point": "server/" + binario,

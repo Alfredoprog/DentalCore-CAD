@@ -17,9 +17,14 @@ Los archivos de cada compilación corresponden a la arquitectura del Mac que los
 
 - En Claude Desktop, abrir Configuración → Extensiones → Configuración avanzada
   → Instalar extensión y elegir el archivo .mcpb. Confirmar los permisos.
-- Para ChatGPT de escritorio, el ZIP contiene el plugin local para revisión y
-  distribución. La publicación requiere autorización y revisión de OpenAI.
-  El ZIP no instala una conexión en el navegador.
+- ChatGPT (estado a diciembre de 2026, según la documentación de OpenAI):
+  - En la web sólo se conectan servidores MCP remotos, por HTTPS, en modo desarrollador; OpenAI lo ofrece a
+    Business y Enterprise/Edu. Un servidor local «no directamente»: hace falta el túnel de OpenAI (ver «túnel
+    privado» abajo), que pide una cuenta de su plataforma y no sirve para distribuir a otros usuarios.
+  - La app de escritorio arranca servidores locales por stdio, pero hay un error abierto (openai/codex#38162):
+    los descubre y no se los pasa al chat. Hasta que lo arreglen, no es un camino confiable.
+  - El ZIP es un paquete del estándar abierto Agent Plugins (el `mcp.json` adentro es la configuración stdio);
+    sirve para los clientes que lo leen, no instala nada en el chat web.
 - En la conversación pedir «Usá DentalCore CAD y ejecutá probar_conexion».
   El ejemplo usa la pieza sintética 11. Para cambiar de documento pedir
   «Ejecutá elegir_caso» y seleccionarlo en el cuadro de diálogo del Mac.
