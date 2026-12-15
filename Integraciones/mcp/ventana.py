@@ -35,6 +35,15 @@ def leer_puente():
     # sólo la máquina propia: el archivo no puede mandar los pedidos a otro lado
     if not (base.startswith("http://127.0.0.1:") or base.startswith("http://localhost:")):
         return None
+    # una app que se cerró de golpe no llega a borrarlo. En Windows no se pregunta así: ahí os.kill(pid, 0) MATA el
+    # proceso; queda la conexión rechazada, que también termina en el Motor propio
+    if os.name == "posix" and isinstance(p.get("pid"), int):
+        try:
+            os.kill(p["pid"], 0)
+        except ProcessLookupError:
+            return None
+        except PermissionError:
+            pass  # existe, de otro usuario: la clave decide
     return base, clave
 
 

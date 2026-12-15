@@ -166,7 +166,8 @@ conector lo lee (`mcp/ventana.py`) y manda cada pedido al Motor de la ventana:
   algo para mirar; una consulta no le cambia la pantalla a quien está trabajando.
 
 Sin la clave el puente no atiende, y un pedido con `Origin` (de una página web) se rechaza aunque la traiga. Si la
-ventana se cierra a mitad de la sesión, el conector vuelve a su propio Motor, que no tiene lo que estaba cargado
+app se cerró de golpe y dejó el archivo, el conector ve que ese proceso ya no existe (macOS y Linux) o que nadie
+atiende en esa dirección, y no lo usa. Si la ventana se cierra a mitad de la sesión, el conector vuelve a su propio Motor, que no tiene lo que estaba cargado
 en la ventana. `DENTALCORE_SIN_VENTANA=1` ignora la ventana (lo usan las pruebas y la demostración aislada).
 
 Carpetas de datos: macOS `~/Library/Application Support/app.dentalcore.cad`, Windows
