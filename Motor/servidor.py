@@ -205,6 +205,77 @@ def _fila_protocolo(op: str) -> str | None:
     return None
 
 
+@operacion("mirar", "una imagen PNG de las mallas cargadas y los archivos del caso, desde donde se pida, con los márgenes encima — mirar.pintar")
+def _mirar(estado, a):
+    """Para el asistente del chat, que no ve la pantalla. `capas`: [{malla | archivo, como?}] —`malla` es una cargada
+    (`abrir_malla`), `archivo` uno de la carpeta de salida (lo que escribió el Motor: .drc, .stl, .ply)—; `como`
+    (escaneo · pieza · antagonista) elige el color: si falta, una malla es escaneo y un archivo, pieza. `desde`: un
+    vector [x, y, z] (de dónde se mira, en el marco del escaneo) o «oclusal» / «apical», que salen de la primera
+    malla con `caso.oclusal_de_la_arcada` y se niegan si no es una arcada completa con su borde; con ellos, si falta
+    `arriba`, arriba quedan los incisivos (`adelante` de `caso.geometria_arcada`). `arriba` (vector, opcional): qué
+    queda arriba en la imagen. `margenes`: nombres de mallas cuyo margen guardado se dibuja encima;
+    `lineas`: listas de puntos [x, y, z] que también. `encuadre`: el nombre de una capa para acercarse a ella (si
+    falta, entran todas). `px`: el lado de la imagen (768 si falta).
+
+    Proyección sin perspectiva: `mm_por_px` vale en toda la imagen. Es para mirar; no mide nada."""
+    import mirar
+    capas, puntos_de = [], {}
+    for c in a["capas"]:
+        if c.get("malla"):
+            nombre = str(c["malla"])
+            if nombre not in estado["mallas"]:
+                raise ValueError(f"«{nombre}» no está cargada: abrila con abrir_malla")
+            V, F = (np.asarray(x) for x in estado["mallas"][nombre][:2])
+            como = c.get("como") or "escaneo"
+        elif c.get("archivo"):
+            nombre = os.path.basename(str(c["archivo"]))
+            V, F = _leer_archivo_de_salida(estado, nombre)
+            como = c.get("como") or "pieza"
+        else:
+            raise ValueError("cada capa lleva `malla` (una cargada) o `archivo` (uno de la carpeta de salida)")
+        if como not in mirar.COLORES or como == "linea":
+            raise ValueError(f"`como` es escaneo, pieza o antagonista; no «{como}»")
+        capas.append((V, F, mirar.COLORES[como]))
+        puntos_de[nombre] = V
+    desde = a.get("desde", "oclusal")
+    if isinstance(desde, str):
+        if desde not in ("oclusal", "apical"):
+            raise ValueError(f"`desde` es un vector [x, y, z], «oclusal» o «apical»; no «{desde}»")
+        from caso import geometria_arcada, oclusal_de_la_arcada
+        oc = oclusal_de_la_arcada(capas[0][0], capas[0][1])
+        desde = oc if desde == "oclusal" else -oc
+        if a.get("arriba") is None:  # los incisivos arriba, como se mira una arcada
+            a = {**a, "arriba": geometria_arcada(capas[0][0], capas[0][1])["adelante"]}
+    lineas = [(np.asarray(estado["margenes"][m], float), mirar.COLORES["linea"]) for m in a.get("margenes") or []
+              if m in estado["margenes"]]
+    faltan = [m for m in a.get("margenes") or [] if m not in estado["margenes"]]
+    lineas += [(np.asarray(l, float), mirar.COLORES["linea"]) for l in a.get("lineas") or []]
+    encuadre = a.get("encuadre")
+    if encuadre is not None and encuadre not in puntos_de:
+        raise ValueError(f"`encuadre` es el nombre de una de las capas ({', '.join(puntos_de)}); no «{encuadre}»")
+    r = mirar.pintar(capas, desde, a.get("arriba"), lineas, puntos_de[encuadre] if encuadre else None, a.get("px", 768))
+    estado["miradas"] = estado.get("miradas", 0) + 1
+    archivo = f"mirar_{estado['miradas']}.png"
+    with open(os.path.join(estado["salida"], archivo), "wb") as fh:
+        fh.write(mirar.png(r.pop("imagen")))
+    avisos = [f"«{m}» no tiene margen guardado: no se dibuja" for m in faltan]
+    return {"imagen": archivo, **r, "avisos": avisos}
+
+
+def _leer_archivo_de_salida(estado, nombre: str):
+    ruta = os.path.join(estado["salida"], nombre)
+    if not os.path.isfile(ruta):
+        raise ValueError(f"«{nombre}» no está en la carpeta de salida del CAD")
+    if nombre.lower().endswith(".drc"):
+        import DracoPy
+        with open(ruta, "rb") as fh:
+            m = DracoPy.decode(fh.read())
+        return np.asarray(m.points, float).reshape(-1, 3), np.asarray(m.faces, np.int64).reshape(-1, 3)
+    import trimesh
+    m = trimesh.load(ruta, force="mesh", process=False)
+    return np.asarray(m.vertices, float), np.asarray(m.faces, np.int64)
+
+
 @operacion("catalogar", "qué es cada archivo de una carpeta — piezas_caso.catalogar")
 def _catalogar(estado, a):
     from dataclasses import asdict

@@ -14,7 +14,7 @@ import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
 
 import ventana
 
@@ -89,6 +89,8 @@ Cómo trabajar:
    márgenes que abrió el odontólogo en la pantalla, y lo que hagas aparece en su ventana.
 2. Antes de usar una operación que no conocés, `ayuda` con su nombre: qué hace, qué argumentos lee y su documentación.
 3. `operar` la ejecuta. Las mallas se nombran como las cargó `abrir_malla` (el nombre del archivo sin extensión).
+4. `mirar` te muestra una imagen de lo que hay (el escaneo, la pieza, el margen): usala para revisar lo que hiciste
+   antes de contárselo al odontólogo, sin reemplazar lo que midió el CAD.
 
 Reglas que no se negocian:
 - Los avisos (`avisos`) del CAD se le muestran al odontólogo tal cual, sin resumirlos ni suavizarlos, y `aprueba: false`
@@ -179,7 +181,7 @@ async def motor(op, /, **args):  # `op` sólo posicional: `ayuda` manda un argum
 
 # ══ TODO EL CAD: `ayuda` + `operar` ═══════════════════════════════════════════════════════════
 #
-# Una herramienta por operación serían 57 que mantener a mano y que se desactualizan solas. El Motor dice cómo se usa
+# Una herramienta por operación serían más de cincuenta que mantener a mano y que se desactualizan solas. El Motor dice cómo se usa
 # cada una (`ayuda`, del código y de docs/general-protocolo.md) y `operar` la ejecuta: una operación nueva del Motor
 # queda disponible en el chat sin tocar este archivo.
 
@@ -250,6 +252,30 @@ async def operar(operacion: str, argumentos: dict | None = None, completo: bool 
         args = _validar_rutas(argumentos or {}, _raices())
         resultado = await motor(operacion, **args)
         return resultado if completo else _para_el_chat(resultado, salida_actual())
+
+
+@app.tool()
+async def mirar(capas: list[dict], desde: list[float] | str = "oclusal", arriba: list[float] | None = None,
+                margenes: list[str] | None = None, encuadre: str | None = None, px: int = 768):
+    """Una imagen de lo que hay en el CAD, para verlo: `capas` = [{"malla": nombre cargado} o {"archivo": lo que
+    escribió el CAD (.drc, .stl)}, con "como": escaneo | pieza | antagonista]. `desde`: "oclusal", "apical" (con los
+    incisivos arriba) o un vector [x, y, z] en el marco del escaneo (p. ej. el `oclusal` que devuelve una corona, o
+    uno perpendicular para verla de costado). `margenes`: nombres de mallas cuyo margen se dibuja en amarillo.
+    `encuadre`: el nombre de una capa para acercarse. Sin perspectiva: `mm_por_px` sirve para estimar tamaños.
+    La imagen no dice qué lado es la derecha del paciente: no lo deduzcas de ella. Es para mirar; lo medido lo dicen
+    las operaciones del CAD."""
+    args = {"capas": capas, "desde": desde, "px": px}
+    if arriba is not None:
+        args["arriba"] = arriba
+    if margenes:
+        args["margenes"] = margenes
+    if encuadre:
+        args["encuadre"] = encuadre
+    async with turno:
+        await motor("capacidades")  # ubica la ventana y su carpeta de salida
+        r = await motor("mirar", **args)
+        datos = (salida_actual() / r["imagen"]).read_bytes()
+    return [Image(data=datos, format="png"), r]
 
 
 @app.tool()

@@ -107,7 +107,7 @@ que se quieran conservar y eliminar la carpeta de esa sesión al terminar.
 
 ## Todo el CAD: `ayuda` y `operar`
 
-Además de las herramientas de arriba, el chat tiene las 57 operaciones del Motor (márgenes, coronas, puentes,
+Además de las herramientas de arriba, el chat tiene todas las operaciones del Motor (58 hoy) (márgenes, coronas, puentes,
 férulas, barras, prótesis total, esqueléticos, cubetas, llaves, modelos, articulador, envío) con dos herramientas:
 
 - `ayuda` (operación): qué hace, qué argumentos lee —obligatorios y opcionales, con lo que vale si falta— y su
@@ -117,6 +117,11 @@ férulas, barras, prótesis total, esqueléticos, cubetas, llaves, modelos, arti
   archivo tienen que estar en la carpeta del caso o en la salida del CAD (con `../` o absolutas afuera, se niega).
   Las listas largas de números (puntos, vértices) llegan resumidas; `completo=true` las devuelve enteras. Con la
   ventana abierta, lo que se puede mirar (una malla, una pieza, un margen) aparece en la pantalla.
+
+`mirar` le muestra al asistente una imagen de lo que hay (escaneo, pieza, antagonista, márgenes en amarillo, lo que
+queda detrás de una superficie apagado) desde «oclusal», «apical» —con los incisivos arriba— o cualquier dirección.
+La pinta el Motor, sin perspectiva (`mm_por_px` vale en toda la imagen) y sin OpenGL: anda igual en la app congelada.
+Es para que el asistente revise lo que hizo antes de contarlo; lo que decide son las medidas del CAD.
 
 Las instrucciones que el conector le da al asistente al conectarse dicen las reglas: los avisos se muestran tal
 cual, ninguna cota clínica se inventa (si falta la `fuente`, se le pregunta al odontólogo) y el resultado es una
