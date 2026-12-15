@@ -612,7 +612,7 @@ export interface EnciaPuente {
         /** con `depresion_mm`: por tronera («11-21»), cuánto se hunde sobre su línea */
         depresiones: Record<string, number | null>;
         /** con `base_convexa`: cuánto se hunde la cara de abajo en el peor corte vestíbulo-lingual, por unidad */
-        base?: { convexa: boolean; concavidad_max_mm: number | null; por_unidad: Record<string, number | null>; falta_tras_levantar: Record<string, number> } | null;
+        base?: { convexa: boolean; concavidad_max_mm: number | null; por_unidad: Record<string, number | null>; falta_mm: Record<string, number> } | null;
         laminas_mm3?: number[];
     };
 }

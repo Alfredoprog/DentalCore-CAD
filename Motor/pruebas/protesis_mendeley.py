@@ -114,18 +114,14 @@ cc = {f_: ep.concavidad(e["vertices"], e["caras"], np.asarray(eje, float) / np.l
 ok(max(x for x in cc.values() if x is not None) > 0.5, "contraprueba: copiando el reborde real, la cara de abajo es cóncava",
    f"máx {max(x for x in cc.values() if x is not None):.2f} mm")
 pu = bc["por_unidad"]
-# medido 15/12: en 10 de 12 dientes baja a un cuarto o menos; el 11 (0,28 de 0,93) y el 21 (0,57 de 1,13), junto a la
-# línea media, donde el reborde sube por encima del cuello (docs/general-deuda.md)
-ok(all(pu[f_] is not None and cc[f_] is not None and pu[f_] < cc[f_] for f_ in pu)
-   and np.median([pu[f_] for f_ in pu]) <= np.median([cc[f_] for f_ in pu]) / 4,
-   "convexa: debajo de cada diente la concavidad es menor que la copiada, y la mediana baja a menos de un cuarto",
-   str({f_: (pu[f_], None if cc[f_] is None else round(cc[f_], 2)) for f_ in pu}))
-# donde el reborde escaneado sube por encima del cuello de los dientes (falta_tras_levantar: el 11-21, el 15-14), ninguna
-# cara convexa respeta la separación sin pasar por arriba del diente: el recorte deja hasta 0,6 y el Motor lo dice
-quedan = [f_ for f_, x in pu.items() if x is not None and x > 0.2]
-ok(not quedan or (not ec["aprueba"] and any("se hunde" in a for a in ec["avisos"]) and bc["falta_tras_levantar"]),
-   "donde queda más de 0,2 el Motor no la aprueba, lo avisa y dice dónde no alcanzó a levantar",
-   f"{quedan} · {bc['falta_tras_levantar']} · {ec['avisos']}")
+# medido 15/12 con el barrido por cortes: ≤ 0,053 en los 12 (la unión de envolventes dejaba 0,57 en el 21)
+# el 13: la parábola desde el cuello no baja hasta la cresta (el reborde sube cerca de los bordes) y queda a ~2,6 mm:
+# no hay cara de abajo cerca del reborde que medir, y el Motor lo dice
+huecos = [f_ for f_ in pu if pu[f_] is None]
+ok(all(pu[f_] <= 0.2 for f_ in pu if pu[f_] is not None) and not any(bc["falta_mm"].values())
+   and all(any(f"debajo de la {f_} la cara de abajo no se acerca" in a for a in ec["avisos"]) for f_ in huecos),
+   "convexa: debajo de cada diente la cara de abajo es convexa en el corte (≤ 0,2), y donde no llega a la cresta lo dice",
+   f"{pu} · falta {bc['falta_mm']} · {ec['avisos']}")
 
 print("TODO OK" if FALLAS == 0 else f"{FALLAS} FALLAS")
 sys.exit(1 if FALLAS else 0)

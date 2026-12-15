@@ -227,8 +227,9 @@ for que, f in (("sin fuente", lambda: ep.disenar(V, F, Z, {11: unidad(0)}, ep.Co
 
 # ══ 1e. La cara de abajo convexa, sobre un reborde con cresta ══════════════════════════════════════════════════════
 # El reborde: un medio cilindro R 6 a lo largo de x (la arcada), con la cresta en z = 0 (en y = ±3,5 está en z = −1,127),
-# abierto por abajo. Las mismas dos unidades (cuello en z = 3, R 3,5). Convexa: la cara de abajo toca la cresta a 0,5 y
-# sube en línea recta hasta el borde de la franja (z = 3 en y = ±3,5): en y = 2,5, z = 0,5 + 2,5·2,5/3,5 = 2,286.
+# abierto por abajo. Las mismas dos unidades (cuello en z = 3, R 3,5). Convexa: en cada corte vestíbulo-lingual la
+# parábola del borde de la franja (z = 3 en y = ±3,5) que baja hasta tocar la cresta a 0,5: z = 0,5 + 2,5·(y/3,5)²; en
+# y = 2,5, z = 1,776.
 # Copiando el reborde: en y = 2,5 el reborde está en −0,546 y la cara de abajo a 0,5 de él (cóncava).
 def reborde_con_cresta():
     import manifold3d as mf
@@ -254,7 +255,7 @@ ok(abs(rv["medido"]["separacion"]["min_mm"] - 0.5) < 0.1, "convexa: toca la cres
    str(rv["medido"]["separacion"]))
 mv = trimesh.Trimesh(rv["vertices"], rv["caras"])
 zc = cruces(mv, [-4, 2.5, 20], [0, 0, -1])
-ok(len(zc) >= 1 and abs(zc[0] - 2.286) < 0.25, "convexa: en y = 2,5 la cara de abajo sube a z = 2,29 (recta de la cresta al cuello)",
+ok(len(zc) >= 1 and abs(zc[0] - 1.776) < 0.1, "convexa: en y = 2,5 la cara de abajo sube a z = 1,78 (la parábola del cuello a la cresta)",
    f"{zc}")
 zc0 = cruces(mv, [-4, 0, 20], [0, 0, -1])
 ok(len(zc0) >= 1 and abs(zc0[0] - 0.5) < 0.1, "convexa: sobre la cresta, a 0,5", f"{zc0}")
@@ -365,7 +366,7 @@ try:
 except ValueError as e:
     ok(True, "una unidad sin vecinas ni arcada se niega", str(e)[:70])
 
-# convexa sobre la herradura: la cresta debajo de cada uno de los 14, por tramos de 1 mm a lo largo del mesial del montaje
+# convexa sobre la herradura: una fila de 14, con los cortes perpendiculares al mesial del montaje en cada diente
 rcv = ep.disenar(Vr, Fr, eje, {f: {"V": p["V"], "F": p["F"], "marco": p["marco"]} for f, p in mo["piezas"].items()},
                  ep.CotasEncia(3.0, 1.0, FU, base_convexa=True))
 bcv = rcv["medido"]["base"]
