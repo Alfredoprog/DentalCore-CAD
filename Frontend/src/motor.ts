@@ -82,6 +82,23 @@ export async function mostrarCarpeta(ruta: string): Promise<void> {
     if (EN_ESCRITORIO) await fetch(`${BASE}/motor/mostrar`, { method: 'POST', body: JSON.stringify({ ruta }) });
 }
 
+/** Sólo en la app de escritorio: la versión instalada y, si la ventana encontró una publicada más nueva, cuál. */
+export async function versionNueva(): Promise<{ actual: string; nueva: { version: string; notas: string | null } | null } | null> {
+    if (!EN_ESCRITORIO) return null;
+    try {
+        const r = (await (await fetch(`${BASE}/motor/version`)).json()) as Respuesta<{ actual: string; nueva: { version: string; notas: string | null } | null }>;
+        return r.ok ? r.resultado : null;
+    } catch { return null; }
+}
+
+/** Baja la versión nueva, la ventana verifica su firma, la instala y reabre la app. Si vuelve, es que falló. */
+export async function actualizar(): Promise<string> {
+    try {
+        const r = (await (await fetch(`${BASE}/motor/actualizar`, { method: 'POST' })).json()) as Respuesta<unknown>;
+        return r.ok ? '' : r.error;
+    } catch (e) { return (e as Error).message; }
+}
+
 // ══ LO QUE DEVUELVE CADA OPERACIÓN ═════════════════════════════════════════════════════════
 //
 // Estos tipos son un espejo de `Motor/servidor.py`, escritos a mano. Es duplicación y se

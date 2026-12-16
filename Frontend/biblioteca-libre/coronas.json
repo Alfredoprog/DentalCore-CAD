@@ -1,0 +1,872 @@
+{
+ "origen": "University of Dundee, School of Dentistry, colección «Permanent Teeth» (sketchfab.com/DundeeDental), CC BY 4.0 (creativecommons.org/licenses/by/4.0): 14 dientes del lado izquierdo con raíz, montados en su arcada. Modificado por DentalCore: eje y corte por diente, escala, espejo y simplificado",
+ "fuente_medidas": "Nelson SJ, Ash MM. Wheeler's Dental Anatomy, Physiology, and Occlusion, 9.ª ed. Saunders 2010, tabla de medidas de los dientes permanentes",
+ "convencion": "centrada en el origen; +Z = eje oclusal-cervical; mm",
+ "marco": {
+  "mesial": [
+   1.0,
+   0.0,
+   0.0
+  ],
+  "oclusal": [
+   0.0,
+   0.0,
+   1.0
+  ],
+  "vestibular": "el que da el cuadrante: +Y en 1 y 3, −Y en 2 y 4 (Z × X apunta a mesial en 2 y 4)"
+ },
+ "coronas": [
+  {
+   "fdi": 11,
+   "archivo": "corona_11.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    8.5,
+    8.05,
+    10.5
+   ],
+   "kb": 9.3,
+   "error_mm": 0.008,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/21 (espejo)",
+   "medido": {
+    "maestro_largo_mm": 23.74,
+    "wheeler_largo_mm": 23.5,
+    "md_mm": 8.5,
+    "alto_mm": 10.5,
+    "vl_mm": 8.05,
+    "inclinacion_en_su_arcada_grados": 15.7,
+    "eje": "diente",
+    "escala": 11.7118,
+    "franja_vertices_subidos": 12
+   }
+  },
+  {
+   "fdi": 12,
+   "archivo": "corona_12.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    6.5,
+    5.65,
+    9.0
+   ],
+   "kb": 9.3,
+   "error_mm": 0.008,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/22 (espejo)",
+   "medido": {
+    "maestro_largo_mm": 18.76,
+    "wheeler_largo_mm": 22.0,
+    "md_mm": 6.5,
+    "alto_mm": 9.0,
+    "vl_mm": 5.64,
+    "inclinacion_en_su_arcada_grados": 16.0,
+    "eje": "diente",
+    "escala": 10.6578,
+    "franja_vertices_subidos": 14
+   }
+  },
+  {
+   "fdi": 13,
+   "archivo": "corona_13.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    7.5,
+    8.01,
+    10.0
+   ],
+   "kb": 9.6,
+   "error_mm": 0.008,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/23 (espejo)",
+   "medido": {
+    "maestro_largo_mm": 23.11,
+    "wheeler_largo_mm": 27.0,
+    "md_mm": 7.5,
+    "alto_mm": 10.0,
+    "vl_mm": 8.01,
+    "inclinacion_en_su_arcada_grados": 12.5,
+    "eje": "diente",
+    "escala": 11.3521,
+    "franja_vertices_subidos": 34
+   }
+  },
+  {
+   "fdi": 14,
+   "archivo": "corona_14.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    7.0,
+    8.86,
+    8.5
+   ],
+   "kb": 10.0,
+   "error_mm": 0.007,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/24 (espejo)",
+   "medido": {
+    "maestro_largo_mm": 19.54,
+    "wheeler_largo_mm": 22.5,
+    "md_mm": 7.0,
+    "alto_mm": 8.5,
+    "vl_mm": 8.86,
+    "inclinacion_en_su_arcada_grados": 3.2,
+    "eje": "diente",
+    "escala": 10.8013,
+    "franja_vertices_subidos": 18
+   }
+  },
+  {
+   "fdi": 15,
+   "archivo": "corona_15.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    7.0,
+    9.58,
+    8.5
+   ],
+   "kb": 9.2,
+   "error_mm": 0.007,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/25 (espejo)",
+   "medido": {
+    "maestro_largo_mm": 20.48,
+    "wheeler_largo_mm": 22.5,
+    "md_mm": 7.0,
+    "alto_mm": 8.5,
+    "vl_mm": 9.58,
+    "inclinacion_en_su_arcada_grados": 12.0,
+    "eje": "diente",
+    "escala": 12.05,
+    "franja_vertices_subidos": 21
+   }
+  },
+  {
+   "fdi": 16,
+   "archivo": "corona_16.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    10.0,
+    10.56,
+    7.5
+   ],
+   "kb": 10.1,
+   "error_mm": 0.01,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/26 (espejo)",
+   "medido": {
+    "maestro_largo_mm": 18.32,
+    "wheeler_largo_mm": 20.5,
+    "md_mm": 10.0,
+    "alto_mm": 7.5,
+    "vl_mm": 10.56,
+    "inclinacion_en_su_arcada_grados": 6.1,
+    "eje": "diente",
+    "escala": 10.6948,
+    "franja_vertices_subidos": 26
+   }
+  },
+  {
+   "fdi": 17,
+   "archivo": "corona_17.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    9.0,
+    10.22,
+    7.0
+   ],
+   "kb": 9.9,
+   "error_mm": 0.008,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/27 (espejo)",
+   "medido": {
+    "maestro_largo_mm": 17.17,
+    "wheeler_largo_mm": 20.0,
+    "md_mm": 9.0,
+    "alto_mm": 7.0,
+    "vl_mm": 10.22,
+    "inclinacion_en_su_arcada_grados": 2.6,
+    "eje": "diente",
+    "escala": 10.892,
+    "franja_vertices_subidos": 26
+   }
+  },
+  {
+   "fdi": 21,
+   "archivo": "corona_21.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    8.5,
+    8.05,
+    10.5
+   ],
+   "kb": 9.3,
+   "error_mm": 0.008,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/21",
+   "medido": {
+    "maestro_largo_mm": 23.74,
+    "wheeler_largo_mm": 23.5,
+    "md_mm": 8.5,
+    "alto_mm": 10.5,
+    "vl_mm": 8.05,
+    "inclinacion_en_su_arcada_grados": 15.7,
+    "eje": "diente",
+    "escala": 11.7118,
+    "franja_vertices_subidos": 12
+   }
+  },
+  {
+   "fdi": 22,
+   "archivo": "corona_22.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    6.5,
+    5.65,
+    9.0
+   ],
+   "kb": 9.3,
+   "error_mm": 0.007,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/22",
+   "medido": {
+    "maestro_largo_mm": 18.76,
+    "wheeler_largo_mm": 22.0,
+    "md_mm": 6.5,
+    "alto_mm": 9.0,
+    "vl_mm": 5.64,
+    "inclinacion_en_su_arcada_grados": 16.0,
+    "eje": "diente",
+    "escala": 10.6578,
+    "franja_vertices_subidos": 14
+   }
+  },
+  {
+   "fdi": 23,
+   "archivo": "corona_23.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    7.5,
+    8.01,
+    10.0
+   ],
+   "kb": 9.6,
+   "error_mm": 0.008,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/23",
+   "medido": {
+    "maestro_largo_mm": 23.11,
+    "wheeler_largo_mm": 27.0,
+    "md_mm": 7.5,
+    "alto_mm": 10.0,
+    "vl_mm": 8.01,
+    "inclinacion_en_su_arcada_grados": 12.5,
+    "eje": "diente",
+    "escala": 11.3521,
+    "franja_vertices_subidos": 34
+   }
+  },
+  {
+   "fdi": 24,
+   "archivo": "corona_24.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    7.0,
+    8.86,
+    8.5
+   ],
+   "kb": 10.0,
+   "error_mm": 0.007,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/24",
+   "medido": {
+    "maestro_largo_mm": 19.54,
+    "wheeler_largo_mm": 22.5,
+    "md_mm": 7.0,
+    "alto_mm": 8.5,
+    "vl_mm": 8.86,
+    "inclinacion_en_su_arcada_grados": 3.2,
+    "eje": "diente",
+    "escala": 10.8013,
+    "franja_vertices_subidos": 18
+   }
+  },
+  {
+   "fdi": 25,
+   "archivo": "corona_25.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    7.0,
+    9.58,
+    8.5
+   ],
+   "kb": 9.2,
+   "error_mm": 0.008,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/25",
+   "medido": {
+    "maestro_largo_mm": 20.48,
+    "wheeler_largo_mm": 22.5,
+    "md_mm": 7.0,
+    "alto_mm": 8.5,
+    "vl_mm": 9.58,
+    "inclinacion_en_su_arcada_grados": 12.0,
+    "eje": "diente",
+    "escala": 12.05,
+    "franja_vertices_subidos": 21
+   }
+  },
+  {
+   "fdi": 26,
+   "archivo": "corona_26.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    10.0,
+    10.56,
+    7.5
+   ],
+   "kb": 10.2,
+   "error_mm": 0.01,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/26",
+   "medido": {
+    "maestro_largo_mm": 18.32,
+    "wheeler_largo_mm": 20.5,
+    "md_mm": 10.0,
+    "alto_mm": 7.5,
+    "vl_mm": 10.56,
+    "inclinacion_en_su_arcada_grados": 6.1,
+    "eje": "diente",
+    "escala": 10.6948,
+    "franja_vertices_subidos": 26
+   }
+  },
+  {
+   "fdi": 27,
+   "archivo": "corona_27.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    9.0,
+    10.22,
+    7.0
+   ],
+   "kb": 9.8,
+   "error_mm": 0.008,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/27",
+   "medido": {
+    "maestro_largo_mm": 17.17,
+    "wheeler_largo_mm": 20.0,
+    "md_mm": 9.0,
+    "alto_mm": 7.0,
+    "vl_mm": 10.22,
+    "inclinacion_en_su_arcada_grados": 2.6,
+    "eje": "diente",
+    "escala": 10.892,
+    "franja_vertices_subidos": 26
+   }
+  },
+  {
+   "fdi": 31,
+   "archivo": "corona_31.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    5.0,
+    6.06,
+    9.0
+   ],
+   "kb": 9.0,
+   "error_mm": 0.006,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/31",
+   "medido": {
+    "maestro_largo_mm": 20.05,
+    "wheeler_largo_mm": 21.5,
+    "md_mm": 5.0,
+    "alto_mm": 9.0,
+    "vl_mm": 6.06,
+    "inclinacion_en_su_arcada_grados": 21.5,
+    "eje": "diente",
+    "escala": 9.3261,
+    "franja_vertices_subidos": 23
+   }
+  },
+  {
+   "fdi": 32,
+   "archivo": "corona_32.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    5.5,
+    6.68,
+    9.5
+   ],
+   "kb": 9.0,
+   "error_mm": 0.008,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/32",
+   "medido": {
+    "maestro_largo_mm": 20.89,
+    "wheeler_largo_mm": 23.5,
+    "md_mm": 5.5,
+    "alto_mm": 9.5,
+    "vl_mm": 6.68,
+    "inclinacion_en_su_arcada_grados": 19.3,
+    "eje": "diente",
+    "escala": 10.5203,
+    "franja_vertices_subidos": 23
+   }
+  },
+  {
+   "fdi": 33,
+   "archivo": "corona_33.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    7.0,
+    7.75,
+    11.0
+   ],
+   "kb": 9.2,
+   "error_mm": 0.009,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/33",
+   "medido": {
+    "maestro_largo_mm": 24.57,
+    "wheeler_largo_mm": 27.0,
+    "md_mm": 7.0,
+    "alto_mm": 11.0,
+    "vl_mm": 7.75,
+    "inclinacion_en_su_arcada_grados": 12.0,
+    "eje": "diente",
+    "escala": 10.929,
+    "franja_vertices_subidos": 19
+   }
+  },
+  {
+   "fdi": 34,
+   "archivo": "corona_34.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    7.0,
+    8.69,
+    8.5
+   ],
+   "kb": 9.7,
+   "error_mm": 0.007,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/34",
+   "medido": {
+    "maestro_largo_mm": 20.9,
+    "wheeler_largo_mm": 22.5,
+    "md_mm": 7.0,
+    "alto_mm": 8.5,
+    "vl_mm": 8.69,
+    "inclinacion_en_su_arcada_grados": 3.5,
+    "eje": "diente",
+    "escala": 10.2874,
+    "franja_vertices_subidos": 18
+   }
+  },
+  {
+   "fdi": 35,
+   "archivo": "corona_35.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    7.0,
+    8.51,
+    8.0
+   ],
+   "kb": 9.7,
+   "error_mm": 0.007,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/35",
+   "medido": {
+    "maestro_largo_mm": 20.81,
+    "wheeler_largo_mm": 22.5,
+    "md_mm": 7.0,
+    "alto_mm": 8.0,
+    "vl_mm": 8.51,
+    "inclinacion_en_su_arcada_grados": 7.8,
+    "eje": "diente",
+    "escala": 10.7182,
+    "franja_vertices_subidos": 16
+   }
+  },
+  {
+   "fdi": 36,
+   "archivo": "corona_36.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    11.0,
+    10.36,
+    7.5
+   ],
+   "kb": 10.1,
+   "error_mm": 0.01,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/36",
+   "medido": {
+    "maestro_largo_mm": 19.75,
+    "wheeler_largo_mm": 21.5,
+    "md_mm": 11.0,
+    "alto_mm": 7.5,
+    "vl_mm": 10.36,
+    "inclinacion_en_su_arcada_grados": 18.4,
+    "eje": "diente",
+    "escala": 10.3968,
+    "franja_vertices_subidos": 29
+   }
+  },
+  {
+   "fdi": 37,
+   "archivo": "corona_37.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    10.5,
+    10.49,
+    7.0
+   ],
+   "kb": 9.9,
+   "error_mm": 0.009,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/37",
+   "medido": {
+    "maestro_largo_mm": 19.96,
+    "wheeler_largo_mm": 20.0,
+    "md_mm": 10.5,
+    "alto_mm": 7.0,
+    "vl_mm": 10.49,
+    "inclinacion_en_su_arcada_grados": 7.5,
+    "eje": "diente",
+    "escala": 11.0392,
+    "franja_vertices_subidos": 32
+   }
+  },
+  {
+   "fdi": 41,
+   "archivo": "corona_41.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    5.0,
+    6.06,
+    9.0
+   ],
+   "kb": 9.0,
+   "error_mm": 0.007,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/31 (espejo)",
+   "medido": {
+    "maestro_largo_mm": 20.05,
+    "wheeler_largo_mm": 21.5,
+    "md_mm": 5.0,
+    "alto_mm": 9.0,
+    "vl_mm": 6.06,
+    "inclinacion_en_su_arcada_grados": 21.5,
+    "eje": "diente",
+    "escala": 9.3261,
+    "franja_vertices_subidos": 23
+   }
+  },
+  {
+   "fdi": 42,
+   "archivo": "corona_42.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    5.5,
+    6.68,
+    9.5
+   ],
+   "kb": 9.1,
+   "error_mm": 0.007,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/32 (espejo)",
+   "medido": {
+    "maestro_largo_mm": 20.89,
+    "wheeler_largo_mm": 23.5,
+    "md_mm": 5.5,
+    "alto_mm": 9.5,
+    "vl_mm": 6.68,
+    "inclinacion_en_su_arcada_grados": 19.3,
+    "eje": "diente",
+    "escala": 10.5203,
+    "franja_vertices_subidos": 23
+   }
+  },
+  {
+   "fdi": 43,
+   "archivo": "corona_43.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    7.0,
+    7.75,
+    11.0
+   ],
+   "kb": 9.2,
+   "error_mm": 0.01,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/33 (espejo)",
+   "medido": {
+    "maestro_largo_mm": 24.57,
+    "wheeler_largo_mm": 27.0,
+    "md_mm": 7.0,
+    "alto_mm": 11.0,
+    "vl_mm": 7.75,
+    "inclinacion_en_su_arcada_grados": 12.0,
+    "eje": "diente",
+    "escala": 10.929,
+    "franja_vertices_subidos": 19
+   }
+  },
+  {
+   "fdi": 44,
+   "archivo": "corona_44.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    7.0,
+    8.69,
+    8.5
+   ],
+   "kb": 9.7,
+   "error_mm": 0.007,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/34 (espejo)",
+   "medido": {
+    "maestro_largo_mm": 20.9,
+    "wheeler_largo_mm": 22.5,
+    "md_mm": 7.0,
+    "alto_mm": 8.5,
+    "vl_mm": 8.69,
+    "inclinacion_en_su_arcada_grados": 3.5,
+    "eje": "diente",
+    "escala": 10.2874,
+    "franja_vertices_subidos": 18
+   }
+  },
+  {
+   "fdi": 45,
+   "archivo": "corona_45.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    7.0,
+    8.51,
+    8.0
+   ],
+   "kb": 9.7,
+   "error_mm": 0.007,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/35 (espejo)",
+   "medido": {
+    "maestro_largo_mm": 20.81,
+    "wheeler_largo_mm": 22.5,
+    "md_mm": 7.0,
+    "alto_mm": 8.0,
+    "vl_mm": 8.51,
+    "inclinacion_en_su_arcada_grados": 7.8,
+    "eje": "diente",
+    "escala": 10.7182,
+    "franja_vertices_subidos": 16
+   }
+  },
+  {
+   "fdi": 46,
+   "archivo": "corona_46.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    11.0,
+    10.36,
+    7.5
+   ],
+   "kb": 10.1,
+   "error_mm": 0.009,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/36 (espejo)",
+   "medido": {
+    "maestro_largo_mm": 19.75,
+    "wheeler_largo_mm": 21.5,
+    "md_mm": 11.0,
+    "alto_mm": 7.5,
+    "vl_mm": 10.36,
+    "inclinacion_en_su_arcada_grados": 18.4,
+    "eje": "diente",
+    "escala": 10.3968,
+    "franja_vertices_subidos": 29
+   }
+  },
+  {
+   "fdi": 47,
+   "archivo": "corona_47.drc",
+   "triangulos": 10000,
+   "caja_mm": [
+    10.5,
+    10.49,
+    7.0
+   ],
+   "kb": 10.0,
+   "error_mm": 0.008,
+   "agujas": 0,
+   "contactos": {
+    "mesial": null,
+    "distal": null
+   },
+   "estanca_simplificada": true,
+   "origen": "dundee/37 (espejo)",
+   "medido": {
+    "maestro_largo_mm": 19.96,
+    "wheeler_largo_mm": 20.0,
+    "md_mm": 10.5,
+    "alto_mm": 7.0,
+    "vl_mm": 10.49,
+    "inclinacion_en_su_arcada_grados": 7.5,
+    "eje": "diente",
+    "escala": 11.0392,
+    "franja_vertices_subidos": 32
+   }
+  }
+ ],
+ "formas": [
+  {
+   "id": "natural",
+   "nombre": "Natural",
+   "carpeta": ".",
+   "incisivo_11_mm": {
+    "mesiodistal": 8.5,
+    "alto": 10.5
+   },
+   "credito": "Anatomía: University of Dundee, School of Dentistry (CC BY 4.0), modificada por DentalCore"
+  }
+ ]
+}

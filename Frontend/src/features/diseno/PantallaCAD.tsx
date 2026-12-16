@@ -6,7 +6,7 @@ import { PanelPasoCAD } from './PanelPasoCAD';
 import { BienvenidaCAD, GuiaPaso, RecorridoCAD, TOUR_VISTO } from '../tour/TourCAD';
 import { ReportarCAD } from '../comunidad/ReportarCAD';
 import type { ModoTour } from '../tour/TourCAD';
-import { TRABAJOS, irA } from '../navegacion/pantallas';
+import { Experimental, EXPERIMENTAL, TRABAJOS, irA } from '../navegacion/pantallas';
 import { EVENTO_BUSCAR, EVENTO_TIPO } from '../navegacion/Buscador';
 import type { Progreso } from '../tour/leccionesCad';
 import { PASOS, motivoBloqueo } from './pasosCad';
@@ -825,7 +825,8 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     useEffect(() => {
         // El manifiesto de la biblioteca sale del MISMO archivo que lee el Motor, así que la
         // lista de piezas no puede divergir de lo que `colocar` acepta.
-        // el repo público no trae biblioteca (las coronas de laboratorio no se publican): lista vacía y se dice abajo
+        // los instaladores traen la libre (`Frontend/biblioteca-libre`); desde el código hay que copiarla: sin ella, lista
+        // vacía y se dice abajo
         fetch('/coronas/coronas.json').then((r) => (r.ok ? r.json() : Promise.reject()))
             .then(setBiblioteca, () => setBiblioteca({ origen: '', convencion: '', coronas: [] }));
         pedir<Capacidades>('capacidades').then((r) => {
@@ -1898,18 +1899,21 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
 
             {/* LOS PASOS. Columna vertebral del flujo: sin margen no hay recorte, sin recorte
                 no hay ahuecado. Un tablero plano invita a apretar «exportar» primero. */}
-            <nav data-tour="pasos" className="entra flex items-center justify-center gap-1.5 px-5 py-3 shrink-0" style={{ animationDelay: '60ms' }}>
+            {/* centrado con márgenes automáticos y no con justify-center: en una ventana angosta (1100 px) el centrado
+                cortaba los dos extremos sin poder llegar a ellos; así arranca a la izquierda y se desplaza */}
+            <nav data-tour="pasos" className="entra flex items-center gap-1.5 px-5 py-3 shrink-0 overflow-x-auto [scrollbar-width:thin] [&>:first-child]:ml-auto [&>:last-child]:mr-auto" style={{ animationDelay: '60ms' }}>
                 <span data-tour="tipo" className="inline-flex items-center gap-1 mr-3 p-1 rounded-full bg-white/70 shadow-[var(--sombra-isla)]" role="group" aria-label="Qué se diseña">
                     {([['corona', 'Corona', 'dentistry'], ['carilla', 'Carilla', 'layers'], ['incrustacion', 'Incrustación', 'deployed_code'], ['onlay', 'Onlay', 'select_all'], ['perno', 'Perno muñón', 'vertical_align_bottom'], ['telescopica', 'Telescópica', 'stacks']] as const).map(([k, et, ic]) => (
                         <button key={k} id={`disenar-${k}`} aria-pressed={tipo === k} disabled={armando || !!puenteMedido}
                                 title={({ corona: 'Corona: diente de biblioteca sobre el muñón', carilla: 'Carilla: copia el diente de antes de tallar (Pre-Op)',
                                     incrustacion: 'Incrustación (inlay): rellena la cavidad dentro de sus paredes; la cara de afuera es la pieza de biblioteca',
                                     onlay: 'Onlay: como la incrustación pero cubre cúspides', perno: 'Perno muñón: diente con conducto; el perno en el conducto y el muñón arriba, adentro del margen',
-                                    telescopica: 'Telescópica: una corona primaria fija sobre el muñón y una secundaria que entra encima y lleva la prótesis removible' } as const)[k]}
+                                    telescopica: 'Telescópica: una corona primaria fija sobre el muñón y una secundaria que entra encima y lleva la prótesis removible' } as const)[k]
+                                    + (EXPERIMENTAL[k] ? ` · EXPERIMENTAL: ${EXPERIMENTAL[k]}` : '')}
                                 onClick={() => { if (k !== tipo) { setTipo(k); setSolido(null); setErrorSolido(null); } }}
-                                className={`flex items-center gap-1 pl-2 pr-2.5 h-[30px] rounded-full text-[12px] font-bold disabled:opacity-50 ${
+                                className={`relative flex items-center gap-1 pl-2 pr-2.5 h-[30px] rounded-full text-[12px] font-bold whitespace-nowrap disabled:opacity-50 ${
                                     tipo === k ? 'btn-primario' : 'text-muted hover:text-body'}`}>
-                            <span className="material-symbols-outlined text-[16px]">{ic}</span>{et}
+                            <span className="material-symbols-outlined text-[16px]">{ic}</span>{et}<Experimental id={k} corta />
                         </button>
                     ))}
                 </span>
@@ -2218,12 +2222,13 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                     ))}
                                 </select>
                             )}
-                            {biblioteca?.formas?.find((f) => f.id === forma)?.credito && (
-                                <span id="corona-forma-credito" className="text-[10.5px] text-muted">{biblioteca.formas.find((f) => f.id === forma)!.credito}</span>
+                            {/* la forma elegida, o la primera (su valor es '') — sin esto, una biblioteca de una sola forma no mostraba su crédito */}
+                            {biblioteca?.formas?.find((f, i) => (forma ? f.id === forma : i === 0))?.credito && (
+                                <span id="corona-forma-credito" className="text-[10.5px] text-muted">{biblioteca.formas.find((f, i) => (forma ? f.id === forma : i === 0))!.credito}</span>
                             )}
                             {biblioteca && !biblioteca.coronas.length && (
-                                <span className="text-[11px] text-aviso" title="Copiá las coronas (corona_<FDI>.drc + coronas.json) en la carpeta «coronas» de la instalación, o usá la versión de desarrollo con tu biblioteca.">
-                                    Esta instalación no trae biblioteca de coronas
+                                <span className="text-[11px] text-aviso" title="Desde el código: cp -R Frontend/biblioteca-libre Frontend/public/coronas (la biblioteca libre, ver su LEEME.md), o tu propia biblioteca con corona_<FDI>.drc + coronas.json.">
+                                    Falta la biblioteca de coronas
                                 </span>
                             )}
                             <span className="w-px h-4 bg-line" />
@@ -3356,7 +3361,7 @@ const MenuTrabajos: React.FC = () => {
                                 <span className="material-symbols-outlined text-[20px]">{t.icono}</span>
                             </span>
                             <span className="min-w-0">
-                                <span className="block text-[13px] font-bold">{t.titulo}</span>
+                                <span className="flex items-center gap-1.5 text-[13px] font-bold">{t.titulo}<Experimental id={t.id} /></span>
                                 <span className="block text-[11.5px] text-muted">{t.detalle}</span>
                             </span>
                         </button>

@@ -32,10 +32,30 @@ colaborativamente por la comunidad dental y tecnológica mundial.*
 
 ## Bloqueantes técnicos antes de publicar
 
-| Qué | Por qué | Cómo |
+Ninguno de código (16/12). Lo que falta para lanzar depende de afuera: ver «Antes de abrir el repositorio» al final.
+
+## Biblioteca de coronas
+
+| Cuál | Dónde | Se publica |
 |---|---|---|
-| **Biblioteca de coronas libre por defecto** | `Frontend/public/coronas/` es desde el 12/12 la **biblioteca modelada**: 32 piezas y 9 formas, construcción propia (jaula subdividida en Blender) con la forma, los contornos y las medidas de LXT. Es derivada de LXT, y LXT es uso libre «dicho, sin documento»: hasta tener el permiso por escrito no se publica (sigue en `excluir-cad.txt`) y el repo público no tiene biblioteca | Falta el permiso escrito del colega para redistribuirla bajo licencia libre (borrador en `Desktop/SAAS/AUTORIZACION_LXT.md`). Con eso se saca la línea de `excluir-cad.txt` y sale con el código. Sin permiso, el camino es la de 32 dientes de Apex (GPL-3.0, en `Geometria/`), generada por código y no anatómica |
-| **App de escritorio** | El público objetivo no instala Python, Node y Rust | Ver abajo |
+| **Libre, la que traen los instaladores**: forma «Natural», 28 coronas desde los dientes de la University of Dundee (CC BY 4.0, licencia verificada modelo por modelo el 16/12), cortadas al eje de cada diente y escaladas a Wheeler | `Frontend/biblioteca-libre/` (con su `LEEME.md`: origen, modificaciones, licencia) | Sí. El crédito se ve al lado de la forma elegida (corona y encerado) |
+| Modelada (32 piezas, 9 formas + la Natural), construcción propia sobre la forma de LXT | `Frontend/public/coronas/` (local) | No, hasta el permiso escrito del colega (`Desktop/SAAS/AUTORIZACION_LXT.md`; sigue en `excluir-cad.txt`). Con el permiso, se suma como formas extra |
+
+Medido el 16/12 con la libre sola (`DENTALCORE_BIBLIOTECA`): la corona se coloca y adapta en tres preparaciones reales
+del banco (011_16, 001_11, 004_14), con escalas por eje de 0,73 a 1,07; en 004_14 la modelada se niega (13 de 72
+sectores con pared en el margen) y la libre no. `pruebas/colocar_corona.py` es de la modelada (32 piezas, contactos y
+giro medidos en su arcada) y con la libre falla en esas comprobaciones: con la libre los contactos salen de los extremos
+mesial y distal de la corona.
+
+Desde el código, sin la modelada: `cp -R Frontend/biblioteca-libre Frontend/public/coronas` (la pantalla lo dice si
+falta).
+
+## Experimental
+
+Lo que todavía no se probó de punta a punta sobre un caso clínico real lleva la etiqueta «Experimental» con el motivo,
+en el menú de trabajos, en su pantalla y en el selector de qué se diseña (`EXPERIMENTAL` en
+`Frontend/src/features/navegacion/pantallas.tsx`): barra sobre implantes, esquelético, prótesis total, carilla,
+incrustación, onlay, perno muñón y telescópica. Se saca de la lista cuando pasa un caso real.
 
 ## App de escritorio
 
@@ -45,7 +65,8 @@ Hecha en `Desktop/`:
 |---|---|---|
 | Ventana | `Desktop/src-tauri/src/main.rs` | Tauri v2. Arranca el Motor como proceso hijo y atiende el protocolo `motor://` (en Windows `http://motor.localhost`) con las mismas rutas que el plugin de Vite: `/motor`, `/motor/subir`, `/motor/archivos/…`, más `/motor/mostrar` (abre la carpeta del caso). La ventana se arma en código (`create: false`) para tres cosas que la configuración no dice: los enlaces a otros sitios y los correos van al navegador y al programa de correo del sistema; `target="_blank"` no abre ventanas nuevas; las descargas («Descargar STL») van a la carpeta de descargas y se marcan en el Finder o el Explorador (sin manejador, en Mac wry las cancela). Y `dragDropEnabled: false`: con el de Tauri prendido, soltar archivos sobre la ventana no le llega a la página («Arrastrá acá los archivos del caso» no hacía nada). El único puerto es el **puente del chat**: 127.0.0.1, puerto elegido por el sistema, con clave al azar en `<datos de la app>/puente.json` (sólo lo lee el usuario); por ahí el conector del asistente (`Integraciones/mcp/`) le habla al mismo Motor y cada pedido llega a la pantalla como el evento `dentalcore-chat`. Si el Motor muere, los pedidos pendientes reciben las últimas líneas de stderr y el siguiente pedido levanta uno nuevo |
 | Motor congelado | `Desktop/motor.spec` | PyInstaller en carpeta (arranca en un segundo). ~150 MB. Lleva las fuentes `.py` porque `caso.procedencia` guarda su sha256 |
-| Biblioteca | recurso `coronas/` | El Motor la busca en `DENTALCORE_BIBLIOTECA` (`colocar_corona.BIBLIOTECA`). Los instaladores de GitHub salen **sin** biblioteca (el repo público no la trae): el Motor se niega diciendo que falta y la pantalla lo avisa junto al selector de pieza |
+| Biblioteca | recurso `coronas/` | El Motor la busca en `DENTALCORE_BIBLIOTECA` (`colocar_corona.BIBLIOTECA`) y la pantalla lee el mismo `coronas.json` de su paquete. Los instaladores de GitHub copian la libre (`Frontend/biblioteca-libre/`) a `Frontend/public/coronas/` ANTES de armar el front |
+| Actualizaciones | `tauri-plugin-updater` en `main.rs`; `plugins.updater` en `tauri.conf.json` | Al abrir, la ventana busca `latest.json` en el último release publicado de GitHub; la pantalla pregunta por `motor://…/motor/version` y ofrece «Actualizar» (`features/comunidad/VersionNueva.tsx`), que baja el paquete, verifica la firma contra la clave pública de la configuración, lo instala y reabre. No se instala sola. La clave privada: `datasets/secretos/dentalcore-cad-actualizaciones.key` (local) y el secreto `TAURI_SIGNING_PRIVATE_KEY` del repositorio. Sin el secreto los instaladores salen igual, sin actualizaciones. Con el repositorio privado la búsqueda no encuentra nada (se registra y la app sigue) |
 | Registro | `~/Library/Logs/app.dentalcore.cad/registro.txt` (Windows: `%LOCALAPPDATA%\app.dentalcore.cad\logs`) | Cada pedido al Motor y cómo terminó, sin datos del caso: es lo que se pide cuando alguien reporta un error |
 | Salida | `Documentos/DentalCore CAD` | Carpeta del usuario, no temporal: ahí quedan los casos para el laboratorio |
 | Front | `Frontend/src/motor.ts` | `EN_ESCRITORIO` elige la base; botón «Abrir la carpeta del caso» sólo en escritorio |
@@ -69,5 +90,16 @@ Para armar en local (Mac):
 cd Frontend && npm run build && cd ../Desktop && ../Frontend/node_modules/.bin/tauri build --bundles app
 ```
 
-Pendiente: firma de código (Apple Developer ID US$ 99/año; certificado de Windows) y actualizaciones automáticas
-(el *updater* de Tauri pide firmar los paquetes de actualización con una clave propia, que no cuesta).
+Pendiente: firma de código (Apple Developer ID US$ 99/año; certificado de Windows). Sin ella, Mac pide clic derecho →
+Abrir la primera vez y Windows muestra SmartScreen; las actualizaciones automáticas no la necesitan (usan su propia
+clave).
+
+## Antes de abrir el repositorio
+
+1. Cargar el secreto `TAURI_SIGNING_PRIVATE_KEY` (el contenido de `datasets/secretos/dentalcore-cad-actualizaciones.key`)
+   en el repositorio. Sin él no hay actualizaciones.
+2. Subir la etiqueta de la versión (`v0.9.1` o la que sea), revisar el release borrador y publicarlo: recién publicado
+   lo ven las apps instaladas.
+3. La página `/cad` de la landing (rama `propuesta-cad-abierto` de `DentalCoreWeb`), revisada por Alfredo.
+4. Hacer público el repositorio.
+5. Una persona usándola en una PC con Windows (abrir un caso real con el mouse).

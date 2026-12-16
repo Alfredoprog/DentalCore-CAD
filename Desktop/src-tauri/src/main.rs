@@ -9,6 +9,9 @@
 //   POST /motor/subir?caso=<id>&nombre=<arch> bytes       → {carpeta}
 //   GET  /motor/archivos/<nombre>                         → un archivo de la salida (sólo el nombre, sin carpetas)
 //   POST /motor/mostrar                       {ruta}      → abre la carpeta en el Finder o el Explorador
+//   GET  /motor/version                                   → {actual, nueva: {version, notas} | null}
+//   POST /motor/actualizar                                → baja la versión nueva, verifica su firma, la instala y
+//                                                           reabre la app
 //
 // NO HAY TIEMPO LÍMITE: voxelizar una corona son minutos. Lo que se detecta es que el proceso se MUERA (sin memoria lo
 // mata el sistema): todo pedido pendiente se contesta con las últimas líneas de stderr, que es donde está la razón.
@@ -32,6 +35,51 @@ type Pendientes = Arc<Mutex<HashMap<u64, Respondedor>>>;
 /// El registro de la app (`<datos de la app>/registro.txt`): cada pedido al Motor y cómo terminó. Es lo que se pide
 /// cuando alguien reporta un error en un equipo que no es el nuestro. Sin datos del caso: la ruta y el resultado.
 static REGISTRO: OnceLock<Mutex<std::fs::File>> = OnceLock::new();
+
+/// LA VERSIÓN NUEVA, si la hay. Se busca una vez al abrir (sólo instalada, no en `tauri dev`) contra el `latest.json`
+/// de la última versión publicada en GitHub (`tauri.conf.json` → `plugins.updater`); el paquete viene firmado con la
+/// clave del proyecto y el plugin lo rechaza si la firma no es la de la clave pública de la configuración. No se
+/// instala sola: la pantalla lo ofrece y la persona decide (un diseño a medio hacer no se cierra sin preguntar).
+static NUEVA: Mutex<Option<tauri_plugin_updater::Update>> = Mutex::new(None);
+
+fn buscar_version_nueva(app: tauri::AppHandle) {
+    use tauri_plugin_updater::UpdaterExt;
+    tauri::async_runtime::spawn(async move {
+        let r = match app.updater() {
+            Ok(u) => u.check().await,
+            Err(e) => Err(e),
+        };
+        match r {
+            Ok(Some(u)) => {
+                registrar(&format!("versión nueva disponible: {}", u.version));
+                *NUEVA.lock().unwrap() = Some(u);
+            }
+            Ok(None) => registrar("al día"),
+            // sin red, o el repositorio todavía privado: la app anda igual
+            Err(e) => registrar(&format!("no se pudo buscar versión nueva: {e}")),
+        }
+    });
+}
+
+fn atender_version(ruta: &str, app: &tauri::AppHandle, responder: UriSchemeResponder) {
+    if ruta == "/motor/version" {
+        let nueva = NUEVA.lock().unwrap().as_ref().map(|u| serde_json::json!({ "version": u.version, "notas": u.body }));
+        let v = serde_json::json!({ "ok": true, "resultado": { "actual": app.package_info().version.to_string(), "nueva": nueva } });
+        return responder.respond(json(StatusCode::OK, v.to_string().into_bytes(), "application/json"));
+    }
+    let Some(u) = NUEVA.lock().unwrap().clone() else {
+        return responder.respond(negativa("no hay una versión nueva para instalar"));
+    };
+    registrar(&format!("instalando {}", u.version));
+    match tauri::async_runtime::block_on(u.download_and_install(|_, _| {}, || {})) {
+        // en Windows el instalador ya cerró la app; en Mac se reemplazó el paquete y se reabre
+        Ok(()) => app.restart(),
+        Err(e) => {
+            registrar(&format!("no se pudo instalar {}: {e}", u.version));
+            responder.respond(negativa(&format!("no se pudo instalar la versión {}: {e}", u.version)))
+        }
+    }
+}
 
 fn registrar(texto: &str) {
     if let Some(f) = REGISTRO.get() {
@@ -447,7 +495,14 @@ fn main() {
     let para_cierre = motor.clone();
 
     tauri::Builder::default()
-        .register_asynchronous_uri_scheme_protocol("motor", move |_ctx, pedido, responder| {
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .register_asynchronous_uri_scheme_protocol("motor", move |ctx, pedido, responder| {
+            let ruta = decodificar(pedido.uri().path());
+            if ruta == "/motor/version" || (ruta == "/motor/actualizar" && pedido.method() == "POST") {
+                let app = ctx.app_handle().clone();
+                thread::spawn(move || atender_version(&ruta, &app, responder));
+                return;
+            }
             let m = para_protocolo.lock().unwrap().clone();
             match m {
                 Some(m) => thread::spawn(move || atender(&m, pedido, responder)),
@@ -549,6 +604,9 @@ fn main() {
                 stderr: Arc::new(Mutex::new(Vec::new())),
             }));
             *motor.lock().unwrap() = Some(el_motor.clone());
+            if !cfg!(debug_assertions) {
+                buscar_version_nueva(app.handle().clone());
+            }
             // sin el puente la ventana anda igual: el chat no la encuentra y usa su propio Motor
             match app.path().app_data_dir() {
                 Ok(datos) => {

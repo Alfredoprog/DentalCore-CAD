@@ -213,8 +213,9 @@ export function PantallaEncerado() {
                                 ))}
                             </select>
                         )}
-                        {formas.find((f) => f.id === forma)?.credito && (
-                            <div id="encerado-forma-credito" className="text-muted text-[11px]">{formas.find((f) => f.id === forma)!.credito}</div>
+                        {/* la forma elegida, o la primera (su valor es ''): una biblioteca de una sola forma también muestra su crédito */}
+                        {formas.find((f, i) => (forma ? f.id === forma : i === 0))?.credito && (
+                            <div id="encerado-forma-credito" className="text-muted text-[11px]">{formas.find((f, i) => (forma ? f.id === forma : i === 0))!.credito}</div>
                         )}
                         <label className="flex items-center gap-1.5">
                             <input id="encerado-simetria" type="checkbox" checked={simetria} onChange={(e) => setSimetria(e.target.checked)} />

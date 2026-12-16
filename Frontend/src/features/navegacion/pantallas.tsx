@@ -21,6 +21,31 @@ export const TRABAJOS = [
     { id: 'disco', titulo: 'Disco de fresado', detalle: 'Los casos enviados, acomodados en el disco', icono: 'album' },
 ] as const;
 
+/**
+ * LO EXPERIMENTAL: lo que todavía no se probó de punta a punta sobre un caso clínico real de ese trabajo (sólo sobre
+ * formas analíticas, casos virtuales o escenas sintéticas; `docs/general-deuda.md`). Se dice en el menú, en la pantalla
+ * y en el selector de qué se diseña, con el motivo. Se saca de acá cuando el caso real pasa.
+ */
+export const EXPERIMENTAL: Record<string, string> = {
+    barra: 'probada sobre formas analíticas y el catálogo; falta un caso real de punta a punta',
+    esqueletico: 'probado sobre pilares analíticos y una escena sintética; falta un caso real',
+    protesis: 'la cresta está medida en 40 modelos reales; la oclusión y el festoneado todavía no',
+    carilla: 'medida en formas analíticas y carillas virtuales; falta una preparación vestibular real con su Pre-Op',
+    incrustacion: 'verificada contra una cavidad analítica; falta una cavidad real',
+    onlay: 'verificado contra una cavidad analítica; falta una cavidad real',
+    perno: 'probado sobre una cámara pulpar; falta un conducto real escaneado',
+    telescopica: 'medida contra formas analíticas; falta el ajuste sobre un caso real',
+};
+
+/** La etiqueta «Experimental» con su motivo; nada si no lo es. `corta`: un punto en la esquina de un botón `relative`. */
+export const Experimental: React.FC<{ id: string; corta?: boolean }> = ({ id, corta }) => EXPERIMENTAL[id] ? (
+    <span title={`Experimental: ${EXPERIMENTAL[id]}. Revisá cada medida antes de fabricar.`}
+          className={corta ? 'absolute top-[3px] right-[3px] w-[7px] h-[7px] rounded-full bg-amber-500 ring-2 ring-white'
+              : 'shrink-0 inline-flex items-center rounded-full bg-amber-100 text-amber-800 font-bold px-1.5 h-[17px] text-[10px] uppercase tracking-wide'}>
+        {corta ? null : 'Experimental'}
+    </span>
+) : null;
+
 const EVENTO = 'dentalcore-pantalla';
 
 const leer = () => new URLSearchParams(location.search).get('pantalla');
@@ -54,6 +79,7 @@ export const VolverAlDiseno: React.FC<{ actual: string }> = ({ actual }) => (
             <span className="material-symbols-outlined text-[17px]">arrow_back</span>
             Diseño
         </button>
+        <Experimental id={actual} />
         <div className="flex-1" />
         <button onClick={() => window.dispatchEvent(new Event('dentalcore-buscar'))} title="Buscar en los menús (⌘K / Ctrl+K)"
                 className="grid place-items-center w-7 h-7 rounded-full text-muted hover:text-acento hover:bg-sky-50">

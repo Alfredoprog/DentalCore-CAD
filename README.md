@@ -32,11 +32,16 @@ Más sobre DentalCore y quiénes lo hacen en [ACERCA-DE-DENTALCORE.md](ACERCA-DE
 | Línea de margen (geodésica sobre la malla, edición punto por punto) | ✅ |
 | Corona desde biblioteca, adaptada al margen, en oclusión con antagonista y vecinos | ✅ |
 | Sólido: espaciador de cemento, espesor por material, bloqueo de retenciones | ✅ |
-| Carillas | ✅ |
+| Carillas | 🧪 experimental (falta un caso real con su Pre-Op) |
 | Puentes y pónticos (eje común, conectores medidos) | ✅ · pilares contiguos en curso |
-| Férulas, barras sobre implantes, modelo imprimible con troqueles y pines | ✅ |
+| Férulas, modelo imprimible con troqueles y pines, cubeta individual, llave de reducción, encerado | ✅ |
+| Barras sobre implantes, esquelético, prótesis total, incrustación/onlay, perno muñón, telescópica | 🧪 experimental |
 | Validación y exportación STL con negativa explícita | ✅ |
-| App de escritorio (Windows y Mac) | ✅ beta, sin firma de código |
+| App de escritorio (Windows y Mac), con actualizaciones | ✅ beta, sin firma de código |
+| Biblioteca de coronas libre (28 piezas, anatomía de la University of Dundee, CC BY 4.0) | ✅ ver [su LEEME](Frontend/biblioteca-libre/LEEME.md) |
+
+**Experimental** quiere decir que todavía no se probó de punta a punta sobre un caso clínico real: el CAD lo marca en
+cada pantalla con el motivo. Si tenés uno, es la ayuda que más falta.
 
 La hoja de ruta pública está en [ROADMAP.md](ROADMAP.md) y lo que falta resolver, con su porqué, en
 [docs/general-deuda.md](docs/general-deuda.md).
@@ -65,6 +70,8 @@ para Windows 10/11 y `.dmg` para Mac. Todavía **no están firmados**:
   `xattr -cr "/Applications/DentalCore CAD.app"`.
 
 Los casos se guardan en `Documentos/DentalCore CAD`. Si algo falla, el botón **Reportar / sugerir** arma el reporte.
+Cuando sale una versión nueva, la app la ofrece al abrirse («Actualizar»): baja el paquete firmado, lo verifica, lo
+instala y se reabre.
 
 ## Probarlo (desarrolladores)
 
@@ -73,6 +80,7 @@ Requisitos: Python 3.12+, Node 20+, Rust con el target `wasm32-unknown-unknown` 
 ```bash
 python3 -m venv --system-site-packages .venv
 .venv/bin/pip install -r requisitos.txt
+cp -R Frontend/biblioteca-libre Frontend/public/coronas   # la biblioteca de coronas
 cd Frontend && npm install
 npm run geometria      # compila el núcleo Rust a WebAssembly
 (cd ../Geometria && cargo build --release --lib)   # el mismo núcleo para el Motor: el punto más cercano, 7× más rápido (opcional)

@@ -6,6 +6,11 @@
 # Sin firma de código todavía (decisión del 11/12/2026: no se paga por ahora). Windows muestra SmartScreen
 # («Más información → Ejecutar de todas formas») y Mac pide clic derecho → Abrir la primera vez.
 #
+# Actualizaciones (16/12): con el secreto TAURI_SIGNING_PRIVATE_KEY cargado en el repositorio, además se arman los
+# paquetes de actualización firmados (Mac `.app.tar.gz`, Windows el mismo `-setup.exe`) y el release lleva
+# `latest.json`, que es lo que consulta la app instalada (`tauri.conf.json` → `plugins.updater`). Sin el secreto sale
+# todo como antes, sin actualizaciones. La clave pública está en la configuración; la privada, sólo en el secreto.
+#
 # Seguridad (15/12, docs/general-seguridad.md): sólo acciones de GitHub, fijadas a su commit; sin caché (una caché
 # envenenada terminaría adentro del instalador); npm sin scripts de instalación, pip sólo con paquetes ya compilados,
 # Rust y cargo con versión fija y --locked; y el permiso de escribir sólo en `publicar`, que no corre código del repo.
@@ -30,6 +35,7 @@ jobs:
           - os: macos-latest
             venv_py: .venv/bin/python
             paquetes: dmg
+            actualizacion: app      # el `.app.tar.gz` firmado sale del paquete `app`
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -77,6 +83,16 @@ jobs:
           echo "$r" | head -c 600; echo
           echo "$r" | grep -q '"ok": *true' || { echo "el Motor congelado no abrió la esfera"; exit 1; }
 
+      # La biblioteca libre (forma «Natural», CC BY 4.0, `Frontend/biblioteca-libre/LEEME.md`) en el lugar de la que
+      # se usa en desarrollo. ANTES del front: la pantalla lee `/coronas/coronas.json` de su propio paquete, y la
+      # ventana le pasa la misma carpeta al Motor como recurso (`tauri.conf.json`).
+      - name: Biblioteca
+        shell: bash
+        run: |
+          rm -rf Frontend/public/coronas
+          cp -R Frontend/biblioteca-libre Frontend/public/coronas
+          test "$(ls Frontend/public/coronas/corona_*.drc | wc -l)" -eq 28
+
       # ── el front, con el núcleo Rust en WebAssembly ──
       - name: Front
         shell: bash
@@ -88,19 +104,23 @@ jobs:
           npm run geometria
           npm run build
 
-      # La biblioteca de coronas de laboratorio no se publica (origen de terceros): la app arma con la carpeta vacía
-      # hasta que haya una biblioteca libre por defecto.
-      - name: Biblioteca
-        shell: bash
-        run: mkdir -p Frontend/public/coronas
-
       # ── la ventana ──
       - name: App (Tauri)
         shell: bash
         working-directory: Desktop
         env:
           PAQUETES: ${{ matrix.paquetes }}
-        run: ../Frontend/node_modules/.bin/tauri build --bundles "$PAQUETES" -- --locked
+          ACTUALIZACION: ${{ matrix.actualizacion }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            ../Frontend/node_modules/.bin/tauri build --bundles "$PAQUETES${ACTUALIZACION:+,$ACTUALIZACION}" \
+              --config '{"bundle":{"createUpdaterArtifacts":true}}' -- --locked
+          else
+            echo "sin TAURI_SIGNING_PRIVATE_KEY: sin paquetes de actualización"
+            ../Frontend/node_modules/.bin/tauri build --bundles "$PAQUETES" -- --locked
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -109,6 +129,9 @@ jobs:
             Desktop/src-tauri/target/release/bundle/nsis/*.exe
             Desktop/src-tauri/target/release/bundle/msi/*.msi
             Desktop/src-tauri/target/release/bundle/dmg/*.dmg
+            Desktop/src-tauri/target/release/bundle/nsis/*.sig
+            Desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz
+            Desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz.sig
           if-no-files-found: error
 
       # ── la prueba de punta a punta en la máquina de GitHub: se instala (o se abre) la app empaquetada, la pantalla le
@@ -172,5 +195,24 @@ jobs:
           ETIQUETA: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
-          find instaladores -type f
-          gh release create "$ETIQUETA" --repo "$REPO" --draft --verify-tag --title "$ETIQUETA" $(find instaladores -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' \))
+          cd instaladores
+          # GitHub cambia los espacios de los nombres al subir: se cambian antes, para que `latest.json` apunte bien
+          for f in *' '*; do [ -e "$f" ] && mv "$f" "${f// /_}"; done
+          ls -l
+          base="https://github.com/$REPO/releases/download/$ETIQUETA"
+          mac=$(ls *.app.tar.gz 2>/dev/null | head -1)
+          win=$(ls *-setup.exe | head -1)
+          if [ -n "$mac" ] && [ -f "$mac.sig" ] && [ -f "$win.sig" ]; then
+            jq -n --arg v "${ETIQUETA#v}" --arg fecha "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --arg mac "$base/$mac" --rawfile mac_firma "$mac.sig" \
+              --arg win "$base/$win" --rawfile win_firma "$win.sig" \
+              '{version: $v, notes: "", pub_date: $fecha, platforms: {
+                 "darwin-aarch64": {url: $mac, signature: $mac_firma},
+                 "windows-x86_64": {url: $win, signature: $win_firma}}}' > latest.json
+            cat latest.json
+            extra="$mac latest.json"
+          else
+            echo "sin firmas: el release sale sin actualizaciones"
+            extra=""
+          fi
+          gh release create "$ETIQUETA" --repo "$REPO" --draft --verify-tag --title "$ETIQUETA" *.exe *.msi *.dmg $extra

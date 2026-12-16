@@ -24,6 +24,7 @@ import { usePantalla } from './features/navegacion/pantallas';
 import { PantallaManual } from './features/manual/PantallaManual';
 import { Buscador } from './features/navegacion/Buscador';
 import { PasateADentalCore } from './features/comunidad/PasateADentalCore';
+import { VersionNueva } from './features/comunidad/VersionNueva';
 // importarla arranca la escucha del chat (features/chat/chat.ts) aunque la pantalla no esté abierta
 import { PantallaChat } from './features/chat/PantallaChat';
 
@@ -41,5 +42,6 @@ createRoot(document.getElementById('root')!).render(
         <Raiz />
         <Buscador />
         <PasateADentalCore />
+        <VersionNueva />
     </React.StrictMode>,
 );
