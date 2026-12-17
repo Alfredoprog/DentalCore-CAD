@@ -54,6 +54,12 @@ const FilaCota: React.FC<{ c: Cota }> = ({ c }) => (
     </div>
 );
 
+/** Uno de los cuatro números del portón (presupuesto, pared mínima, fresable, estanca). `ok` null = todavía sin medir. */
+export interface IndicadorPorton { t: string; v: string; d: string; ok: boolean | null }
+
+const ICONO_PORTON = (ok: boolean | null) => (ok === null ? 'hourglass_empty' : ok ? 'check_circle' : 'error');
+const COLOR_PORTON = (ok: boolean | null) => (ok === null ? 'text-faint' : ok ? 'text-ok' : 'text-riesgo');
+
 interface Props {
     paso: DefinicionPaso;
     /** RGB del tono del paso, para el chip del ícono. */
@@ -62,12 +68,83 @@ interface Props {
     bloqueo: string | null;
     confirmado: boolean;
     onConfirmar: () => void;
+    /** EL PORTÓN: los cuatro números que deciden si se fabrica. Antes eran una fila de tarjetas debajo de todo; ahora van
+     *  acá, y con el panel plegado quedan como cuatro puntos con su valor — siempre a la vista, en todos los pasos. */
+    porton: IndicadorPorton[];
+    /** Plegado: queda una pastilla con el paso, el portón y «Confirmar», y el modelo se ve entero. */
+    plegado: boolean;
+    onPlegar: (v: boolean) => void;
 }
 
-export const PanelPasoCAD: React.FC<Props> = ({
-    paso, tono, resultado, bloqueo, confirmado, onConfirmar,
+const PortonGrilla: React.FC<{ porton: IndicadorPorton[] }> = ({ porton }) => (
+    <div data-tour="porton" className="isla !rounded-2xl p-1.5 grid grid-cols-2 gap-1 shrink-0" aria-label="Portón">
+        {porton.map((m) => (
+            <div key={m.t} title={m.d} className="flex items-center gap-2 px-2 py-1.5 rounded-xl bg-surface-muted/60">
+                <span className={`material-symbols-outlined text-[17px] ${COLOR_PORTON(m.ok)}`}>{ICONO_PORTON(m.ok)}</span>
+                <span className="min-w-0">
+                    <span className="block text-[9.5px] font-bold uppercase tracking-[0.08em] text-faint truncate">{m.t}</span>
+                    <span className={`block text-[13px] font-extrabold tabular-nums leading-tight truncate ${m.ok === null ? 'text-faint' : 'text-body'}`}>{m.v}</span>
+                </span>
+            </div>
+        ))}
+    </div>
+);
+
+const BotonConfirmar: React.FC<{ resultado: ResultadoPaso | null; confirmado: boolean; onConfirmar: () => void; chico?: boolean }> = ({
+    resultado, confirmado, onConfirmar, chico,
 }) => (
-    <aside data-tour="panel" className="entra w-[310px] shrink-0 flex flex-col gap-3 min-h-0" style={{ animationDelay: '200ms' }}>
+    <button
+        id={chico ? 'confirmar-paso-plegado' : undefined}
+        onClick={onConfirmar}
+        disabled={!resultado?.aprueba || confirmado}
+        className={`${chico ? 'h-[32px] px-3 rounded-xl text-[12px]' : 'h-[46px] rounded-2xl text-[14px]'} font-bold shrink-0 whitespace-nowrap transition-colors ${
+            confirmado
+                ? 'bg-emerald-50 text-ok ring-1 ring-emerald-200 cursor-default'
+                : resultado?.aprueba
+                    ? 'btn-primario'
+                    : 'bg-white/60 text-faint ring-1 ring-line cursor-not-allowed'
+        }`}
+    >
+        {confirmado ? 'Confirmado'
+            : resultado?.esPropuesta ? (chico ? 'Confirmar' : 'Confirmar propuesta')
+                : (chico ? 'Confirmar' : 'Confirmar paso')}
+    </button>
+);
+
+export const PanelPasoCAD: React.FC<Props> = ({
+    paso, tono, resultado, bloqueo, confirmado, onConfirmar, porton, plegado, onPlegar,
+}) => plegado ? (
+    // PLEGADO: arriba a la derecha, flotando sobre el lienzo (fuera del flujo: así la zona libre llega hasta el borde y la
+    // cámara recentra), del tamaño de lo que dice. Los avisos no se pierden: el triángulo con su número
+    // abre el panel.
+    <aside data-tour="panel" className="entra absolute top-0 right-4 z-10 isla !rounded-[16px] flex items-center gap-2 p-1.5 pl-2"
+           style={{ ['--tono' as string]: tono ?? '13 61 158' }}>
+        <span className="chip-tono grid place-items-center w-8 h-8 rounded-xl">
+            <span className="material-symbols-outlined text-[18px]">{paso.icono}</span>
+        </span>
+        <span className="text-[13px] font-extrabold tracking-tight">{paso.titulo}</span>
+        {confirmado && <span className="material-symbols-outlined text-[16px] text-ok">check_circle</span>}
+        <span data-tour="porton" className="flex items-center gap-1 px-1.5" aria-label="Portón">
+            {porton.map((m) => (
+                <span key={m.t} title={`${m.t}: ${m.v} — ${m.d}`} className={`material-symbols-outlined text-[16px] ${COLOR_PORTON(m.ok)}`}>
+                    {ICONO_PORTON(m.ok)}
+                </span>
+            ))}
+        </span>
+        {!!resultado?.avisos.length && (
+            <button onClick={() => onPlegar(false)} title="Hay avisos del paso: abrir el panel"
+                    className="flex items-center gap-0.5 px-1.5 h-[26px] rounded-lg bg-amber-50 text-aviso text-[11px] font-bold">
+                <span className="material-symbols-outlined text-[15px]">warning</span>{resultado.avisos.length}
+            </button>
+        )}
+        {!bloqueo && <BotonConfirmar resultado={resultado} confirmado={confirmado} onConfirmar={onConfirmar} chico />}
+        <button id="panel-paso-abrir" onClick={() => onPlegar(false)} title="Abrir el panel del paso"
+                className="grid place-items-center w-8 h-8 rounded-xl text-muted hover:text-body hover:bg-surface-muted">
+            <span className="material-symbols-outlined text-[19px]">right_panel_open</span>
+        </button>
+    </aside>
+) : (
+    <aside data-tour="panel" className="entra w-[310px] shrink-0 flex flex-col gap-3 min-h-0 pointer-events-none [&_*]:pointer-events-auto [&_.hueco]:pointer-events-none" style={{ animationDelay: '200ms' }}>
         <div key={paso.id} className="entra isla relative overflow-hidden p-4 shrink-0" style={{ ['--tono' as string]: tono ?? '13 61 158' }}>
             <div className="pointer-events-none absolute -top-10 -right-10 w-32 h-32 rounded-full blur-2xl" style={{ background: `rgb(${tono ?? '13 61 158'} / 0.16)` }} />
             <div className="relative flex items-center gap-3">
@@ -80,6 +157,10 @@ export const PanelPasoCAD: React.FC<Props> = ({
                         check_circle
                     </span>
                 )}
+                <button id="panel-paso-plegar" onClick={() => onPlegar(true)} title="Plegar el panel para ver el modelo entero"
+                        className="grid place-items-center w-8 h-8 -mr-1 rounded-xl text-muted hover:text-body hover:bg-surface-muted">
+                    <span className="material-symbols-outlined text-[19px]">right_panel_close</span>
+                </button>
             </div>
             <p className="relative mt-3 text-[12px] leading-[1.5] text-muted">{paso.ayuda}</p>
             {/* Que se pueda rastrear un número hasta el código que lo produjo es la mitad de
@@ -95,8 +176,10 @@ export const PanelPasoCAD: React.FC<Props> = ({
                 </span>
                 <p className="text-[12px] leading-[1.5] text-muted">{bloqueo}</p>
             </div>
-        ) : (
-            <div className="flex-1 min-h-0 flex flex-col gap-3">
+        ) : null}
+        {bloqueo && (<><div className="hueco flex-1" /><PortonGrilla porton={porton} /></>)}
+        {bloqueo ? null : (
+            <div className="hueco flex-1 min-h-0 flex flex-col gap-3">
                 {resultado && resultado.cotas.length > 0 && (
                     // se achica con su propio scroll: con muchas cotas y avisos empujaba «Confirmar» fuera de una
                     // ventana de 768 px de alto (Oclusión de un pilar de puente, 11/12)
@@ -122,7 +205,7 @@ export const PanelPasoCAD: React.FC<Props> = ({
                     </div>
                 )}
 
-                <div className="flex-1" />
+                <div className="hueco flex-1" />
 
                 {resultado?.esPropuesta && !confirmado && (
                     <p className="text-[11px] leading-[1.45] text-muted px-1">
@@ -131,21 +214,9 @@ export const PanelPasoCAD: React.FC<Props> = ({
                     </p>
                 )}
 
-                <button
-                    onClick={onConfirmar}
-                    disabled={!resultado?.aprueba || confirmado}
-                    className={`h-[48px] rounded-2xl text-[14px] font-bold shrink-0 transition-colors ${
-                        confirmado
-                            ? 'bg-emerald-50 text-ok ring-1 ring-emerald-200 cursor-default'
-                            : resultado?.aprueba
-                                ? 'btn-primario'
-                                : 'bg-white/60 text-faint ring-1 ring-line cursor-not-allowed'
-                    }`}
-                >
-                    {confirmado ? 'Confirmado'
-                        : resultado?.esPropuesta ? 'Confirmar propuesta'
-                            : 'Confirmar paso'}
-                </button>
+                <PortonGrilla porton={porton} />
+
+                <BotonConfirmar resultado={resultado} confirmado={confirmado} onConfirmar={onConfirmar} />
             </div>
         )}
     </aside>

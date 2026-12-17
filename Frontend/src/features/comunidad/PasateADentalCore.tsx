@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { usePantalla } from '../navegacion/pantallas';
 
 /**
@@ -7,12 +7,34 @@ import { usePantalla } from '../navegacion/pantallas';
  * uno que no vuelve nunca no sirve. Va sobre la vista 3D, nunca sobre los controles ni las medidas: en el diseño a la
  * izquierda (arriba de las medidas de abajo); en las otras pantallas la columna de la izquierda es de controles y va a
  * la derecha.
+ *
+ * 18/12: con un caso abierto en la pantalla de diseño el lienzo es la ventana entera, y la tarjeta tapaba el modelo.
+ * Ahí se va y queda `EnlaceDentalCore`, una pastilla en la barra de arriba. La pantalla avisa con `avisarCasoAbierto`.
  */
 // La marca `utm_*` dice en las estadísticas del sitio cuántos llegaron desde el CAD. En la app de escritorio el enlace lo
 // abre el navegador del sistema (`Desktop/src-tauri/src/main.rs`, `on_new_window`).
 const SITIO = 'https://dentalcore.app/?utm_source=dentalcore-cad&utm_medium=app&utm_campaign=pasate';
 const CLAVE = 'dentalcore-pasate-oculto-hasta';
 const SEMANA_MS = 7 * 24 * 60 * 60 * 1000;
+
+const EVENTO_CASO = 'dentalcore-cad:caso-abierto';
+let casoAbierto = false;
+/** La pantalla de diseño dice si hay un caso abierto: con uno, la tarjeta deja el lienzo libre. */
+export const avisarCasoAbierto = (abierto: boolean) => {
+    if (abierto === casoAbierto) return;
+    casoAbierto = abierto;
+    window.dispatchEvent(new Event(EVENTO_CASO));
+};
+
+/** El enlace chico, para la barra de arriba mientras se diseña. */
+export const EnlaceDentalCore: React.FC = () => (
+    <a id="enlace-dentalcore" href={SITIO} target="_blank" rel="noreferrer"
+       title="¿Querés hacer odontología digital de calidad? Pasate a DentalCore: la ficha clínica, las imágenes y la agenda de tu consultorio en un solo lugar."
+       className="relative shrink-0 whitespace-nowrap flex items-center gap-1.5 pl-2.5 pr-2 h-[30px] rounded-full text-[12px] font-bold bg-white text-[#0d3d9e] hover:bg-sky-50">
+        <span><span className="hidden xl:inline">Pasate a </span>DentalCore</span>
+        <span className="material-symbols-outlined text-[15px]">open_in_new</span>
+    </a>
+);
 
 const oculto = () => {
     try { return Date.now() < Number(localStorage.getItem(CLAVE) ?? 0); } catch { return false; }
@@ -21,7 +43,13 @@ const oculto = () => {
 export const PasateADentalCore: React.FC = () => {
     const pantalla = usePantalla();
     const [visible, setVisible] = useState(() => !oculto());
-    if (!visible) return null;
+    const [hayCaso, setHayCaso] = useState(casoAbierto);
+    useEffect(() => {
+        const ver = () => setHayCaso(casoAbierto);
+        window.addEventListener(EVENTO_CASO, ver);
+        return () => window.removeEventListener(EVENTO_CASO, ver);
+    }, []);
+    if (!visible || (!pantalla && hayCaso)) return null;
 
     const cerrar = () => {
         try { localStorage.setItem(CLAVE, String(Date.now() + SEMANA_MS)); } catch { /* sin almacenamiento: se cierra por esta vez */ }

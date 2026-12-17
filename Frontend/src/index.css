@@ -194,6 +194,12 @@ body { @apply bg-app text-body font-sans; }
         radial-gradient(rgb(147 187 255 / 0.08) 1px, transparent 1.2px) 0 0 / 22px 22px,
         linear-gradient(180deg, #0c1a36 0%, #060f22 100%);
 }
+.estudio.oscuro .lienzo-pleno {
+    background:
+        radial-gradient(ellipse 70% 60% at 50% 45%, rgb(59 130 246 / 0.18) 0%, rgb(59 130 246 / 0) 70%),
+        linear-gradient(180deg, #0c1a36 0%, #050d1f 100%);
+}
+.estudio.oscuro .grilla-mm { --grilla: 147 187 255; }
 .estudio.oscuro .lienzo-marco {
     box-shadow: var(--sombra-isla), inset 0 0 0 1px rgb(147 187 255 / 0.10), inset 0 -40px 80px -40px rgb(0 0 0 / 0.5);
 }
@@ -270,6 +276,21 @@ body { @apply bg-app text-body font-sans; }
             radial-gradient(circle at 50% 42%, rgb(255 255 255 / 0.95) 0%, rgb(255 255 255 / 0) 55%),
             radial-gradient(rgb(13 61 158 / 0.07) 1px, transparent 1.2px) 0 0 / 22px 22px,
             linear-gradient(180deg, #e9f0fb 0%, #d5e1f3 100%);
+    }
+    /* El lienzo de fondo de la pantalla de diseño (ventana entera, detrás de los paneles): luz de estudio al centro y la
+     * grilla en milímetros encima (`.grilla-mm`, el tamaño lo pone `LienzoCAD` según el zoom). */
+    .lienzo-pleno {
+        background:
+            radial-gradient(ellipse 70% 60% at 50% 45%, rgb(255 255 255 / 0.9) 0%, rgb(255 255 255 / 0) 70%),
+            linear-gradient(180deg, #e6eefa 0%, #cfdcf0 100%);
+    }
+    .grilla-mm {
+        --grilla: 13 61 158;
+        background-image:
+            linear-gradient(to right, rgb(var(--grilla) / 0.13) 1px, transparent 1px),
+            linear-gradient(to bottom, rgb(var(--grilla) / 0.13) 1px, transparent 1px),
+            linear-gradient(to right, rgb(var(--grilla) / 0.055) 1px, transparent 1px),
+            linear-gradient(to bottom, rgb(var(--grilla) / 0.055) 1px, transparent 1px);
     }
     .lienzo-marco {
         border-radius: 28px;

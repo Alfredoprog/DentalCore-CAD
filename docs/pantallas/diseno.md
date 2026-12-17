@@ -51,14 +51,35 @@ no hay espesor que medir. Un paso bloqueado dice qué falta, no «no disponible�
 - **Una cota sin `fuente`** no se muestra como número: aparece como un campo a completar. El
   Motor se niega a trabajar sin procedencia y la pantalla hace lo mismo.
 
-## La barra del portón
+## El lienzo de fondo
+
+La vista 3D ocupa **la ventana entera**, detrás de todo (`LienzoCAD` con `pantallaCompleta`): la barra de
+arriba, los pasos, el riel de herramientas y el panel del paso flotan encima. La caja `data-tour="lienzo"` es
+la **zona libre** —el hueco entre los paneles—, donde van los controles que flotan sobre el modelo.
+
+- **La cámara centra la imagen en la zona libre** (`centroVista` → `setViewOffset`), no en la ventana: el
+  modelo no queda debajo del panel. El clic y la proyección de puntos usan la misma matriz, así que caen
+  donde se ve (verificado midiendo dos puntos sobre la arcada).
+- **La grilla está en milímetros de verdad**: la escala se recalcula con el zoom, a la distancia del centro
+  de giro; abajo a la derecha dice cuánto mide el cuadro.
+- El lienzo es `position: fixed`: nada entre él y `.estudio` puede llevar `transform` (por eso la zona libre
+  no tiene la animación de entrada).
+- Las otras pantallas siguen con el lienzo en su tarjeta.
+
+## El portón
 
 Los cuatro números que deciden si la pieza sirve, **siempre visibles, en todos los pasos**:
 
     presupuesto de error · espesor de pared · fabricabilidad · estanqueidad
 
+Viven en el panel del paso, arriba de «Confirmar». El panel se **pliega** (queda una pastilla arriba a la
+derecha con el paso, los cuatro como puntos de color, los avisos y «Confirmar», y el modelo se ve entero);
+la elección se recuerda (`cad.panel-plegado`).
+
 Es el equivalente en pantalla de lo que el Motor hace en `exportar_corona`: la pieza no se
 entrega con un aviso al costado, porque el aviso se ignora y el archivo se fabrica.
+
+El aviso de DentalCore no tapa el modelo: con un caso abierto pasa a ser un enlace en la barra de arriba.
 
 ## El paso «Caso» tapa el lienzo
 

@@ -50,7 +50,7 @@ const decorado = () => {
             background:rgb(10 27 70/.88);color:#fff;font:600 18px/1.35 system-ui,sans-serif;text-align:center;pointer-events:none;
             box-shadow:0 10px 30px -10px rgb(0 0 0/.5);transition:opacity .25s}
           #__sub b{color:#7dd3fc} #__sub small{display:block;font-weight:500;font-size:14px;color:#cbd5e1;margin-top:3px}
-          [data-tour="lienzo"] .bottom-3.right-3{display:none}`;
+          [data-tour="lienzo"] .bottom-3.right-3,[data-tour="lienzo"] .right-3[class*="bottom-[42px]"]{display:none}`;
         document.head.append(css);
         const c = Object.assign(document.createElement('div'), { id: '__cur' });
         const s = Object.assign(document.createElement('div'), { id: '__sub' });
@@ -148,7 +148,8 @@ async function clip(nombre, cuerpo, { conPorton = false, conPasos = false } = {}
     const fin = Date.now() / 1000 - saltado;
     const l = await rect('[data-tour="lienzo"]'), p = await rect('[data-tour="panel"]');
     const arriba = conPasos ? await rect('[data-tour="pasos"]') : l;
-    const abajo = conPorton ? await rect('[data-tour="porton"]') : l;
+    // el portón vive en el panel del paso desde el 18/12: el recorte llega hasta el pie del panel (su «Confirmar»)
+    const abajo = conPorton ? p : l;
     const x = Math.round(l.x) - 6, y = Math.round(arriba.y) - 6;
     const w = Math.round(p.x + p.w - l.x) + 12, h = Math.round(abajo.y + abajo.h - arriba.y) + 12;
     const lista = cuadros.map((c, i) => `file '${c.f}'\nduration ${durar(c.t, cuadros[i + 1]?.t ?? fin).toFixed(4)}`).join('\n')

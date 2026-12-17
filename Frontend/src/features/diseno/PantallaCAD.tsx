@@ -5,6 +5,7 @@ import { LienzoCAD } from './LienzoCAD';
 import { PanelPasoCAD } from './PanelPasoCAD';
 import { BienvenidaCAD, GuiaPaso, RecorridoCAD, TOUR_VISTO } from '../tour/TourCAD';
 import { ReportarCAD } from '../comunidad/ReportarCAD';
+import { avisarCasoAbierto, EnlaceDentalCore } from '../comunidad/PasateADentalCore';
 import type { ModoTour } from '../tour/TourCAD';
 import { Experimental, EXPERIMENTAL, TRABAJOS, irA } from '../navegacion/pantallas';
 import { EVENTO_BUSCAR, EVENTO_TIPO } from '../navegacion/Buscador';
@@ -598,11 +599,30 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const [carpeta, setCarpeta] = useState(() => localStorage.getItem('cad.carpeta') ?? '');
     // el tema del estudio: claro de día, oscuro para el gabinete con luz baja; se recuerda entre sesiones
     const [oscuro, setOscuro] = useState(() => localStorage.getItem('cad.tema') === 'oscuro');
+    // El panel del paso plegado (queda la pastilla) y dónde cae el centro del hueco entre paneles: ahí centra la cámara.
+    const [pasoPlegado, setPasoPlegado] = useState(() => { try { return !!localStorage.getItem('cad.panel-plegado'); } catch { return false; } });
+    const zonaLibre = useRef<HTMLDivElement>(null);
+    const [centroVista, setCentroVista] = useState<[number, number]>([0, 0]);
+    useEffect(() => {
+        const z = zonaLibre.current;
+        if (!z) return;
+        const medir = () => {
+            const r = z.getBoundingClientRect();
+            const c: [number, number] = [Math.round(r.left + r.width / 2 - innerWidth / 2), Math.round(r.top + r.height / 2 - innerHeight / 2)];
+            setCentroVista((v) => (v[0] === c[0] && v[1] === c[1] ? v : c));
+        };
+        medir();
+        const ro = new ResizeObserver(medir);
+        ro.observe(z);
+        addEventListener('resize', medir);
+        return () => { ro.disconnect(); removeEventListener('resize', medir); };
+    }, []);
     useEffect(() => { localStorage.setItem('cad.tema', oscuro ? 'oscuro' : 'claro'); }, [oscuro]);
     const [catalogo, setCatalogo] = useState<Catalogo | null>(null);
     const [errorCaso, setErrorCaso] = useState<string | null>(null);
     const [leyendo, setLeyendo] = useState(false);
     const [abierta, setAbierta] = useState<PiezaCaso | null>(null);
+    useEffect(() => { avisarCasoAbierto(!!abierta); return () => avisarCasoAbierto(false); }, [!!abierta]); // eslint-disable-line react-hooks/exhaustive-deps
     const [malla, setMalla] = useState<MallaAbierta | null>(null);
     const [clics, setClics] = useState<[number, number, number][]>([]);
     /** El margen que trae el proyecto de otro CAD para el escaneo abierto: se valida igual que uno trazado a mano;
@@ -1831,7 +1851,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
 
     return (
         <div className={`estudio${oscuro ? ' oscuro' : ''} fixed inset-0 z-40 bg-app text-body flex flex-col`}>
-            <header data-tour="cabecera" className="entra relative mx-4 mt-3 h-[58px] rounded-[20px] flex items-center gap-3 pl-3 pr-4 text-white overflow-hidden shrink-0"
+            <header data-tour="cabecera" className="entra relative z-20 mx-4 mt-2.5 h-[48px] rounded-[18px] flex items-center gap-3 pl-3 pr-4 text-white overflow-hidden shrink-0"
                     style={{ background: 'linear-gradient(120deg, #0a2b74 0%, #0d3d9e 45%, #1d5fd6 100%)', boxShadow: '0 12px 30px -12px rgb(13 61 158 / 0.6)' }}>
                 {/* brillo de la barra: una mancha de luz que la vuelve superficie y no franja plana */}
                 <div className="pointer-events-none absolute -top-16 right-24 w-72 h-40 rounded-full bg-sky-300/25 blur-3xl" />
@@ -1839,42 +1859,43 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                 <img src="/marca/logo-blanco.svg" alt="DentalCore" className="relative h-[22px] w-auto ml-1 select-none" draggable={false} />
                 <span className="relative px-2 h-[22px] grid place-items-center rounded-md bg-white text-[#0d3d9e] text-[11px] font-extrabold tracking-wider">CAD</span>
                 <span className="relative material-symbols-outlined text-base text-white/50 ml-1">chevron_right</span>
-                <span className="relative text-[14px] font-semibold text-white/85 truncate">
+                <span className="relative min-w-0 text-[14px] font-semibold text-white/85 truncate">
                     {abierta ? `${abierta.etiqueta} · ${abierta.archivo}` : 'Sin caso abierto'}
                 </span>
-                <div className="flex-1" />
+                <div className="flex-1 min-w-2" />
+                {abierta && <EnlaceDentalCore />}
                 <button id="boton-buscar" onClick={() => window.dispatchEvent(new Event(EVENTO_BUSCAR))} title="Buscar en los menús (⌘K / Ctrl+K)"
-                        className="flex items-center gap-1.5 pl-2.5 pr-2.5 h-[30px] rounded-full text-[12px] font-bold ring-1 bg-white/12 ring-white/25 hover:bg-white/20">
+                        className="flex items-center gap-1.5 pl-2.5 pr-2.5 h-[30px] shrink-0 whitespace-nowrap rounded-full text-[12px] font-bold ring-1 bg-white/12 ring-white/25 hover:bg-white/20">
                     <span className="material-symbols-outlined text-[17px]">search</span>
-                    Buscar
+                    <span className="hidden xl:inline">Buscar</span>
                 </button>
                 <MenuTrabajos />
                 <button data-tour="guia" onClick={() => cambiarTour(tour === 'guia' ? null : 'guia')}
                         title="La guía del paso: qué hacer, para qué sirve, conceptos y errores frecuentes"
-                        className={`relative flex items-center gap-1.5 pl-2.5 pr-3 h-[30px] rounded-full text-[12px] font-bold ring-1 ${
+                        className={`relative flex items-center gap-1.5 pl-2.5 pr-3 h-[30px] shrink-0 whitespace-nowrap rounded-full text-[12px] font-bold ring-1 ${
                             tour === 'guia' ? 'bg-white text-[#0d3d9e] ring-white' : 'bg-white/12 ring-white/25 hover:bg-white/20'}`}>
                     <span className="material-symbols-outlined text-[17px]">school</span>
                     Guía
                 </button>
                 <button id="reportar" onClick={() => setReportando(true)} title="Reportar un error o sugerir una mejora: el CAD es de código abierto"
-                        className="relative flex items-center gap-1.5 pl-2.5 pr-3 h-[30px] rounded-full text-[12px] font-bold ring-1 bg-white/12 ring-white/25 hover:bg-white/20">
+                        className="relative flex items-center gap-1.5 pl-2.5 pr-3 h-[30px] shrink-0 whitespace-nowrap rounded-full text-[12px] font-bold ring-1 bg-white/12 ring-white/25 hover:bg-white/20">
                     <span className="material-symbols-outlined text-[17px]">forum</span>
-                    Reportar / sugerir
+                    <span className="hidden xl:inline">Reportar</span>
                 </button>
                 <button id="tema-oscuro" onClick={() => setOscuro((o) => !o)} title={oscuro ? 'Tema claro' : 'Tema oscuro'}
                         aria-pressed={oscuro}
-                        className="relative grid place-items-center w-[30px] h-[30px] rounded-full bg-white/12 ring-1 ring-white/25 hover:bg-white/20">
+                        className="relative grid place-items-center w-[30px] h-[30px] shrink-0 whitespace-nowrap rounded-full bg-white/12 ring-1 ring-white/25 hover:bg-white/20">
                     <span className="material-symbols-outlined text-[17px]">{oscuro ? 'light_mode' : 'dark_mode'}</span>
                 </button>
                 <button onClick={() => cambiarTour('bienvenida')} title="Volver a ver la bienvenida y el recorrido"
-                        className="relative grid place-items-center w-[30px] h-[30px] rounded-full bg-white/12 ring-1 ring-white/25 hover:bg-white/20">
+                        className="relative grid place-items-center w-[30px] h-[30px] shrink-0 whitespace-nowrap rounded-full bg-white/12 ring-1 ring-white/25 hover:bg-white/20">
                     <span className="material-symbols-outlined text-[17px]">help</span>
                 </button>
                 {/* Se cuenta solo: puentear un paso y olvidarse de sacar el cartel no puede
                     pasar, porque el cartel sale de la misma lista. */}
                 {motorCaido ? (
                     <span title={motorCaido}
-                          className="relative flex items-center gap-2 pl-2 pr-3 h-[30px] rounded-full bg-rose-500/25 ring-1 ring-rose-200/40 text-[11.5px] font-bold">
+                          className="relative flex items-center gap-2 pl-2 pr-3 h-[30px] shrink-0 whitespace-nowrap rounded-full bg-rose-500/25 ring-1 ring-rose-200/40 text-[11.5px] font-bold">
                         <span className="w-2 h-2 rounded-full bg-rose-300" />
                         Motor caído
                     </span>
@@ -1884,10 +1905,10 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                           + Object.keys(capacidades.operaciones).join(', ')
                           + (PUENTEADOS.length < PASOS.length ? ' · el resto de los pasos todavía no está conectado (sin números)' : '')
                         : 'preguntando al Motor…'}
-                          className="relative flex items-center gap-2 pl-2.5 pr-3 h-[30px] rounded-full bg-white/12 ring-1 ring-white/25 text-[11.5px] font-bold"
+                          className="relative flex items-center gap-2 pl-2.5 pr-3 h-[30px] shrink-0 whitespace-nowrap rounded-full bg-white/12 ring-1 ring-white/25 text-[11.5px] font-bold"
                     >
                         <span className={`w-2 h-2 rounded-full ${capacidades ? (PUENTEADOS.length === PASOS.length ? 'bg-emerald-300 punto-vivo' : 'bg-amber-300') : 'bg-white/50'}`} />
-                        {capacidades ? `Motor conectado · ${PUENTEADOS.length}/${PASOS.length} pasos` : 'buscando el Motor…'}
+                        {capacidades ? `Motor · ${PUENTEADOS.length}/${PASOS.length}` : 'buscando el Motor…'}
                     </span>
                 )}
                 {onCerrar && (
@@ -1901,7 +1922,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                 no hay ahuecado. Un tablero plano invita a apretar «exportar» primero. */}
             {/* centrado con márgenes automáticos y no con justify-center: en una ventana angosta (1100 px) el centrado
                 cortaba los dos extremos sin poder llegar a ellos; así arranca a la izquierda y se desplaza */}
-            <nav data-tour="pasos" className="entra flex items-center gap-1.5 px-5 py-3 shrink-0 overflow-x-auto [scrollbar-width:thin] [&>:first-child]:ml-auto [&>:last-child]:mr-auto" style={{ animationDelay: '60ms' }}>
+            <nav data-tour="pasos" className="entra relative z-20 pointer-events-none [&>*]:pointer-events-auto flex items-center gap-1.5 px-5 py-2.5 shrink-0 overflow-x-auto [scrollbar-width:thin] [&>:first-child]:ml-auto [&>:last-child]:mr-auto" style={{ animationDelay: '60ms' }}>
                 <span data-tour="tipo" className="inline-flex items-center gap-1 mr-3 p-1 rounded-full bg-white/70 shadow-[var(--sombra-isla)]" role="group" aria-label="Qué se diseña">
                     {([['corona', 'Corona', 'dentistry'], ['carilla', 'Carilla', 'layers'], ['incrustacion', 'Incrustación', 'deployed_code'], ['onlay', 'Onlay', 'select_all'], ['perno', 'Perno muñón', 'vertical_align_bottom'], ['telescopica', 'Telescópica', 'stacks']] as const).map(([k, et, ic]) => (
                         <button key={k} id={`disenar-${k}`} aria-pressed={tipo === k} disabled={armando || !!puenteMedido}
@@ -1929,7 +1950,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                 disabled={!!bloq}
                                 title={bloq ?? p.ayuda}
                                 style={{ ['--tono' as string]: TONO[p.id] }}
-                                className={`levita flex items-center gap-2 pl-1.5 pr-3.5 h-[40px] rounded-full text-[12.5px] font-bold ${
+                                className={`levita flex items-center gap-2 pl-1.5 pr-3.5 h-[36px] rounded-full text-[12.5px] font-bold ${
                                     actual ? 'btn-primario'
                                         : hecho ? 'bg-white text-body shadow-[var(--sombra-isla)] hover:shadow-[var(--sombra-flota)]'
                                             : bloq ? 'text-faint cursor-not-allowed'
@@ -1953,9 +1974,9 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                 })}
             </nav>
 
-            <div className="flex-1 min-h-0 flex gap-3 px-5 pb-3">
+            <div className="relative flex-1 min-h-0 flex gap-3 px-4 pb-4">
                 {/* El riel de herramientas del lienzo, 42 px como en el planificador. */}
-                <div data-tour="herramientas" className="entra isla self-start flex flex-col gap-1 p-1.5 shrink-0 !rounded-[18px]" style={{ animationDelay: '120ms' }}>
+                <div data-tour="herramientas" className="entra relative z-10 isla self-start flex flex-col gap-1 p-1.5 shrink-0 !rounded-[18px]" style={{ animationDelay: '120ms' }}>
                     <button id="herr-medir" title="Medir: clic en dos puntos (distancia) o tres (y el ángulo en el del medio)"
                             onClick={() => { setMidiendo((m) => !m); setMedida([]); }}
                             className={`levita grid place-items-center w-[40px] h-[40px] rounded-xl ${midiendo ? 'btn-primario' : 'text-muted hover:text-body hover:bg-surface-muted'}`}>
@@ -1987,8 +2008,14 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                               onIrA={(p) => !motivoBloqueo(PASOS.find((x) => x.id === p)!, listosEf) && setActivo(p)} />
                 )}
 
-                <div data-tour="lienzo" className="entra flex-1 min-w-0 relative overflow-hidden lienzo-marco lienzo-fondo" style={{ animationDelay: '160ms' }}>
+                {/* LA ZONA LIBRE. El dibujo 3D ocupa la ventana entera, detrás de todo (`pantallaCompleta`); esta caja es el
+                    hueco entre los paneles, donde van los controles que flotan sobre el modelo, y la cámara centra la
+                    imagen en ella. Sin `entra` ni nada con `transform`: el lienzo es `fixed` y un transform en un
+                    ancestro lo encerraría en esta caja. */}
+                <div ref={zonaLibre} data-tour="lienzo" className={`flex-1 min-w-0 relative z-0 overflow-hidden ${pasoPlegado ? '[&_#panel-capas]:top-[54px]' : ''}`}>
                     <LienzoCAD
+                        pantallaCompleta
+                        centroVista={centroVista}
                         vista={vistaLienzo}
                         ejeOclusal={corona?.oclusal ?? null}
                         materiales={verEnciaRosa && enciaRosaHecha?.archivo && activo === 'solido' ? { pieza: 'encia' } : undefined}
@@ -2139,12 +2166,11 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                     )}
                     {/* Abajo a la derecha y no arriba a la izquierda: el paso «Caso» ocupa
                         esa esquina con la lista de archivos y le cortaba la mitad al cartel. */}
-                    <div className="absolute bottom-3 right-3 max-w-[60%] flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-app/80 backdrop-blur text-[11px] font-bold text-muted">
-                        <span className="material-symbols-outlined text-[15px] text-acento">dentistry</span>
+                    <div title={malla ? `La vista está a ${(malla.vista_error_max_mm * 1000).toFixed(0)} µm de la malla de trabajo (${malla.fuente_vista})` : undefined}
+                         className="absolute bottom-[42px] right-3 flex items-center gap-1.5 px-2 h-[24px] rounded-md vidrio text-[10.5px] font-semibold text-muted tabular-nums">
+                        <span className="material-symbols-outlined text-[14px] text-acento">dentistry</span>
                         {malla
-                            ? `${malla.triangulos.toLocaleString('es-AR')} triángulos · la vista `
-                              + `está a ${(malla.vista_error_max_mm * 1000).toFixed(0)} µm de la `
-                              + `malla de trabajo (${malla.fuente_vista})`
+                            ? `${malla.triangulos.toLocaleString('es-AR')} triángulos · vista a ${(malla.vista_error_max_mm * 1000).toFixed(0)} µm`
                             : 'Corona 16 · biblioteca propia (ejemplo)'}
                     </div>
                     {/* LOS ANCLAJES. Van sobre el lienzo y no en el riel de la izquierda:
@@ -3288,6 +3314,9 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                 </div>
 
                 <PanelPasoCAD
+                    porton={porton(solido, envio, puenteMedido)}
+                    plegado={pasoPlegado}
+                    onPlegar={(v) => { setPasoPlegado(v); try { localStorage.setItem('cad.panel-plegado', v ? '1' : ''); } catch { /* sin almacenamiento */ } }}
                     paso={tipo === 'carilla' && paso.ayudaCarilla ? { ...paso, ayuda: paso.ayudaCarilla } : paso}
                     tono={TONO[paso.id]}
                     resultado={res}
@@ -3297,23 +3326,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                 />
             </div>
 
-            {/* LA BARRA DEL PORTÓN. Siempre visible, en todos los pasos. */}
-            <div data-tour="porton" className="entra flex items-stretch gap-3 px-5 pb-4 shrink-0" style={{ animationDelay: '220ms' }}>
-                {porton(solido, envio, puenteMedido).map((m) => (
-                    <div key={m.t} title={m.d}
-                         className="isla levita flex-1 flex items-center gap-3 pl-2 pr-4 h-[52px] !rounded-2xl">
-                        <span className={`grid place-items-center w-9 h-9 rounded-xl ${m.ok === null ? 'bg-surface-muted text-faint' : m.ok ? 'bg-emerald-50 text-ok ring-1 ring-emerald-200' : 'bg-rose-50 text-riesgo ring-1 ring-rose-200'}`}>
-                            <span className="material-symbols-outlined text-[19px]">
-                                {m.ok === null ? 'hourglass_empty' : m.ok ? 'check_circle' : 'error'}
-                            </span>
-                        </span>
-                        <span className="flex-1 min-w-0">
-                            <span className="block text-[10px] font-bold uppercase tracking-[0.08em] text-faint truncate">{m.t}</span>
-                            <span className={`block text-[15px] font-extrabold tabular-nums leading-tight ${m.ok === null ? 'text-faint' : 'text-body'}`}>{m.v}</span>
-                        </span>
-                    </div>
-                ))}
-            </div>
+            {/* LA BARRA DEL PORTÓN: ahora vive en el panel del paso (y plegado, en su pastilla), siempre a la vista. */}
             {tour === 'bienvenida' && <BienvenidaCAD onModo={cambiarTour} />}
             {tour === 'recorrido' && <RecorridoCAD onModo={cambiarTour} />}
             {reportando && (

@@ -125,7 +125,18 @@ interface Props {
     /** Hacia dónde mira la cara oclusal o incisal de la restauración (el `oclusal` de la corona): en la vista Realista el
      *  esmalte se vuelve translúcido hacia ese borde. Sin él, el esmalte es parejo. Sólo la vista. */
     ejeOclusal?: number[] | null;
+    /** EL LIENZO DE FONDO (18/12). La vista 3D ocupa la ventana entera, detrás de los paneles, en vez de una tarjeta entre
+     *  ellos: el padre pasa a ser la «zona libre» (donde van los controles sobre el modelo) y el dibujo se sale de ella.
+     *  Va con la grilla en milímetros. Sólo la pantalla de diseño; el resto sigue con el lienzo en su tarjeta. */
+    pantallaCompleta?: boolean;
+    /** Dónde queda el centro de la zona libre respecto del centro de la ventana (px, x a la derecha, y hacia abajo): la
+     *  cámara corre ahí el centro de la imagen, para que el modelo no quede debajo del panel del paso. */
+    centroVista?: [number, number];
 }
+
+/** Los pasos de la grilla, en mm. El chico es el más fino que todavía deja 10 px entre líneas; el grande, cinco chicos. */
+const PASOS_GRILLA = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];
+const mm = (v: number) => `${String(v).replace('.', ',')} mm`;
 
 type Material = 'esmalte' | 'encia';
 /** La vista realista: esmalte con su brillo y un poco de translucidez, encía rosa mate. Valores de apariencia, no
@@ -241,7 +252,7 @@ interface Mundo {
 }
 
 export const LienzoCAD: React.FC<Props> = ({
-    url, pieza, margen, anclajes, rechazado, onClic, clicSoloEscaneo, clicEnElVacio, piezaViva, onEsculpir, medicion, corte, vista, despiece, antagonista, poseAntagonista, poligono, marcadas, contornos, materiales, ejeOclusal,
+    url, pieza, margen, anclajes, rechazado, onClic, clicSoloEscaneo, clicEnElVacio, piezaViva, onEsculpir, medicion, corte, vista, despiece, antagonista, poseAntagonista, poligono, marcadas, contornos, materiales, ejeOclusal, pantallaCompleta, centroVista,
 }) => {
     const soloEscaneo = useRef(clicSoloEscaneo);
     soloEscaneo.current = clicSoloEscaneo;
@@ -285,7 +296,17 @@ export const LienzoCAD: React.FC<Props> = ({
     const cajaDelLienzo = useRef<[number, number]>([1, 1]);
 
     const caja = useRef<HTMLDivElement>(null);
+    const grilla = useRef<HTMLDivElement>(null);
+    const leyenda = useRef<HTMLSpanElement>(null);
+    const centro = useRef<[number, number]>(centroVista ?? [0, 0]);
+    const reencuadrar = useRef<() => void>(() => {});
     const mundo = useRef<Mundo | null>(null);
+    useEffect(() => {
+        const [x, y] = centroVista ?? [0, 0];
+        if (x === centro.current[0] && y === centro.current[1]) return;
+        centro.current = [x, y];
+        reencuadrar.current();
+    }, [centroVista?.[0], centroVista?.[1]]); // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => {
         if (!vista) return;
         vista.current = () => {
@@ -484,6 +505,11 @@ export const LienzoCAD: React.FC<Props> = ({
             const { clientWidth: w, clientHeight: h } = cont;
             if (!w || !h) return;
             camara.aspect = w / h;
+            // el centro de la imagen, corrido al de la zona libre: con x > 0 la ventana de render se va a la derecha y
+            // lo dibujado se corre a la izquierda, por eso va con el signo cambiado. El rayo del clic y la proyección
+            // de puntos usan la misma matriz, así que siguen cayendo donde se ve.
+            const [dx, dy] = centro.current;
+            if (dx || dy) camara.setViewOffset(w, h, -dx, -dy, w, h); else camara.clearViewOffset();
             camara.updateProjectionMatrix();
             // El tercer argumento por defecto (true) es el que ACTUALIZA EL ESTILO del canvas.
             // Con `false` se dibuja al tamaño correcto en píxeles pero se muestra al de sus
@@ -496,13 +522,37 @@ export const LienzoCAD: React.FC<Props> = ({
             mundo.current?.seccion?.children.forEach((l) => (l as LineSegments2).material.resolution.set(w, h));
         };
         medir();
-        const ro = new ResizeObserver(medir);
+        const ro = new ResizeObserver(() => { medir(); escalaPrevia = 0; });
         ro.observe(cont);
+
+        // LA GRILLA EN MILÍMETROS. En pantalla, no en la escena: no gira con el modelo, pero cada cuadro mide lo que
+        // dice — los milímetros a la distancia del centro de giro, que es donde está lo que se mira (en perspectiva,
+        // lo de adelante se ve algo más grande). Se toca el estilo a mano y sólo cuando cambia: es por cuadro.
+        let escalaPrevia = 0;
+        reencuadrar.current = () => { medir(); escalaPrevia = 0; };
+        const dibujarGrilla = () => {
+            const g = grilla.current;
+            if (!g) return;
+            const h = cont.clientHeight;
+            const d = camara.position.distanceTo(orbita.target);
+            if (!h || !d) return;
+            const pxMm = (h * camara.zoom) / (2 * d * Math.tan(THREE.MathUtils.degToRad(camara.fov / 2)));
+            if (Math.abs(pxMm - escalaPrevia) < escalaPrevia * 0.002) return;
+            escalaPrevia = pxMm;
+            const chico = PASOS_GRILLA.find((p) => p * pxMm >= 10) ?? PASOS_GRILLA[PASOS_GRILLA.length - 1];
+            const a = chico * pxMm, b = 5 * a;
+            const [dx, dy] = centro.current;
+            const x = cont.clientWidth / 2 + dx, y = h / 2 + dy;
+            g.style.backgroundSize = `${b}px ${b}px, ${b}px ${b}px, ${a}px ${a}px, ${a}px ${a}px`;
+            g.style.backgroundPosition = `${x}px ${y}px`;
+            if (leyenda.current) leyenda.current.textContent = `cuadro ${mm(chico)} · línea fuerte ${mm(5 * chico)}`;
+        };
 
         let cuadro = 0;
         const bucle = () => {
             cuadro = requestAnimationFrame(bucle);
             orbita.update();
+            if (pantallaCompleta) dibujarGrilla();
             const w = mundo.current;
             if (w) for (const o of [w.malla, w.pieza, w.antagonista]) {
                 const mat = o?.material as THREE.Material | undefined;
@@ -1047,9 +1097,22 @@ export const LienzoCAD: React.FC<Props> = ({
     const control = 'px-2 py-1 rounded-md text-[11px]';
     return (
         <>
-            <div ref={caja} className="absolute inset-0" />
+            {pantallaCompleta && (
+                <>
+                    <div className="fixed inset-0 lienzo-pleno pointer-events-none" />
+                    <div ref={grilla} className="fixed inset-0 grilla-mm pointer-events-none" />
+                </>
+            )}
+            <div ref={caja} className={pantallaCompleta ? 'fixed inset-0' : 'absolute inset-0'} />
+            {pantallaCompleta && (
+                <span title="La escala a la distancia del centro de giro, donde está lo que se mira"
+                      className="absolute bottom-3 right-3 flex items-center gap-1.5 px-2 h-[24px] rounded-md vidrio text-[10.5px] font-semibold text-muted tabular-nums">
+                    <span className="w-2.5 h-2.5 border border-current opacity-70" />
+                    <span ref={leyenda} />
+                </span>
+            )}
             {poligono && poliPx.puntos.length > 0 && (
-                <svg className="absolute inset-0 w-full h-full pointer-events-none">
+                <svg className={`${pantallaCompleta ? 'fixed' : 'absolute'} inset-0 w-full h-full pointer-events-none`}>
                     <polyline points={[...poliPx.puntos, ...(poliPx.cerrado ? [poliPx.puntos[0]] : [])].map((p) => p.join(',')).join(' ')}
                               fill={poliPx.cerrado ? 'rgb(245 158 11 / 0.12)' : 'none'} stroke="#f59e0b" strokeWidth={2} strokeDasharray={poliPx.cerrado ? undefined : '6 4'} />
                     {poliPx.puntos.map((p, k) => <circle key={k} cx={p[0]} cy={p[1]} r={3.5} fill="#f59e0b" />)}
