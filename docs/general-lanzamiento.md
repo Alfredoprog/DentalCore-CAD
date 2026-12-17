@@ -96,8 +96,8 @@ clave).
 
 ## Antes de abrir el repositorio
 
-1. Cargar el secreto `TAURI_SIGNING_PRIVATE_KEY` (el contenido de `datasets/secretos/dentalcore-cad-actualizaciones.key`)
-   en el repositorio. Sin él no hay actualizaciones.
+1. ~~Cargar el secreto `TAURI_SIGNING_PRIVATE_KEY`~~ hecho el 17/12 (el contenido de
+   `datasets/secretos/dentalcore-cad-actualizaciones.key`, con `gh secret set`).
 2. Subir la etiqueta de la versión (`v0.9.1` o la que sea), revisar el release borrador y publicarlo: recién publicado
    lo ven las apps instaladas.
 3. La página `/cad` de la landing (rama `propuesta-cad-abierto` de `DentalCoreWeb`), revisada por Alfredo.
