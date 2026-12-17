@@ -213,7 +213,7 @@ usuario de prueba. No compartir este perfil entre usuarios ni usar datos reales.
 
 Ejecutar python Integraciones/verificar_paquetes.py PAQUETES RECURSOS con
 una carpeta de salida limpia y el directorio de recursos del CAD. La prueba
-compara los ejecutables, inicia el servidor por stdio, enumera las herramientas
+compara los ejecutables, inicia el servidor por stdio, verifica que se anuncien ayuda, operar, mirar, elegir_caso y probar_conexion
 y comprueba que el Motor aprueba un sólido sintético cerrado. No comprueba el
 inicio de sesión ni la ejecución del chat en los clientes.
 

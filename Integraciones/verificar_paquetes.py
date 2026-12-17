@@ -35,7 +35,9 @@ async def verificar(destino, recursos):
         async with stdio_client(config) as canales, ClientSession(*canales) as cliente:
             await cliente.initialize()
             herramientas = {h.name for h in (await cliente.list_tools()).tools}
-            assert {"elegir_caso", "probar_conexion"} <= herramientas
+            requeridas = {"ayuda", "operar", "mirar", "elegir_caso", "probar_conexion"}
+            faltantes = requeridas - herramientas
+            assert not faltantes, f"Herramientas MCP ausentes: {sorted(faltantes)}"
             respuesta = await cliente.call_tool("probar_conexion", {})
             assert not respuesta.isError, respuesta.content
             datos = json.loads(respuesta.content[0].text)
