@@ -233,6 +233,8 @@ export interface Corona {
     giro_declarado?: boolean;
     /** El giro que propone el contorno de la arcada (vestibular hacia afuera del arco); null con un cuadrante. */
     giro_propuesto_grados?: number | null;
+    /** La profundidad de las cúspides con que se colocó (1 = la de la biblioteca; `relieve_cuspides`). */
+    cuspides?: number;
     /** Dónde quedó cada contacto (coordenadas del escaneo): «vecino» = deducido, «clic» = marcado; null = no hay. */
     contactos?: Record<'mesial' | 'distal', { punto: number[] | null; origen: 'vecino' | 'clic' | null }> | null;
     /** La dirección oclusal, deducida del antagonista. */

@@ -880,7 +880,7 @@ def _corona(estado, a):
     """
     from adaptar_corona import adaptar_franja_cervical, separacion_al_margen
     from colocar_corona import (CONTACTO_JUSTO, carpeta_forma, colocar_por_eje, contactos_vecinos, oclusal_desde_antagonista,
-                                oclusal_desde_preparacion, plano_del_margen)
+                                oclusal_desde_preparacion, plano_del_margen, relieve_cuspides)
     from exportar_draco import codificar
     from linea_margen import TOLERANCIA_MM
 
@@ -993,9 +993,16 @@ def _corona(estado, a):
         # adaptación se hace igual (sin ella la cáscara sale peor: en el banco 14-15-16, muñón expuesto 410 µm y el
         # puente 20 µm adentro del antagonista), pero lo que juzga el cierre es «Sólido» (`cierre_al_margen`)
         apex = a.get("cascara") == "apex"
-        ad = adaptar_franja_cervical(col.vertices, col.caras, M_loc)
+        # la profundidad de las cúspides (`colocar_corona.relieve_cuspides`): sólo premolares y molares, en el marco local
+        # (+Z oclusal) y ANTES de adaptar, porque no toca el tercio cervical
+        cuspides = float(a.get("cuspides", 1.0))
+        if cuspides != 1.0 and fdi % 10 < 4:
+            raise ValueError("la profundidad de las cúspides es para premolares y molares: un anterior no tiene "
+                             "cúspides que aplanar.")
+        V_col = relieve_cuspides(col.vertices, cuspides)
+        ad = adaptar_franja_cervical(V_col, col.caras, M_loc)
         sep = separacion_al_margen(ad.vertices, M_loc)
-        antes = separacion_al_margen(col.vertices, M_loc)
+        antes = separacion_al_margen(V_col, M_loc)
     except (ValueError, FileNotFoundError) as e:
         return {"aprueba": False, "avisos": [str(e)]}
 
@@ -1077,6 +1084,7 @@ def _corona(estado, a):
         "giro_grados": float(a["giro_grados"]) if giro_declarado else (giro_propuesto or 0.0),
         "giro_declarado": giro_declarado,
         "giro_propuesto_grados": giro_propuesto,
+        "cuspides": cuspides,
         # dónde quedó cada contacto (coordenadas del escaneo) y de dónde salió: «vecino» (deducido), «clic» o None
         "contactos": None if con is None else {
             k: {"punto": None if con[k] is None else (np.asarray(con[k], float) @ R.T + c_m).tolist(),

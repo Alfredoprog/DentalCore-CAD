@@ -881,3 +881,46 @@ def colocar_por_eje(fdi: int, margen: np.ndarray, direccion_oclusal, vestibular,
                      "giro_declarado": True,
                      "avisos": avisos},
     )
+
+
+# ── LA PROFUNDIDAD DE LAS CÚSPIDES (18/12) ─────────────────────────────────────────────────────────────────────────
+#
+# El control «profundas ↔ planas» de los CAD comerciales, para premolares y molares. Es una preferencia de diseño (la
+# anatomía que pide el profesional o el antagonista desgastado), no un umbral clínico: no lleva fuente. Lo que sí tiene
+# que cumplir es no romper la pieza:
+#
+#   z' = z + (k − 1) · (z − z_tope) · w(z)        w = smoothstep(z_ec, z_ec + 0,65·(z_tope − z_ec), z)
+#
+# Las puntas de las cúspides (z_tope) quedan donde estaban; el tercio cervical (debajo de z_ec) no se toca, así que el
+# margen y la adaptación cervical no cambian; en el medio, cada punto se acerca (k < 1, más plana) o se aleja (k > 1,
+# más profunda) de la altura de las puntas, más cuanto más arriba está. Es una función SÓLO de la altura, y creciente
+# para todo k en [0,5; 1,5]: su derivada es 1 + (k − 1)·g, con g = w − (1/0,65 − s)·6s(1 − s) entre −1,35 y 1 (s, la
+# posición dentro de la rampa), así que nunca baja de 0,32 — ninguna cara se aplasta a menos de un tercio de su alto.
+# Un mapa vertical monótono no puede crear caras que se crucen ni dar vuelta ninguna. Con una rampa más corta el
+# efecto crece pero el margen se come (con 0,5 la derivada llega a 0,01); con 0,65 la fosa de un 16 se mueve unos
+# ±0,65 mm en los extremos. La pared mínima la sigue juzgando «Sólido».
+CUSPIDES_MIN, CUSPIDES_MAX = 0.5, 1.5
+#: Desde qué fracción del alto de la corona (medida desde las puntas) empieza a actuar: el tercio oclusal y un poco más.
+CUSPIDES_FRACCION = 0.45
+#: Sobre qué parte de ese alto sube el peso de 0 a 1 (arriba de la rampa, pleno). Ver la cuenta de arriba.
+CUSPIDES_RAMPA = 0.65
+
+
+def relieve_cuspides(V: np.ndarray, factor: float, oclusal=(0.0, 0.0, 1.0)) -> np.ndarray:
+    """La corona con las cúspides más profundas (`factor` > 1) o más planas (< 1). `V` en cualquier marco; `oclusal` es
+    la dirección oclusal en ese marco. Con 1 devuelve una copia sin cambios."""
+    if not CUSPIDES_MIN <= factor <= CUSPIDES_MAX:
+        raise ValueError(f"la profundidad de las cúspides va de {CUSPIDES_MIN:g} a {CUSPIDES_MAX:g} (1 = la de la "
+                         f"biblioteca); vino {factor:g}.")
+    V = np.asarray(V, float).copy()
+    if factor == 1.0:
+        return V
+    n = np.asarray(oclusal, float)
+    n = n / np.linalg.norm(n)
+    z = V @ n
+    tope, base = float(z.max()), float(z.min())
+    ec = tope - CUSPIDES_FRACCION * (tope - base)
+    t = np.clip((z - ec) / (CUSPIDES_RAMPA * (tope - ec)), 0.0, 1.0)
+    w = t * t * (3.0 - 2.0 * t)
+    V += np.outer((factor - 1.0) * (z - tope) * w, n)
+    return V

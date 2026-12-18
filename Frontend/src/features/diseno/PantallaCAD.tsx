@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { CasoCAD } from './CasoCAD';
 import { LienzoCAD } from './LienzoCAD';
 import { PanelPasoCAD } from './PanelPasoCAD';
+import { DistanciaConEscala, OpcionesCorona } from './OpcionesCorona';
 import { BienvenidaCAD, GuiaPaso, RecorridoCAD, TOUR_VISTO } from '../tour/TourCAD';
 import { ReportarCAD } from '../comunidad/ReportarCAD';
 import { avisarCasoAbierto, EnlaceDentalCore } from '../comunidad/PasateADentalCore';
@@ -644,6 +645,8 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const [giro, setGiro] = useState<number | null>(null);
     // la forma de la biblioteca (`formas` del manifiesto); vacía = la de siempre
     const [forma, setForma] = useState('');
+    // la profundidad de las cúspides (1 = la de la biblioteca); sólo premolares y molares (`relieve_cuspides`)
+    const [cuspides, setCuspides] = useState(1);
     const [corona, setCorona] = useState<Corona | null>(null);
     const antagonistaCargado = useRef(new Set<string>());
     // la copia para VER de cada antagonista abierto (ruta → .drc): el lienzo lo dibuja desde «Corona»
@@ -1068,6 +1071,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                 // con el margen de Apex la franja cervical la rehace la cáscara: el Motor coloca sin adaptar
                 ...(metodo === 'apex' ? { cascara: 'apex' } : {}),
                 ...(giro === null ? {} : { giro_grados: giro }),
+                ...(cuspides !== 1 && fdi % 10 >= 4 ? { cuspides } : {}),
                 ...(contactosMano.mesial ? { contacto_mesial: contactosMano.mesial } : {}),
                 ...(contactosMano.distal ? { contacto_distal: contactosMano.distal } : {}),
                 // el proyecto trae un implante en esta pieza: el margen es el del ti-base y el ancho no sale de ahí
@@ -1082,7 +1086,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
             setSolido(null); cascara.current?.free(); cascara.current = null;
         }, 350);
         return () => { vivo = false; clearTimeout(t); };
-    }, [activo, malla, margen, antagonista, fdi, forma, giro, metodo, contactosMano, catalogo]);
+    }, [activo, malla, margen, antagonista, fdi, forma, giro, cuspides, metodo, contactosMano, catalogo]);
 
     /** Los valores del articulador que se cargaron en su panel (se guardan en este navegador): el Motor se niega si falta
      *  alguno o su fuente, y lo dice. La corona va en el maxilar si su pieza es del 1 o el 2. */
@@ -2220,100 +2224,19 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                         qué pieza es, y hacia dónde mira. Van sobre el lienzo porque se
                         eligen MIRANDO el resultado. */}
                     {activo === 'corona' && malla && (
-                        <div className="absolute top-3 left-3 flex items-center gap-2 px-2.5 h-[34px] rounded-lg bg-app/85 backdrop-blur border border-line">
-                            <span className="material-symbols-outlined text-[16px] text-acento">
-                                dentistry
-                            </span>
-                            <select
-                                value={fdi}
-                                onChange={(e) => setFdi(Number(e.target.value))}
-                                className="h-[24px] bg-surface border border-line rounded-md text-[11.5px] font-bold px-1 outline-none"
-                            >
-                                {(biblioteca?.coronas ?? []).map((c) => (
-                                    <option key={c.fdi} value={c.fdi}>Pieza {c.fdi}</option>
-                                ))}
-                            </select>
-                            {(biblioteca?.formas?.length ?? 0) > 1 && (
-                                <select
-                                    id="corona-forma"
-                                    value={forma}
-                                    onChange={(e) => setForma(e.target.value)}
-                                    className="h-[24px] bg-surface border border-line rounded-md text-[11.5px] font-bold px-1 outline-none"
-                                    title="La misma pieza con otro contorno. Al lado, el 11 de cada forma: ancho mesiodistal × alto de la corona."
-                                >
-                                    {biblioteca!.formas!.map((f, i) => (
-                                        <option key={f.id} value={i === 0 ? '' : f.id}>
-                                            {f.nombre} · 11: {f.incisivo_11_mm.mesiodistal.toFixed(1).replace('.', ',')} × {f.incisivo_11_mm.alto.toFixed(1).replace('.', ',')} mm
-                                        </option>
-                                    ))}
-                                </select>
-                            )}
-                            {/* la forma elegida, o la primera (su valor es '') — sin esto, una biblioteca de una sola forma no mostraba su crédito */}
-                            {biblioteca?.formas?.find((f, i) => (forma ? f.id === forma : i === 0))?.credito && (
-                                <span id="corona-forma-credito" className="text-[10.5px] text-muted">{biblioteca.formas.find((f, i) => (forma ? f.id === forma : i === 0))!.credito}</span>
-                            )}
-                            {biblioteca && !biblioteca.coronas.length && (
-                                <span className="text-[11px] text-aviso" title="Desde el código: cp -R Frontend/biblioteca-libre Frontend/public/coronas (la biblioteca libre, ver su LEEME.md), o tu propia biblioteca con corona_<FDI>.drc + coronas.json.">
-                                    Falta la biblioteca de coronas
-                                </span>
-                            )}
-                            <span className="w-px h-4 bg-line" />
-                            <span className="text-[11px] text-muted">Giro</span>
-                            <input
-                                type="range" min={0} max={355} step={5} value={giro ?? Math.round((corona?.giro_propuesto_grados ?? 0) / 5) * 5}
-                                onChange={(e) => setGiro(Number(e.target.value))}
-                                className="w-[110px] accent-[color:var(--acento)]"
-                            />
-                            <span className={`text-[11.5px] font-bold tabular-nums w-[68px] ${
-                                giro === null ? 'text-aviso' : ''}`}
-                            >
-                                {giro !== null ? `${giro}°` : corona?.giro_propuesto_grados != null ? `${Math.round(corona.giro_propuesto_grados)}° prop.` : 'sin declarar'}
-                            </span>
-                            {/* el Motor coloca con el giro que propone el contorno de la arcada; queda declarado cuando
-                                alguien lo confirma mirando la corona */}
-                            {giro === null && corona?.giro_propuesto_grados != null && (
-                                <button
-                                    id="confirmar-giro"
-                                    onClick={() => setGiro(corona.giro_propuesto_grados!)}
-                                    className="h-[24px] px-2 rounded-md bg-acento text-white text-[11px] font-bold"
-                                    title="La cara vestibular queda hacia afuera del arco: confirmar este giro"
-                                >
-                                    Confirmar
-                                </button>
-                            )}
-                            <span className="w-px h-4 bg-line" />
-                            <span className="text-[11px] text-muted">Contactos</span>
-                            {(['mesial', 'distal'] as const).map((k) => {
-                                const origen = contactosMano[k] ? 'clic' : corona?.contactos?.[k]?.origen ?? null;
-                                return (
-                                    <button
-                                        key={k}
-                                        id={`contacto-${k}`}
-                                        onClick={() => setMarcandoContacto((m) => (m === k ? null : k))}
-                                        className={`h-[24px] w-[26px] rounded-md text-[11px] font-bold border ${
-                                            marcandoContacto === k ? 'bg-acento text-white border-acento'
-                                            : origen === 'clic' ? 'border-acento text-acento'
-                                            : origen === null ? 'border-aviso text-aviso' : 'border-line'}`}
-                                        title={`${k === 'mesial' ? 'Mesial' : 'Distal'}: ${origen === 'clic' ? 'marcado a mano'
-                                            : origen === 'vecino' ? 'encontrado en el vecino' : 'no se encontró'}. Clic y después clic sobre el vecino, donde toca.`}
-                                    >
-                                        {k === 'mesial' ? 'M' : 'D'}
-                                    </button>
-                                );
-                            })}
-                            {(contactosMano.mesial || contactosMano.distal) && (
-                                <button id="contactos-borrar" onClick={() => setContactosMano({})}
-                                        className="h-[24px] px-1 rounded-md text-[11px] text-muted" title="Volver a los contactos encontrados">
-                                    <span className="material-symbols-outlined text-[15px] align-middle">undo</span>
-                                </button>
-                            )}
-                            {marcandoContacto && (
-                                <span className="text-[11px] text-acento">clic sobre el vecino {marcandoContacto}</span>
-                            )}
-                            {colocando && (
-                                <span className="text-[11px] text-muted">colocando…</span>
-                            )}
-                        </div>
+                        <OpcionesCorona
+                            biblioteca={biblioteca} fdi={fdi} onFdi={setFdi} forma={forma} onForma={setForma}
+                            cuspides={cuspides} onCuspides={setCuspides} giro={giro} onGiro={setGiro}
+                            corona={corona} colocando={colocando}
+                            contactos={{
+                                mesial: contactosMano.mesial ? 'clic' : corona?.contactos?.mesial?.origen ?? null,
+                                distal: contactosMano.distal ? 'clic' : corona?.contactos?.distal?.origen ?? null,
+                            }}
+                            marcandoContacto={marcandoContacto}
+                            onMarcarContacto={(k) => setMarcandoContacto((m) => (m === k ? null : k))}
+                            hayContactosMano={!!(contactosMano.mesial || contactosMano.distal)}
+                            onBorrarContactos={() => setContactosMano({})}
+                        />
                     )}
 
                     {/* De qué arcada sale la dirección oclusal. No es un detalle: con la
@@ -2332,14 +2255,10 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                     {activo === 'oclusion' && corona?.stl && (
                         <div className={`absolute top-3 left-3 w-[300px] max-h-[calc(100%-1.5rem)] overflow-y-auto p-3 rounded-2xl vidrio space-y-2 text-[12px] ${panelPlegado ? 'hidden' : ''}`}>
                             <div className="font-bold flex items-center gap-1.5"><span className="material-symbols-outlined text-[16px] text-acento">compare_arrows</span>Distancias buscadas</div>
-                            {([['antagonista_um', 'Al antagonista (µm, 0 = contacto justo)'], ['vecino_um', 'A cada vecino (µm)'],
-                               ['entrada_um', 'Entrada al vecino antes de recortar (µm)']] as const).map(([k, et]) => (
-                                <label key={k} className="flex items-center justify-between gap-2">
-                                    <span className="text-muted">{et}</span>
-                                    <input id={`ocl-${k}`} type="number" step={5} value={distancias[k]}
-                                           onChange={(e) => setDistancias((d) => ({ ...d, [k]: Number(e.target.value) }))}
-                                           className="w-20 h-7 rounded-md bg-surface border border-line px-1.5 text-right tabular-nums" />
-                                </label>
+                            {([['antagonista_um', 'Al antagonista', -100, 200, false], ['vecino_um', 'A cada vecino', -100, 150, false],
+                               ['entrada_um', 'Entrada al vecino antes de recortar', 0, 300, true]] as const).map(([k, et, min, max, pos]) => (
+                                <DistanciaConEscala key={k} id={`ocl-${k}`} etiqueta={et} valor={distancias[k]} min={min} max={max} soloPositiva={pos}
+                                                    onCambio={(v) => setDistancias((d) => ({ ...d, [k]: v }))} />
                             ))}
                             <label className="block">
                                 <span className="text-muted">Fuente (protocolo del laboratorio, pedido del profesional)</span>

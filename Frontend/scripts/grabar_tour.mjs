@@ -502,18 +502,16 @@ await clip('corona', async () => {
     await sub('El programa trae un diente de <b>biblioteca</b> y lo apoya sobre el margen');
     await sinCalculo('colocando…');
     await espera(1500);
-    const sel = page.locator('[data-tour="lienzo"] select').first();
+    const sel = page.locator('#corona-odontograma [data-fdi="16"]');
     await sub('Elegí <b>qué pieza es</b>: 16 = primer molar superior derecho<small>Primer dígito: cuadrante · segundo: diente desde la línea media</small>');
     await clicEn(sel);
-    await sel.selectOption('16');
     await espera(2400);
-    const forma = page.locator('#corona-forma');
-    await sub('Y la <b>forma</b>: nueve juegos de dientes de biblioteca<small>al lado, el ancho y el alto del 11 de cada una · probá y quedate con la que mejor siga a los vecinos</small>');
+    const forma = page.locator('#corona-formas button').nth(2);
+    await sub('Y la <b>forma</b>: cada juego de la biblioteca, dibujado con esta misma pieza<small>probá y quedate con la que mejor siga a los vecinos</small>');
     await clicEn(forma);
-    await forma.selectOption({ index: 2 });
     await sinCalculo('colocando…');
     await espera(2600);
-    const b = await page.locator('[data-tour="lienzo"] input[type=range]').boundingBox();
+    const b = await page.locator('#corona-giro').boundingBox();
     const xDe = (g) => b.x + 8 + (g / 355) * (b.width - 16), yR = b.y + b.height / 2;
     const malo = HERO ? 0 : (GIRO + 90) % 360;
     if (!HERO) {
@@ -768,8 +766,7 @@ async function flujoPuente() {
     }
     async function corona(f) {
         await sinCalculo('colocando…');
-        const sel = page.locator('[data-tour="lienzo"] select').first();
-        await clicEn(sel); await sel.selectOption(f);
+        await clicEn(page.locator(`#corona-odontograma [data-fdi="${f}"]`));
         await espera(1500); await sinCalculo('colocando…');
         await page.locator('#confirmar-giro').waitFor({ timeout: 240000 });
         await clicEn(page.locator('#confirmar-giro'));
@@ -1040,9 +1037,9 @@ async function flujoAnclaje() {
     await confirmar();
     paso = 'pieza';
     await sinCalculo('colocando…');
-    await page.locator('[data-tour="lienzo"] select').first().selectOption('16');
+    await page.locator('#corona-odontograma [data-fdi="16"]').click();
     await sinCalculo('colocando…');
-    await page.locator('[data-tour="lienzo"]').getByRole('button', { name: 'Confirmar', exact: true }).click();   // el giro propuesto
+    await page.locator('#confirmar-giro').click();   // el giro propuesto
     await sinCalculo('colocando…');
     await confirmar();
     paso = 'oclusion';

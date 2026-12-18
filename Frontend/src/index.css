@@ -307,6 +307,19 @@ body { @apply bg-app text-body font-sans; }
     .entra { animation: entra 420ms cubic-bezier(.2,.8,.2,1) both; }
 }
 
+/* El deslizador sobre una escala de color (`DistanciaConEscala`): la pista es la escala; el pulgar, un botón blanco. */
+.deslizador-escala { -webkit-appearance: none; appearance: none; background: transparent; margin: 0; cursor: pointer; }
+.deslizador-escala::-webkit-slider-runnable-track { height: 18px; background: transparent; }
+.deslizador-escala::-moz-range-track { height: 18px; background: transparent; }
+.deslizador-escala::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 9999px;
+    background: white; border: 2px solid rgb(var(--acento)); box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+}
+.deslizador-escala::-moz-range-thumb {
+    width: 12px; height: 12px; border-radius: 9999px; background: white; border: 2px solid rgb(var(--acento));
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+}
+
 @keyframes entra {
     from { opacity: 0; transform: translateY(8px); }
     to   { opacity: 1; transform: none; }

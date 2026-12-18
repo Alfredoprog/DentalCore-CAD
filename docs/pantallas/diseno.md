@@ -110,21 +110,33 @@ primeros.
 Cuando el Motor no puede enganchar un clic, ese anclaje va **en rojo y más grande**. El aviso ya
 dice «el clic 3»; con ocho anclajes, nadie los cuenta.
 
-## Los dos datos que el margen no puede dar
+## Lo que el margen no puede dar
 
-En el paso «Corona» hay tres controles sobre el lienzo, y están ahí porque se eligen **mirando el
-resultado**:
+En el paso «Corona» hay una tarjeta arriba a la izquierda (`OpcionesCorona.tsx`), con dibujos y no con menús, y
+está sobre el lienzo porque todo se elige **mirando el resultado**:
 
-- **Qué pieza.** La lista sale de `public/coronas/coronas.json`, que es el MISMO archivo que lee
-  el Motor: así no puede divergir de lo que `colocar_corona` acepta.
-- **La forma.** La misma pieza con otro contorno (las nueve formas de la biblioteca modelada,
-  `formas` del manifiesto). Al lado de cada una va lo medido de su 11 (ancho mesiodistal × alto),
-  sin nombre de contorno: nadie las clasificó. Se manda como `forma` a `corona`; una forma que no
-  está se rechaza en vez de caer en la de siempre. En el encerado la forma es **del encerado
-  entero**: la fija la primera pieza, se guarda en el documento y se bloquea mientras haya piezas.
-- **El giro alrededor del eje.** Arranca en «sin declarar» y no en 0°. No es lo mismo: con el
-  giro equivocado las cúspides caen donde no van, y poner 0 sin decirlo sería elegir por el
-  profesional. Mientras no se declare, el paso no aprueba.
+- **Qué pieza.** Un odontograma de las dos arcadas: cada pieza es un óvalo del tamaño de su grupo, repartido por
+  longitud de arco. Las piezas salen de `public/coronas/coronas.json`, que es el MISMO archivo que lee el Motor; las que
+  la biblioteca no trae van punteadas y no se pueden tocar.
+- **La forma.** La misma pieza con otro contorno (`formas` del manifiesto), y cada forma se ve: una miniatura de ESA
+  pieza en esa forma (`miniaturas.ts`, un solo `WebGLRenderer` fuera de pantalla, en fila y con caché; los posteriores
+  desde oclusal, los anteriores desde vestibular). «Forma 3» no dice nada; el dibujo sí. En el `title` de cada una va
+  lo medido de su 11 (ancho mesiodistal × alto), sin nombre de contorno: nadie las clasificó. Se manda como `forma` a
+  `corona`; una forma que no está se rechaza en vez de caer en la de siempre. Si la forma no trae la pieza, la celda se
+  apaga. En el encerado la forma es **del encerado entero**: la fija la primera pieza, se guarda en el documento y se
+  bloquea mientras haya piezas.
+- **Las cúspides** (sólo premolares y molares): un deslizador de profundas (×1,5) a planas (×0,5); doble clic vuelve a
+  las de la biblioteca. Se manda como `cuspides` a `corona` (`colocar_corona.relieve_cuspides`): mueve las fosas, no
+  las puntas ni el tercio cervical. Es preferencia de diseño y no un umbral, así que no lleva fuente; la pared la sigue
+  juzgando «Sólido».
+- **El giro alrededor del eje**, con un dial que apunta adonde queda la cara vestibular. Arranca en «sin declarar» y
+  no en 0°. No es lo mismo: con el giro equivocado las cúspides caen donde no van, y poner 0 sin decirlo sería elegir
+  por el profesional. Mientras no se declare, el paso no aprueba; «Confirmar el giro propuesto» toma el del Motor.
+- **Los contactos**, a cada lado de un diente dibujado: naranja el que no se encontró, en el color de acento el
+  encontrado o marcado; clic en Mesial o Distal y después clic sobre el vecino.
+
+La tarjeta se pliega a su título. En «Oclusión», las tres distancias van con un deslizador sobre una escala de color —
+rojo si la corona se mete, verde en el contacto justo, azul si queda luz— y el número exacto se escribe al lado.
 
 El antagonista —de donde sale la dirección oclusal— se elige solo del catálogo, porque la arcada
 de enfrente ya está identificada, pero **se dice cuál se usó**: con la equivocada la corona queda
