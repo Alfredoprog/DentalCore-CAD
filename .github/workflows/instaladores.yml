@@ -196,6 +196,8 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           cd instaladores
+          # cada artefacto baja con sus carpetas del bundle (nsis/, msi/, dmg/, macos/): se aplanan
+          find . -mindepth 2 -type f -exec mv -t . {} +
           # GitHub cambia los espacios de los nombres al subir: se cambian antes, para que `latest.json` apunte bien
           for f in *' '*; do [ -e "$f" ] && mv "$f" "${f// /_}"; done
           ls -l
