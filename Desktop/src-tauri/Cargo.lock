@@ -517,7 +517,7 @@ dependencies = [
 
 [[package]]
 name = "dentalcore-cad"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "serde_json",
  "tauri",

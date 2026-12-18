@@ -13,10 +13,11 @@ El detalle técnico de cada punto, con su porqué, está en [docs/general-deuda.
 | Qué | Estado |
 |---|---|
 | App de escritorio instalable (Windows y Mac), con el Motor incluido | ✅ beta (falta la firma de código) |
-| Biblioteca de dientes 100 % libre como biblioteca por defecto | 🚧 en curso |
+| Biblioteca de dientes 100 % libre como biblioteca por defecto | ✅ (forma «Natural», University of Dundee, CC BY 4.0) |
 | Botón «Reportar / sugerir» dentro del CAD, sin cuenta de GitHub | ✅ |
-| Puentes con pilares contiguos ferulizados (unión exacta de las coronas) | 🚧 en curso |
+| Puentes con pilares contiguos ferulizados (unión exacta de las coronas) | ✅ en casos virtuales; falta uno real |
 | Validación contra casos reales: puente, carilla y coronas de laboratorio | ⏳ esperando casos |
+| Mapa de distancias y varias coronas en la misma arcada | ✅ |
 
 ## Después
 

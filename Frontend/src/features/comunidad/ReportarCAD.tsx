@@ -12,7 +12,7 @@ import React, { useState } from 'react';
  */
 const REPO_PUBLICO: string | null = 'Alfredoprog/DentalCore-CAD';
 const CORREO_EQUIPO: string | null = 'hola@dentalcore.app';
-export const VERSION_CAD = '0.9.0-beta';
+export const VERSION_CAD = '0.9.1-beta';
 
 type Tipo = 'error' | 'funcionalidad' | 'sugerencia';
 const TIPOS: { id: Tipo; titulo: string; icono: string; ayuda: string; plantilla: string }[] = [

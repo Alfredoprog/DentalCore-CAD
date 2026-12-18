@@ -31,9 +31,11 @@ Más sobre DentalCore y quiénes lo hacen en [ACERCA-DE-DENTALCORE.md](ACERCA-DE
 |---|---|
 | Línea de margen (geodésica sobre la malla, edición punto por punto) | ✅ |
 | Corona desde biblioteca, adaptada al margen, en oclusión con antagonista y vecinos | ✅ |
+| Mapa de distancias con signo sobre la corona (antagonista y vecinos, en «Corona» y «Oclusión») | ✅ |
+| Varias coronas en la misma arcada: cada una cuenta como vecina o antagonista de la siguiente y salen juntas en un caso | ✅ |
 | Sólido: espaciador de cemento, espesor por material, bloqueo de retenciones | ✅ |
 | Carillas | 🧪 experimental (falta un caso real con su Pre-Op) |
-| Puentes y pónticos (eje común, conectores medidos) | ✅ · pilares contiguos en curso |
+| Puentes y pónticos (eje común, conectores medidos, pilares contiguos unidos) | ✅ |
 | Férulas, modelo imprimible con troqueles y pines, cubeta individual, llave de reducción, encerado | ✅ |
 | Barras sobre implantes, esquelético, prótesis total, incrustación/onlay, perno muñón, telescópica | 🧪 experimental |
 | Validación y exportación STL con negativa explícita | ✅ |
@@ -48,6 +50,9 @@ La hoja de ruta pública está en [ROADMAP.md](ROADMAP.md) y lo que falta resolv
 
 > ⚠️ **Estado: beta.** DentalCore CAD **no está certificado como producto médico** en ninguna jurisdicción. Toda
 > restauración diseñada con él es responsabilidad del profesional que la indica y la fabrica.
+
+La pantalla deja el lienzo despejado: un paso a la vez, las opciones de cada paso con dibujos de lo que hacen y las
+capas (escaneo, antagonista, corona, otras piezas) en un solo menú.
 
 ## Cómo está hecho
 

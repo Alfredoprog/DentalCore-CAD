@@ -84,6 +84,12 @@ ok(lin > 2 * ves, "21: la fosa lingual cóncava del lado +Y (lingual en el cuadr
    f"lingual {lin:.3f} · vestibular {ves:.3f}")
 
 # la biblioteca entera
+try:
+    import pymeshlab  # noqa: F401
+except ImportError:                        # el entorno del Motor no lo trae: lo de arriba sí se midió, esto no
+    print("(sin pymeshlab: armar las 28 no corre con este entorno; correla con datasets/biblioteca_propia/.venv312)")
+    print("TODO OK (sin armar la biblioteca)" if not FALLAS else f"{len(FALLAS)} FALLAS: {FALLAS}")
+    sys.exit(1 if FALLAS else 0)
 dest = tempfile.mkdtemp(prefix="natural_")
 man = bc.construir_natural(MAESTROS, dest)
 cor = {e["fdi"]: e for e in man["coronas"]}
