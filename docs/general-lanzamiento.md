@@ -98,8 +98,10 @@ clave).
 
 1. ~~Cargar el secreto `TAURI_SIGNING_PRIVATE_KEY`~~ hecho el 17/12 (el contenido de
    `datasets/secretos/dentalcore-cad-actualizaciones.key`, con `gh secret set`).
-2. Subir la etiqueta de la versión (`v0.9.1` o la que sea), revisar el release borrador y publicarlo: recién publicado
-   lo ven las apps instaladas.
+2. ~~Subir la etiqueta~~ `v0.9.1` subida el 18/12: el release borrador tiene el `.exe`, los dos `.msi`, el `.dmg`,
+   el paquete de actualización de Mac y `latest.json` con las dos firmas (las dos plataformas pasaron «la app
+   instalada arranca el Motor»; la `.app` de esa corrida, abierta en esta Mac, arranca el Motor 0.9.1 y `capacidades`
+   vuelve bien). Falta revisarlo y publicarlo: recién publicado lo ven las apps instaladas.
 3. La página `/cad` de la landing (rama `propuesta-cad-abierto` de `DentalCoreWeb`), revisada por Alfredo.
 4. Hacer público el repositorio.
 5. Una persona usándola en una PC con Windows (abrir un caso real con el mouse).
