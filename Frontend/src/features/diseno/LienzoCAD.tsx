@@ -76,6 +76,9 @@ interface Props {
     /** URL del `.drc` de la restauración, si ya hay. Se dibuja encima del escaneo, en otro
      *  color: hay que poder ver DÓNDE queda respecto del diente, no sólo la pieza. */
     pieza?: string | null;
+    /** Las otras coronas de la arcada (varias a la vez): URLs de sus `.drc`. Se ven en su capa, «Otras piezas»; no se
+     *  tocan ni se esculpen. */
+    otras?: string[] | null;
     /** Índice del anclaje que el Motor no pudo enganchar. Va en rojo. */
     rechazado?: number;
     /** Un clic sobre la malla, en coordenadas de la malla. `null` desactiva el trazado. */
@@ -202,11 +205,12 @@ function bordeTranslucido(o: THREE.Mesh, fisico: THREE.MeshPhysicalMaterial, eje
 }
 
 /** Lo que se ve de cada capa. Sólo la vista: ninguna medida depende de esto. */
-type Capa = 'escaneo' | 'antagonista' | 'pieza';
+type Capa = 'escaneo' | 'antagonista' | 'pieza' | 'otras';
 const CAPAS: { k: Capa; etiqueta: string; color: string }[] = [
     { k: 'escaneo', etiqueta: 'Preparación', color: '#f4e7d2' },
     { k: 'antagonista', etiqueta: 'Antagonista', color: '#a5b4cb' },
     { k: 'pieza', etiqueta: 'Restauración', color: '#7dd3fc' },
+    { k: 'otras', etiqueta: 'Otras piezas', color: '#c4b5fd' },
 ];
 
 /** El color del escaneo llega en sRGB (como lo guardó el escáner) y three.js mezcla en lineal: sin pasarlo se ve lavado.
@@ -231,6 +235,7 @@ interface Mundo {
     orbita: OrbitControls;
     malla: THREE.Mesh | null;
     pieza: THREE.Mesh | null;
+    otras: THREE.Group;
     antagonista: THREE.Mesh | null;
     margen: Line2 | null;
     anclajes: THREE.Group | null;
@@ -252,7 +257,7 @@ interface Mundo {
 }
 
 export const LienzoCAD: React.FC<Props> = ({
-    url, pieza, margen, anclajes, rechazado, onClic, clicSoloEscaneo, clicEnElVacio, piezaViva, onEsculpir, medicion, corte, vista, despiece, antagonista, poseAntagonista, poligono, marcadas, contornos, materiales, ejeOclusal, pantallaCompleta, centroVista,
+    url, pieza, otras, margen, anclajes, rechazado, onClic, clicSoloEscaneo, clicEnElVacio, piezaViva, onEsculpir, medicion, corte, vista, despiece, antagonista, poseAntagonista, poligono, marcadas, contornos, materiales, ejeOclusal, pantallaCompleta, centroVista,
 }) => {
     const soloEscaneo = useRef(clicSoloEscaneo);
     soloEscaneo.current = clicSoloEscaneo;
@@ -267,6 +272,7 @@ export const LienzoCAD: React.FC<Props> = ({
     // el antagonista entra a media opacidad: tapado del todo no deja ver la cara oclusal que se está diseñando
     const [capas, setCapas] = useState<Record<Capa, { ver: boolean; opacidad: number }>>({
         escaneo: { ver: true, opacidad: 1 }, antagonista: { ver: true, opacidad: 0.45 }, pieza: { ver: true, opacidad: 0.92 },
+        otras: { ver: true, opacidad: 0.75 },
     });
     const [verCapas, setVerCapas] = useState(false);
     // el color que trajo el escáner (si trajo): sólo la vista
@@ -366,9 +372,10 @@ export const LienzoCAD: React.FC<Props> = ({
         const orbita = new OrbitControls(camara, render.domElement);
         orbita.enableDamping = true;
         mundo.current = {
-            escena, camara, orbita, malla: null, pieza: null, antagonista: null, margen: null, anclajes: null, medicion: null, marcadas: null, contornos: null,
+            escena, camara, orbita, malla: null, pieza: null, otras: new THREE.Group(), antagonista: null, margen: null, anclajes: null, medicion: null, marcadas: null, contornos: null,
             planos: [], normalCorte: null, seccion: null, centro: new THREE.Vector3(), radio: 10,
         };
+        escena.add(mundo.current.otras);
         // Sólo en desarrollo: el guion que graba los videos del tour (`scripts/grabar_tour.mjs`) mueve la cámara y proyecta
         // puntos del banco a la pantalla. En el build de producción `import.meta.env.DEV` es false y esto desaparece.
         if (import.meta.env.DEV) Object.assign(window, { __lienzoCAD: mundo, __THREE: THREE });
@@ -554,7 +561,7 @@ export const LienzoCAD: React.FC<Props> = ({
             orbita.update();
             if (pantallaCompleta) dibujarGrilla();
             const w = mundo.current;
-            if (w) for (const o of [w.malla, w.pieza, w.antagonista]) {
+            if (w) for (const o of [w.malla, w.pieza, w.antagonista, ...(w.otras.children as THREE.Mesh[])]) {
                 const mat = o?.material as THREE.Material | undefined;
                 if (mat && mat.clippingPlanes !== w.planos) { mat.clippingPlanes = w.planos; mat.needsUpdate = true; }
             }
@@ -689,6 +696,34 @@ export const LienzoCAD: React.FC<Props> = ({
         return () => { vivo = false; cargador.dispose(); quitar(); };
     }, [pieza, url, !!piezaViva]); // eslint-disable-line react-hooks/exhaustive-deps
 
+    // ── las otras coronas de la arcada: se cargan juntas, en un grupo corrido como el escaneo ───────────────────────
+    const otrasClave = (otras ?? []).join('|');
+    useEffect(() => {
+        const w = mundo.current;
+        if (!w) return;
+        let vivo = true;
+        const quitar = () => {
+            for (const o of [...w.otras.children] as THREE.Mesh[]) {
+                w.otras.remove(o);
+                o.geometry.dispose();
+                (o.material as THREE.Material).dispose();
+            }
+        };
+        quitar();
+        const cargador = new DRACOLoader();
+        cargador.setDecoderPath('/draco/');
+        for (const u of otras ?? []) {
+            cargador.load(u, (geo) => {
+                if (!vivo) return;
+                geo.computeVertexNormals();
+                // lila: ni el diente ni la restauración que se está diseñando
+                w.otras.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xc4b5fd, roughness: 0.35, metalness: 0.05 })));
+                setLlegadas((n) => n + 1);
+            });
+        }
+        return () => { vivo = false; cargador.dispose(); quitar(); };
+    }, [otrasClave, url]); // eslint-disable-line react-hooks/exhaustive-deps
+
     useEffect(() => {
         const w = mundo.current;
         if (!w?.pieza) return;
@@ -786,6 +821,15 @@ export const LienzoCAD: React.FC<Props> = ({
         if (!w) return;
         // el escaneo puede llegar después que el antagonista: los dos van corridos el mismo centro
         if (w.antagonista) w.antagonista.position.copy(w.centro).multiplyScalar(-1);
+        w.otras.position.copy(w.centro).multiplyScalar(-1);
+        w.otras.visible = capas.otras.ver;
+        for (const o of w.otras.children as THREE.Mesh[]) {
+            const mat = o.material as THREE.MeshStandardMaterial, transparente = capas.otras.opacidad < 0.999;
+            if (mat.transparent !== transparente) mat.needsUpdate = true;
+            mat.transparent = transparente;
+            mat.opacity = capas.otras.opacidad;
+            mat.depthWrite = !transparente;
+        }
         for (const [k, o] of [['escaneo', w.malla], ['antagonista', w.antagonista], ['pieza', w.pieza]] as const) {
             if (!o) continue;
             const c = capas[k], mat = o.material as THREE.MeshStandardMaterial;
@@ -1126,7 +1170,7 @@ export const LienzoCAD: React.FC<Props> = ({
                 </button>
                 {verCapas && (
                     <div className="w-[230px] p-3 rounded-2xl vidrio flex flex-col gap-2.5">
-                        {CAPAS.filter(({ k }) => k === 'escaneo' || (k === 'antagonista' ? !!antagonista : !!(pieza || piezaViva))).map(({ k, etiqueta, color }) => (
+                        {CAPAS.filter(({ k }) => k === 'escaneo' || (k === 'antagonista' ? !!antagonista : k === 'otras' ? !!otras?.length : !!(pieza || piezaViva))).map(({ k, etiqueta, color }) => (
                             <div key={k} className="flex items-center gap-2">
                                 <button id={`capa-${k}-ver`} onClick={() => setCapas((c) => ({ ...c, [k]: { ...c[k], ver: !c[k].ver } }))}
                                         title={capas[k].ver ? 'Ocultar' : 'Mostrar'} aria-pressed={capas[k].ver}

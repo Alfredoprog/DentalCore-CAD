@@ -439,6 +439,10 @@ def _abrir_malla(estado, a):
     estado.setdefault("editadas", set()).discard(nombre)
     estado.setdefault("historial", {}).pop(nombre, None)
     estado.setdefault("ediciones", {}).pop(nombre, None)
+    # y las piezas diseñadas sobre la anterior con ese nombre (`piezas`): si no, «Enviar» las mandaría sin que la
+    # pantalla las muestre
+    estado.get("piezas", {}).pop(nombre, None)
+    estado.get("oclusiones_piezas", {}).pop(nombre, None)
     # El hash se toma AL CARGAR: si el archivo cambia después, el caso tiene que describir el que está en memoria.
     from caso import sha256_archivo
     estado.setdefault("rutas", {})[nombre] = {"ruta": ruta, "sha256": sha256_archivo(ruta)}
@@ -1177,31 +1181,10 @@ def _oclusion(estado, a):
             vec = vecinos_en_arcada(A, FA, M, mc["mesial"])
         except ValueError as e:
             avisos.append(f"no se pudieron separar los vecinos: {e}")
-    # las coronas nuevas vecinas: las mandadas o las que el Motor ya ajustó en esta arcada (otra pieza)
-    fdi_actual = int(mc.get("fdi") or 0)
-    if a.get("vecinas_nuevas") is not None:
-        nuevas = {int(x["fdi"]): (_plana(x["posiciones"]), np.asarray(x["indices"], np.int64).reshape(-1, 3))
-                  for x in a["vecinas_nuevas"]}
-    else:
-        nuevas = {f: v for f, v in estado.get("oclusiones_piezas", {}).get(nombre, {}).items() if f != fdi_actual}
-    usadas = []
     from scipy.spatial import cKDTree
-    arbol_m = cKDTree(M[:, :2])
-    for f_n, (Wn, Fn) in sorted(nuevas.items()):
-        Vn = a_loc(Wn)
-        cerca = arbol_m.query(Vn[:, :2], distance_upper_bound=3.0)[0] < 3.0
-        if not cerca.any():
-            continue                     # en la arcada pero no al lado de ésta
-        dirn = Vn[cerca].mean(0) - M.mean(0)
-        dirn[2] = 0.0
-        if mc["mesial"] is not None:
-            m_ = np.asarray(mc["mesial"], float).copy(); m_[2] = 0; m_ /= np.linalg.norm(m_)
-            lado = "mesial" if dirn @ m_ > 0 else "distal"
-            hacia = m_ if lado == "mesial" else -m_
-        else:
-            lado, hacia = f"nueva {f_n}", dirn / max(np.linalg.norm(dirn), 1e-9)
-        vec[lado] = (Vn, Fn, hacia)
-        usadas.append({"fdi": f_n, "lado": lado})
+    fdi_actual = int(mc.get("fdi") or 0)
+    nuevas_lado, usadas = _vecinas_nuevas(estado, nombre, mc, a_loc, a.get("vecinas_nuevas"))
+    vec.update(nuevas_lado)
     # `sin_vecino`: los lados donde NO hay vecino que tocar aunque la arcada tenga algo enfrente —el póntico de un puente
     # (lo que hay del otro lado del hueco es el reborde o el otro pilar, y tirar la corona hacia ahí la deforma: el 16 de
     # 012_14-15-16 corría la mesial 1 mm hacia el hueco, 11/12)—. Lo declara el técnico.
@@ -1383,6 +1366,40 @@ def _oclusion(estado, a):
     }
 
 
+def _vecinas_nuevas(estado, nombre, mc, a_loc, mandadas=None):
+    """Las coronas nuevas al lado de ésta, en el marco de la pieza: las mandadas (`vecinas_nuevas`: [{fdi, posiciones,
+    indices}]) o las que el Motor ya ajustó en esta arcada (otra pieza, `oclusiones_piezas`). Una nueva cuenta si algún
+    vértice cae a menos de 3 mm del margen en planta; reemplaza al vecino del escaneo de ese lado. → ({lado: (V, F,
+    hacia)}, [{fdi, lado}])."""
+    from scipy.spatial import cKDTree
+
+    M = np.asarray(mc["margen"], float)
+    fdi_actual = int(mc.get("fdi") or 0)
+    if mandadas is not None:
+        nuevas = {int(x["fdi"]): (_plana(x["posiciones"]), np.asarray(x["indices"], np.int64).reshape(-1, 3))
+                  for x in mandadas}
+    else:
+        nuevas = {f: v for f, v in estado.get("oclusiones_piezas", {}).get(nombre, {}).items() if f != fdi_actual}
+    vec, usadas = {}, []
+    arbol_m = cKDTree(M[:, :2])
+    for f_n, (Wn, Fn) in sorted(nuevas.items()):
+        Vn = a_loc(Wn)
+        cerca = arbol_m.query(Vn[:, :2], distance_upper_bound=3.0)[0] < 3.0
+        if not cerca.any():
+            continue                     # en la arcada pero no al lado de ésta
+        dirn = Vn[cerca].mean(0) - M.mean(0)
+        dirn[2] = 0.0
+        if mc["mesial"] is not None:
+            m_ = np.asarray(mc["mesial"], float).copy(); m_[2] = 0; m_ /= np.linalg.norm(m_)
+            lado = "mesial" if dirn @ m_ > 0 else "distal"
+            hacia = m_ if lado == "mesial" else -m_
+        else:
+            lado, hacia = f"nueva {f_n}", dirn / max(np.linalg.norm(dirn), 1e-9)
+        vec[lado] = (Vn, np.asarray(Fn), hacia)
+        usadas.append({"fdi": f_n, "lado": lado})
+    return vec, usadas
+
+
 @operacion("mapa_distancias", "la distancia con signo de cada vértice de la corona al antagonista y a los vecinos, para pintarla")
 def _mapa_distancias(estado, a):
     """El mapa de distancias de la corona que se está mirando: `pieza` «corona» (la que dejó el paso «Corona») u
@@ -1428,6 +1445,11 @@ def _mapa_distancias(estado, a):
         dud |= dd
     else:
         avisos.append("el antagonista ya no está abierto en el Motor: el mapa no lo incluye.")
+    # las coronas nuevas de la arcada de enfrente cuentan como antagonista, como en el ajuste
+    for f_e, (We, Fe) in sorted(estado.get("oclusiones_piezas", {}).get(mc["antagonista"], {}).items()):
+        d, dd = medir_contra(np.asarray(We, float), np.asarray(Fe))
+        d_ant = d if d_ant is None else np.minimum(d_ant, d)
+        dud |= dd
     d_vec = None
     if mc["mesial"] is None:
         avisos.append("sin eje mesiodistal (no hubo vecinos en la colocación): el mapa no incluye los vecinos.")
@@ -1442,12 +1464,16 @@ def _mapa_distancias(estado, a):
         except ValueError as e:
             vec = {}
             avisos.append(f"no se pudieron separar los vecinos: {e}")
+        # una corona nueva al lado (otra pieza de esta arcada, ya ajustada) reemplaza al vecino del escaneo de ese lado
+        nuevas, _ = _vecinas_nuevas(estado, nombre, mc, lambda X: (np.asarray(X, float) - c) @ R)
+        vec.update(nuevas)
         origen = np.r_[np.asarray(M, float).mean(0)[:2], 0.0]
-        for lado, (Fv, hacia) in sorted(vec.items()):
+        for lado, v in sorted(vec.items()):
+            Vv, Fv, hacia = (A_loc, *v) if len(v) == 2 else v
             h = np.asarray(hacia, float).copy(); h[2] = 0.0; h /= np.linalg.norm(h)
             xc = (Wl - origen) @ np.cross(h, [0.0, 0.0, 1.0])
             try:
-                muro = bloquear_retenciones(A_loc, Fv, origen, h, (float(xc.min()) - 0.5, float(xc.max()) + 0.5),
+                muro = bloquear_retenciones(Vv, Fv, origen, h, (float(xc.min()) - 0.5, float(xc.max()) + 0.5),
                                             (float(Wl[:, 2].min()), float(Wl[:, 2].max())))
             except ValueError as e:
                 avisos.append(f"el vecino {lado} no se pudo bloquear en retenciones: {e}")
@@ -1473,6 +1499,94 @@ def _mapa_distancias(estado, a):
                   "generalizado (Jacobson, Kavan y Sorkine-Hornung 2013) sobre un parche. Vecinos: a la pared del vecino "
                   "bloqueada en retenciones a lo largo del eje de inserción (la sombra cuenta como adentro)",
     }
+
+
+# Lo de una pieza que vive en el estado por malla: con varias coronas en la misma arcada, la que se está diseñando ocupa
+# estas claves y las otras esperan guardadas en `piezas[malla][fdi]` (`_piezas`).
+CLAVES_PIEZA = ("margenes", "marcos_corona", "coronas", "oclusiones", "solidos", "aprobados", "anclajes")
+VISTAS_PIEZA = ("corona", "oclusion", "solido")     # los .drc que escribe cada paso, `<vista>_<malla>.drc`
+
+
+@operacion("piezas", "varias coronas en la misma arcada: guardar la que se diseña, abrir otra, borrar, listar")
+def _piezas(estado, a):
+    """VARIAS CORONAS A LA VEZ. Cada paso (margen, corona, oclusión, sólido) guarda lo suyo por malla, así que en una
+    arcada se diseña una pieza por vez: la ACTIVA. Las demás quedan guardadas por FDI y se cambia entre ellas:
+
+    · `guardar`: la activa (con corona colocada: el FDI sale de ahí) pasa a guardadas y la arcada queda libre para
+      trazar el margen de la siguiente. Sus vistas se copian a `<vista>_<malla>_p<fdi>.drc`, porque el paso siguiente
+      escribe encima de `<vista>_<malla>.drc`.
+    · `abrir` (`fdi`): esa vuelve a ser la activa; si había otra activa con corona, primero se guarda.
+    · `borrar` (`fdi`): se descarta la guardada, y deja de contar como vecina en el ajuste.
+    · `listar`.
+
+    Una guardada que pasó por «Oclusión» ya cuenta sola como vecina de la siguiente en el ajuste y en el mapa
+    (`oclusiones_piezas`); «Enviar» manda todas las que «Sólido» aprobó. Responde `activa` (FDI o null) y `guardadas`:
+    [{fdi, vistas {corona|oclusion|solido: archivo}, ver (la más avanzada), aprobada (true/false/null sin sólido)}]."""
+    import shutil
+
+    nombre = a["malla"]
+    if nombre not in estado["mallas"]:
+        raise ValueError(f"«{nombre}» no está cargada.")
+    accion = str(a.get("accion", "listar"))
+    if accion not in ("guardar", "abrir", "borrar", "listar"):
+        raise ValueError("`accion` es «guardar», «abrir», «borrar» o «listar».")
+    guardadas = estado.setdefault("piezas", {}).setdefault(nombre, {})
+    avisos = []
+
+    def activa():
+        mc = estado.get("marcos_corona", {}).get(nombre)
+        return int(mc["fdi"]) if mc and nombre in estado.get("coronas", {}) else None
+
+    def guardar():
+        f = activa()
+        if f is None:
+            return False
+        vistas = {}
+        for v in VISTAS_PIEZA:
+            clave = {"corona": "coronas", "oclusion": "oclusiones", "solido": "solidos"}[v]
+            origen = os.path.join(estado["salida"], f"{v}_{nombre}.drc")
+            if nombre in estado.get(clave, {}) and os.path.exists(origen):
+                vistas[v] = f"{v}_{nombre}_p{f}.drc"
+                shutil.copyfile(origen, os.path.join(estado["salida"], vistas[v]))
+        guardadas[f] = {"estado": {k: estado[k].pop(nombre) for k in CLAVES_PIEZA if nombre in estado.get(k, {})},
+                        "vistas": vistas}
+        return True
+
+    if accion == "guardar":
+        if activa() in guardadas:
+            return {"aprueba": False, "avisos": [f"ya hay un {activa()} guardado en esta arcada: la misma pieza dos veces "
+                                                 f"saldría dos veces en el caso. Abrí la guardada o borrala primero."]}
+        if not guardar():
+            return {"aprueba": False, "avisos": ["no hay una corona colocada en esta arcada: se guarda la pieza que ya "
+                                                 "pasó por «Corona» (de ahí sale cuál es)."]}
+    elif accion in ("abrir", "borrar"):
+        try:
+            fdi = int(a["fdi"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("falta `fdi`, la pieza guardada.")
+        if fdi not in guardadas:
+            return {"aprueba": False, "avisos": [f"el {fdi} no está guardado en esta arcada."]}
+        if accion == "abrir":
+            if activa() is not None:
+                guardar()
+            else:
+                for k in CLAVES_PIEZA:            # lo que quedó a medias (un margen sin corona) se descarta
+                    if estado.get(k, {}).pop(nombre, None) is not None and k == "margenes":
+                        avisos.append("el margen trazado sin corona se descartó: no tenía pieza a la que pertenecer.")
+            for k, v in guardadas.pop(fdi)["estado"].items():
+                estado.setdefault(k, {})[nombre] = v
+        else:
+            del guardadas[fdi]
+            estado.get("oclusiones_piezas", {}).get(nombre, {}).pop(fdi, None)
+    lista = []
+    for f, g in sorted(guardadas.items()):
+        apr = g["estado"].get("aprobados")
+        ver = next((g["vistas"][v] for v in ("solido", "oclusion", "corona") if v in g["vistas"]), None)
+        lista.append({"fdi": f, "vistas": g["vistas"], "ver": ver,
+                      "aprobada": None if apr is None else bool(apr["aprueba"]),
+                      "margen": np.round(np.asarray(g["estado"]["margenes"], float), 4).tolist()
+                      if "margenes" in g["estado"] else None})
+    return {"aprueba": True, "avisos": avisos, "activa": activa(), "guardadas": lista}
 
 
 def _plana(x, cols=3):
@@ -2497,38 +2611,47 @@ def _enviar(estado, a):
         except ValueError as e:
             return {"aprueba": False, "avisos": [str(e)]}
         archivo = "puente_" + "_".join(map(str, unidades)) + ".stl"
+        rests, salen = [rest], [(archivo, V, F, volumen)]
     else:
-        apr = estado.get("aprobados", {}).get(nombre)
-        if not apr or nombre not in estado.get("solidos", {}):
-            return {"aprueba": False, "avisos": [f"no hay un sólido medido de «{nombre}»: el Motor sólo envía lo que midió en «Sólido»."]}
-        if not apr["aprueba"]:
-            return {"aprueba": False, "avisos": ["«Sólido» no lo aprobó, así que no sale el STL:"] + apr["avisos"]}
         try:
             fdi_ref = int(a.get("fdi"))
         except (TypeError, ValueError):
             return {"aprueba": False, "avisos": ["falta la pieza (FDI)."]}
-        V, F = estado["solidos"][nombre]
-        c = apr["cotas"]
-        val = {"estanca": "sí", "cierre al margen": f"{1000 * c['cierre_margen']['max_mm']:.0f} µm (peor punto)"}
-        if "cemento" in c:
-            val["cemento medido"] = f"{1000 * c['cemento']['mediana_mm']:.0f} µm (mediana; declarado {1000 * c['cemento']['declarado_mm']:.0f})"
-        if "espesor" in c:
-            val["espesor mínimo"] = f"{1000 * c['espesor']['min_mm']:.0f} µm (material {1000 * c['espesor']['declarado_mm']:.0f})"
-        if "canal" in c:
-            k = c["canal"]
-            val["canal del tornillo"] = (f"⌀ {2 * k.get('radio_min_mm', 0):.2f} mm, pared {k.get('pared_min_mm', float('nan')):.2f} mm "
-                                         f"({k['fuente']})")
-        if "penetracion_max_mm" in c.get("antagonista", {}):
-            val["antagonista"] = f"{1000 * c['antagonista']['penetracion_max_mm']:.0f} µm adentro como máximo"
+        # la activa y las guardadas de la arcada (varias coronas a la vez, `piezas`): sale cada una que «Sólido» aprobó
+        candidatas = [(fdi_ref, {k: estado.get(k, {}).get(nombre) for k in CLAVES_PIEZA})]
+        candidatas += [(f, g["estado"]) for f, g in sorted(estado.get("piezas", {}).get(nombre, {}).items()) if f != fdi_ref]
+        rests, salen = [], []
+        for f, ep in candidatas:
+            apr, sol = ep.get("aprobados"), ep.get("solidos")
+            if f == fdi_ref and (not apr or sol is None):
+                return {"aprueba": False, "avisos": [f"no hay un sólido medido de «{nombre}»: el Motor sólo envía lo que midió en «Sólido»."]}
+            if f == fdi_ref and not apr["aprueba"]:
+                return {"aprueba": False, "avisos": ["«Sólido» no lo aprobó, así que no sale el STL:"] + apr["avisos"]}
+            if not apr or sol is None or not apr["aprueba"]:
+                avisos.append(f"el {f} está guardado pero «Sólido» no lo " + ("aprobó" if apr else "midió") + ": no va en el caso.")
+                continue
+            V, F = sol
+            c = apr["cotas"]
+            val = {"estanca": "sí", "cierre al margen": f"{1000 * c['cierre_margen']['max_mm']:.0f} µm (peor punto)"}
+            if "cemento" in c:
+                val["cemento medido"] = f"{1000 * c['cemento']['mediana_mm']:.0f} µm (mediana; declarado {1000 * c['cemento']['declarado_mm']:.0f})"
+            if "espesor" in c:
+                val["espesor mínimo"] = f"{1000 * c['espesor']['min_mm']:.0f} µm (material {1000 * c['espesor']['declarado_mm']:.0f})"
+            if "canal" in c:
+                k_ = c["canal"]
+                val["canal del tornillo"] = (f"⌀ {2 * k_.get('radio_min_mm', 0):.2f} mm, pared {k_.get('pared_min_mm', float('nan')):.2f} mm "
+                                             f"({k_['fuente']})")
+            if "penetracion_max_mm" in c.get("antagonista", {}):
+                val["antagonista"] = f"{1000 * c['antagonista']['penetracion_max_mm']:.0f} µm adentro como máximo"
+            try:
+                rests.append(Restauracion(f, a.get("tipo", "corona"), material,
+                                          escribir_stl(np.asarray(V, float), np.asarray(F), f"restauracion_{f}"), validaciones=val,
+                                          **detalle, **para_cam(V, apr)))
+            except ValueError as e:
+                return {"aprueba": False, "avisos": [str(e)]}
+            salen.append((f"restauracion_{f}.stl", V, F, apr["volumen_mm3"]))
         mc = estado.get("marcos_corona", {}).get(nombre)
-        antagonista, volumen = (mc["antagonista"] if mc else None), apr["volumen_mm3"]
-        try:
-            rest = Restauracion(fdi_ref, a.get("tipo", "corona"), material,
-                                escribir_stl(np.asarray(V, float), np.asarray(F), f"restauracion_{fdi_ref}"), validaciones=val, **detalle,
-                                **para_cam(V, apr))
-        except ValueError as e:
-            return {"aprueba": False, "avisos": [str(e)]}
-        archivo = f"restauracion_{fdi_ref}.stl"
+        antagonista = mc["antagonista"] if mc else None
 
     arcadas = {}
     sup = fdi_ref // 10 in (1, 2, 5, 6)
@@ -2563,26 +2686,31 @@ def _enviar(estado, a):
     elif mod:
         avisos.append("el modelo de la arcada no aprobó (ver «Modelo»): no va en el caso.")
     # la carpeta lleva lo que sale: «caso_<arcada>_16» para una corona, «caso_<arcada>_puente_16_15_14» para un puente
-    destino = a.get("destino") or os.path.join(estado["salida"], f"caso_{nombre}_{archivo[:-4] if a.get('puente') else fdi_ref}")
+    destino = a.get("destino") or os.path.join(
+        estado["salida"], f"caso_{nombre}_{salen[0][0][:-4] if a.get('puente') else '_'.join(str(r.fdi) for r in rests)}")
     try:
-        man = escribir_caso(destino, [rest], arcadas=arcadas, modelos=modelos, troqueles=troqueles,
+        man = escribir_caso(destino, rests, arcadas=arcadas, modelos=modelos, troqueles=troqueles,
                             procedencia={"medido": "Motor/servidor.py " + ("medir_puente" if a.get("puente") else "medir_solido")})
     except ValueError as e:
         return {"aprueba": False, "avisos": [str(e)]}
     # EL PRESUPUESTO: lo entregado contra lo diseñado, leyendo de vuelta el STL que se escribió (binario: por cara, 12 bytes
     # de normal, 3 vértices float32 y 2 de atributo). Con la cáscara de Apex no hay vóxeles en el medio: sólo el redondeo
-    with open(os.path.join(destino, archivo), "rb") as fh:
-        crudo = fh.read()
-    leidos = np.frombuffer(crudo[84:], dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]))["v"]
-    Vd = np.asarray(V, float)[np.asarray(F)]
-    presupuesto = float(np.abs(leidos.astype(float) - Vd).max()) if leidos.shape == Vd.shape else None
-    if presupuesto is None or presupuesto > 0.001:
-        return {"aprueba": False, "avisos": [f"el STL escrito no coincide con la malla medida (presupuesto {presupuesto}): no se entrega."]}
+    presupuesto = 0.0
+    for archivo, V, F, _vol in salen:
+        with open(os.path.join(destino, archivo), "rb") as fh:
+            crudo = fh.read()
+        leidos = np.frombuffer(crudo[84:], dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]))["v"]
+        Vd = np.asarray(V, float)[np.asarray(F)]
+        p_ = float(np.abs(leidos.astype(float) - Vd).max()) if leidos.shape == Vd.shape else None
+        if p_ is None or p_ > 0.001:
+            return {"aprueba": False, "avisos": [f"{archivo}: el STL escrito no coincide con la malla medida (presupuesto {p_}): no se entrega."]}
+        presupuesto = max(presupuesto, p_)
     pedido = formulario(man)
     with open(os.path.join(destino, "pedido.txt"), "w", encoding="utf-8") as fh:
         fh.write(pedido)
     return {"aprueba": True, "avisos": avisos, "destino": destino, "archivos": man["archivos"] + ["pedido.txt"],
-            "pedido": pedido, "triangulos": int(len(F)), "volumen_mm3": volumen, "presupuesto_mm": presupuesto,
+            "pedido": pedido, "triangulos": int(sum(len(x[2]) for x in salen)), "volumen_mm3": round(sum(x[3] for x in salen), 3),
+            "piezas": [r.fdi for r in rests] if not a.get("puente") else None, "presupuesto_mm": presupuesto,
             "procedencia": {"modulo": "Motor/exportar_caso.py", "malla": "la que midió " + ("medir_puente" if a.get("puente") else "medir_solido")}}
 
 

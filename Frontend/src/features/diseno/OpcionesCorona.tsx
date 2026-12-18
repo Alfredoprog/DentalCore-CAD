@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { Biblioteca, Corona, MapaDistancias } from '../../motor';
+import type { Biblioteca, Corona, MapaDistancias, PiezasArcada } from '../../motor';
 import { miniatura } from './miniaturas';
 
 /**
@@ -55,20 +55,22 @@ const PIEZAS_ARCO: PiezaDibujo[] = (() => {
 })();
 
 /** El odontograma: las piezas que la biblioteca no trae, sólo el contorno y sin poder tocarlas. */
-const Odontograma: React.FC<{ fdi: number; disponibles: Set<number>; onElegir: (fdi: number) => void }> = ({ fdi, disponibles, onElegir }) => (
+const Odontograma: React.FC<{ fdi: number; disponibles: Set<number>; hechas: Set<number>; onElegir: (fdi: number) => void }> = ({ fdi, disponibles, hechas, onElegir }) => (
     <svg id="corona-odontograma" viewBox={`0 0 ${ARCO.ancho} ${ARCO.alto}`} className="w-full h-auto select-none" role="group" aria-label="Pieza">
         <text x={ARCO.ancho / 2} y={ARCO.medio + 9} textAnchor="middle" className="fill-[rgb(var(--acento))] text-[26px] font-extrabold">{fdi}</text>
         <text x={ARCO.ancho / 2} y={ARCO.medio - 18} textAnchor="middle" className="fill-[rgb(var(--text-faint))] text-[8px] font-bold tracking-[0.12em]">SUPERIOR</text>
         <text x={ARCO.ancho / 2} y={ARCO.medio + 26} textAnchor="middle" className="fill-[rgb(var(--text-faint))] text-[8px] font-bold tracking-[0.12em]">INFERIOR</text>
         {PIEZAS_ARCO.map((p) => {
-            const hay = disponibles.has(p.fdi), sel = p.fdi === fdi;
+            const hecha = hechas.has(p.fdi), hay = disponibles.has(p.fdi) && !hecha, sel = p.fdi === fdi;
             return (
-                <g key={p.fdi} data-fdi={p.fdi} onClick={() => hay && onElegir(p.fdi)}
+                <g key={p.fdi} data-fdi={p.fdi} data-hecha={hecha || undefined} onClick={() => hay && onElegir(p.fdi)}
                    className={`${hay ? 'cursor-pointer [&:hover>ellipse]:fill-[rgb(var(--acento)/0.25)]' : 'cursor-not-allowed'}`}>
-                    <title>{hay ? `Pieza ${p.fdi}` : `Pieza ${p.fdi}: la biblioteca no la trae`}</title>
+                    <title>{hecha ? `Pieza ${p.fdi}: ya diseñada (se abre arriba, en las piezas de la arcada)`
+                        : hay ? `Pieza ${p.fdi}` : `Pieza ${p.fdi}: la biblioteca no la trae`}</title>
                     <ellipse cx={p.x} cy={p.y} rx={p.rx} ry={p.ry} transform={`rotate(${p.giro} ${p.x} ${p.y})`} strokeWidth={sel ? 1.6 : 1}
                              strokeDasharray={hay ? undefined : '2 2'}
                              className={sel ? 'fill-[rgb(var(--acento))] stroke-[rgb(var(--acento))]'
+                                 : hecha ? 'fill-[#c4b5fd] stroke-[#8b5cf6]'
                                  : hay ? 'fill-[rgb(var(--text)/0.13)] stroke-[rgb(var(--text)/0.45)]' : 'fill-transparent stroke-[rgb(var(--text)/0.25)]'} />
                 </g>
             );
@@ -146,6 +148,8 @@ interface Props {
     biblioteca: Biblioteca | null;
     fdi: number;
     onFdi: (fdi: number) => void;
+    /** Las piezas de la arcada ya diseñadas (guardadas): no se eligen de nuevo. */
+    hechas: Set<number>;
     forma: string;
     onForma: (id: string) => void;
     cuspides: number;
@@ -162,7 +166,7 @@ interface Props {
 }
 
 export const OpcionesCorona: React.FC<Props> = ({
-    biblioteca, fdi, onFdi, forma, onForma, cuspides, onCuspides, giro, onGiro, corona, colocando,
+    biblioteca, fdi, onFdi, hechas, forma, onForma, cuspides, onCuspides, giro, onGiro, corona, colocando,
     contactos, marcandoContacto, onMarcarContacto, hayContactosMano, onBorrarContactos,
 }) => {
     const [plegada, setPlegada] = useState(false);
@@ -191,7 +195,7 @@ export const OpcionesCorona: React.FC<Props> = ({
                             Falta la biblioteca de coronas
                         </p>
                     ) : (
-                        <Odontograma fdi={fdi} disponibles={new Set((biblioteca?.coronas ?? []).map((c) => c.fdi))} onElegir={onFdi} />
+                        <Odontograma fdi={fdi} disponibles={new Set((biblioteca?.coronas ?? []).map((c) => c.fdi))} hechas={hechas} onElegir={onFdi} />
                     )}
 
                     {formas.length > 1 && (
@@ -393,3 +397,47 @@ export const LeyendaMapa: React.FC<{
         </div>
     );
 };
+
+/** VARIAS CORONAS A LA VEZ: las piezas de la arcada, arriba al centro del lienzo. La que se diseña (en acento) y las
+ *  guardadas (lila, como en el lienzo y en el odontograma), con lo que dijo «Sólido». «Otra pieza» guarda la de ahora y
+ *  vuelve a «Margen» para la siguiente; tocar una guardada la abre. */
+export const PiezasDeLaArcada: React.FC<{
+    r: PiezasArcada | null; activa: number | null; puedeOtra: boolean; ocupado: boolean; error: string | null;
+    onOtra: () => void; onAbrir: (fdi: number) => void; onBorrar: (fdi: number) => void;
+}> = ({ r, activa, puedeOtra, ocupado, error, onOtra, onAbrir, onBorrar }) => (
+    <div id="piezas-arcada" className="absolute top-3 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1.5 max-w-[60%]">
+        <div className="flex items-center gap-1.5 p-1 rounded-full vidrio text-[12px]">
+            {(r?.guardadas ?? []).map((g) => (
+                <span key={g.fdi} className="flex items-center rounded-full bg-[#c4b5fd]/25 ring-1 ring-[#8b5cf6]/40">
+                    <button id={`pieza-${g.fdi}`} onClick={() => onAbrir(g.fdi)} disabled={ocupado}
+                            title={`Abrir el ${g.fdi} para seguir con él (el que se diseña ahora queda guardado)`}
+                            className="flex items-center gap-1 pl-2.5 pr-1.5 h-[26px] font-bold text-body disabled:opacity-50">
+                        {g.fdi}
+                        {g.aprobada === true && <span className="material-symbols-outlined text-[15px] text-ok" title="«Sólido» la aprobó">task_alt</span>}
+                        {g.aprobada === false && <span className="material-symbols-outlined text-[15px] text-riesgo" title="«Sólido» no la aprobó: no sale en el caso">error</span>}
+                    </button>
+                    <button id={`pieza-${g.fdi}-borrar`} onClick={() => onBorrar(g.fdi)} disabled={ocupado} aria-label={`Descartar el ${g.fdi}`}
+                            title={`Descartar el ${g.fdi}: deja de estar en el caso y de contar como vecino`}
+                            className="grid place-items-center w-5 h-5 mr-1 rounded-full text-faint hover:text-riesgo hover:bg-surface disabled:opacity-50">
+                        <span className="material-symbols-outlined text-[14px]">close</span>
+                    </button>
+                </span>
+            ))}
+            <span id="pieza-activa" className="flex items-center gap-1 px-2.5 h-[26px] rounded-full font-bold text-white bg-[rgb(var(--acento))]"
+                  title="La pieza que se está diseñando">
+                <span className="material-symbols-outlined text-[15px]">edit</span>
+                {activa ?? 'nueva'}
+            </span>
+            <button id="otra-pieza" onClick={onOtra} disabled={!puedeOtra || ocupado}
+                    title={puedeOtra ? 'Guardar esta pieza y diseñar otra en la misma arcada (vuelve a «Margen»)'
+                        : 'Primero esta pieza necesita su corona colocada'}
+                    className="flex items-center gap-1 pl-2 pr-3 h-[26px] rounded-full font-bold text-acento hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent">
+                <span className="material-symbols-outlined text-[16px]">add</span>
+                Otra pieza
+            </button>
+        </div>
+        {(error || (r?.avisos.length ?? 0) > 0) && (
+            <p id="piezas-aviso" className="px-3 py-1.5 rounded-xl vidrio text-[11.5px] text-riesgo text-center">{error ?? r?.avisos.join(' ')}</p>
+        )}
+    </div>
+);

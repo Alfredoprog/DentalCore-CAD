@@ -66,10 +66,22 @@ la **zona libre** —el hueco entre los paneles—, donde van los controles que 
   no tiene la animación de entrada).
 - Las otras pantallas siguen con el lienzo en su tarjeta.
 
+## Varias coronas en la misma arcada
+
+Con la corona colocada, arriba al centro del lienzo aparecen las piezas de la arcada: la que se diseña (en azul) y
+«Otra pieza». Ese botón la guarda (el Motor, `piezas`) y vuelve a «Margen» con la pieza de al lado elegida para la
+siguiente. Las guardadas quedan en lila en tres lugares: en esa tira (con el visto si «Sólido» la aprobó), en el
+odontograma (no se eligen de nuevo) y en el lienzo, en su capa «Otras piezas». Tocar una la abre en el paso más avanzado
+que tenía (la de ahora se guarda sola); la cruz la descarta, con confirmación.
+
+Lo que hace que no sea sólo una lista: una guardada que pasó por «Oclusión» es el vecino de la siguiente —en el ajuste y
+en el mapa reemplaza al diente del escaneo de ese lado—, y «Enviar» manda en un solo caso todas las que «Sólido» aprobó.
+Abrir otra malla (o la misma de nuevo) las descarta en el Motor y en la pantalla.
+
 ## El mapa de distancias
 
 En «Corona» y «Oclusión», abajo al centro del lienzo, «Mapa de distancias» pinta la corona que se está mirando según
-su distancia **con signo** al antagonista y a los vecinos (el menor de los dos por vértice). Lo mide el Motor
+su distancia **con signo** al antagonista y a los vecinos (el menor de los dos por vértice; las coronas ya diseñadas de las otras piezas cuentan como vecino o antagonista, igual que en el ajuste). Lo mide el Motor
 (`mapa_distancias`) con las mismas medidas del ajuste de contactos, así que el color dice lo mismo que el ajuste: tras
 «Ajustar contactos» con 0 µm, el mapa da 0,00 al antagonista y a los vecinos (caso 011). Contra el vecino crudo no se
 mide: en la tronera el bolsillo abierto del escaneo da «adentro» a casi 2 mm donde no hay nada; se mide contra su pared

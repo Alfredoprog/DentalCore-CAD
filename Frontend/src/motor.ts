@@ -767,6 +767,24 @@ export interface BarraDisenada {
 }
 
 /** El mapa de distancias de la corona que se mira (`mapa_distancias`): con signo, negativo = se mete. */
+/** Las coronas de una arcada (varias a la vez, op `piezas`): la que se diseña y las guardadas. */
+export interface PiezasArcada {
+    aprueba: boolean;
+    avisos: string[];
+    /** El FDI de la pieza que ocupa la arcada ahora (con corona colocada); null si está libre. */
+    activa?: number | null;
+    guardadas?: {
+        fdi: number;
+        /** Las vistas copiadas al guardarla: `<vista>_<malla>_p<fdi>.drc`. */
+        vistas: Partial<Record<'corona' | 'oclusion' | 'solido', string>>;
+        /** La más avanzada de las tres, la que se dibuja. */
+        ver: string | null;
+        /** Lo que dijo «Sólido»: null si no se midió. */
+        aprobada: boolean | null;
+        margen: number[][] | null;
+    }[];
+}
+
 export interface MapaDistancias {
     aprueba: boolean;
     avisos: string[];

@@ -13,6 +13,9 @@ en la pared → −0,2. Sin eje mesiodistal no hay vecinos y lo dice.
 LA SOMBRA DEL VECINO. El vecino se mide como lo mide el ajuste: bloqueado en retenciones a lo largo de Z. Con la pared
 INCLINADA x = 2,6 + 0,2·(2,5 − z) (más cerca arriba: z = 4,5 → 2,2), lo de abajo queda en la sombra de lo de arriba y la
 pared bloqueada es la vertical x = 2,2: el mínimo es 0,2. Contra la pared cruda sería ~0,7 (en z = 2 está en 2,7).
+
+Y las coronas nuevas de otras piezas (ya ajustadas): la de al lado reemplaza al vecino del escaneo, la de enfrente se suma
+al antagonista; la propia (mismo FDI) no cuenta.
 """
 import os
 import sys
@@ -100,6 +103,22 @@ ok(-0.21 < r["minimo_mm"]["vecino"] < -0.199, "contraprueba: corrida 0,8 hacia m
 
 r = op(estado(Vc, 4.3, inclinacion=0.2), {"malla": "arc"})
 ok(abs(r["minimo_mm"]["vecino"] - 0.2) < 0.01, "vecino inclinado: se mide la pared bloqueada (0,2), no la cruda (~0,7)",
+   str(r["minimo_mm"]["vecino"]))
+
+# CORONAS NUEVAS (varias a la vez): una ya ajustada al lado reemplaza al vecino del escaneo de ese lado, y una de la
+# arcada de enfrente se suma al antagonista. Esferas de radio 2: la vecina con centro en x = 4,3 queda a 0,3 (la pared
+# del escaneo, a 0,6, deja de contar); la de enfrente con centro en z = 6,2 queda a 0,2 de la punta (el plano, a 0,3).
+e = estado(Vc, 4.3)
+e["oclusiones_piezas"] = {"arc": {15: (esf.vertices + [4.3, 0, 2], esf.faces)},
+                          "ant": {46: (esf.vertices + [0, 0, 6.2], esf.faces)}}
+r = op(e, {"malla": "arc"})
+ok(abs(r["minimo_mm"]["vecino"] - 0.3) < 0.01, "una corona nueva al lado reemplaza al vecino del escaneo (0,3, no 0,6)",
+   str(r["minimo_mm"]["vecino"]))
+ok(abs(r["minimo_mm"]["antagonista"] - 0.2) < 0.01, "una corona nueva enfrente cuenta como antagonista (0,2, no 0,3)",
+   str(r["minimo_mm"]["antagonista"]))
+e["marcos_corona"]["arc"]["fdi"] = 15
+r = op(e, {"malla": "arc"})
+ok(abs(r["minimo_mm"]["vecino"] - 0.6) < 0.011, "contraprueba: la propia pieza (mismo FDI) no es vecina de sí misma",
    str(r["minimo_mm"]["vecino"]))
 
 r = op(estado(Vc, 4.3, mesial=None), {"malla": "arc"})

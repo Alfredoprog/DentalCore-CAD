@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { CasoCAD } from './CasoCAD';
 import { LienzoCAD } from './LienzoCAD';
 import { PanelPasoCAD } from './PanelPasoCAD';
-import { colorDistancia, DistanciaConEscala, gradiente, LeyendaMapa, OpcionesCorona } from './OpcionesCorona';
+import { colorDistancia, DistanciaConEscala, gradiente, LeyendaMapa, OpcionesCorona, PiezasDeLaArcada } from './OpcionesCorona';
 import { BienvenidaCAD, GuiaPaso, RecorridoCAD, TOUR_VISTO } from '../tour/TourCAD';
 import { ReportarCAD } from '../comunidad/ReportarCAD';
 import { avisarCasoAbierto, EnlaceDentalCore } from '../comunidad/PasateADentalCore';
@@ -22,7 +22,7 @@ import * as THREE from 'three';
 import { MATERIALES_FABRICANTE, type MaterialFabricante } from '../solido/materialesFabricante';
 import { montajeYRecorridos, PanelArticulador } from '../solido/PanelArticulador';
 import type {
-    AnclajeDisenado, Articulador, EnciaPuente, Biblioteca, Capacidades, CasoEnviado, EstructuraReducida, PernoMunon, Tallada, Telescopica, Catalogo, TroquelCortado, Corona, MallaAbierta, MapaDistancias, Margen, Oclusion, ModeloImprimible, PiezaCaso, PlanUnidades, PreopRegistrado, PuenteMedido, SolidoMedido,
+    AnclajeDisenado, Articulador, EnciaPuente, Biblioteca, Capacidades, CasoEnviado, EstructuraReducida, PernoMunon, Tallada, Telescopica, Catalogo, TroquelCortado, Corona, MallaAbierta, MapaDistancias, Margen, PiezasArcada, Oclusion, ModeloImprimible, PiezaCaso, PlanUnidades, PreopRegistrado, PuenteMedido, SolidoMedido,
 } from '../../motor';
 
 /** Los dientes de cada arcada en orden (los de `Motor/unidades.py`): el póntico es el que queda entre los dos pilares. */
@@ -350,6 +350,14 @@ function resultadoDelModelo(m: ModeloImprimible | null, hayArcada: boolean, calc
 /** Lo que el pedido lleva además de la malla: el material de la lista del Motor; color y detalle, texto libre. */
 interface PedidoLab { material: string; color: string; detalle_material: string }
 
+/** Lo de la pantalla de una pieza guardada (varias coronas a la vez): lo que hace falta para volver a ella. Lo del Motor
+ *  lo guarda el Motor; los archivos son las copias por pieza que escribió al guardarla. */
+interface FotoPieza {
+    margen: Margen | null; clics: [number, number, number][]; corona: Corona | null; oclusion: Oclusion | null;
+    solido: SolidoMedido | null; forma: string; cuspides: number; giro: number | null;
+    contactos: { mesial?: number[]; distal?: number[] }; listos: PasoCadId[];
+}
+
 /** El caso para el laboratorio, tal cual lo escribió el Motor. */
 function resultadoDelEnvio(c: CasoEnviado | null, enviando: boolean, error: string | null): ResultadoPaso {
     if (error) return { aprueba: false, cotas: [], avisos: [error] };
@@ -652,7 +660,13 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const [contactosMano, setContactosMano] = useState<{ mesial?: number[]; distal?: number[] }>({});
     const [marcandoContacto, setMarcandoContacto] = useState<'mesial' | 'distal' | null>(null);
     // lo declarado a mano es de ESTA pieza sobre ESTE margen: el giro del 14 no es el del 16
-    useEffect(() => { setContactosMano({}); setMarcandoContacto(null); setGiro(null); }, [malla, margen, fdi]);
+    // (al abrir una pieza guardada vuelve lo suyo: `restaurado` lo trae, una vez)
+    const restaurado = useRef<{ giro: number | null; contactos: { mesial?: number[]; distal?: number[] } } | null>(null);
+    useEffect(() => {
+        const r = restaurado.current;
+        restaurado.current = null;
+        setContactosMano(r?.contactos ?? {}); setMarcandoContacto(null); setGiro(r?.giro ?? null);
+    }, [malla, margen, fdi]);
     // EL SÓLIDO: la cáscara de Apex sobre la corona, medida por el Motor. El material se recuerda en esta computadora.
     // los materiales de Apex, como borrador: se cargan sin fuente (Apex no la da) y la cáscara se niega hasta declararla
     const [presets, setPresets] = useState<{ nombre: string; espaciador_mm: number; margen_mm: number; rampa_mm: number;
@@ -675,6 +689,12 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     const [mapa, setMapa] = useState<{ r: MapaDistancias; vivo: { posiciones: Float32Array; indices: Uint32Array; version: number; colores: Float32Array } } | null>(null);
     const [midiendoMapa, setMidiendoMapa] = useState(false);
     const [errorMapa, setErrorMapa] = useState<string | null>(null);
+    // VARIAS CORONAS A LA VEZ: el Motor guarda lo de cada pieza (`piezas`); la pantalla, lo suyo de cada una para volver
+    const [piezasArcada, setPiezasArcada] = useState<PiezasArcada | null>(null);
+    const [errorPiezas, setErrorPiezas] = useState<string | null>(null);
+    const [cambiandoPieza, setCambiandoPieza] = useState(false);
+    const fotos = useRef(new Map<number, FotoPieza>());
+    const clicsRestaurados = useRef<[number, number, number][] | null>(null);
     const [ajustando, setAjustando] = useState(false);
     // ajustar también contra los movimientos del articulador (los valores son los del panel «Articulador virtual»)
     const [conMovimientos, setConMovimientos] = useState(false);
@@ -909,6 +929,8 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
         setPreop(null); setErrorPreop(null);
         setModelo(null); setEnvio(null); setTroquel(null); setContornoTroquel([]); setTroquelesHechos([]); setMarcandoTroquel(false);
         setListos((l) => new Set([...l].filter((x) => x === 'caso')));
+        // las piezas guardadas eran de la otra malla (el Motor las descarta al abrirla de nuevo)
+        fotos.current.clear(); setPiezasArcada(null); setErrorPiezas(null);
     };
 
     // Rehacer un paso deja sin confirmar ése y los que venían después: lo confirmado era OTRO margen u otra corona.
@@ -1008,6 +1030,9 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     // 210.504 caras, la geodésica de ocho tramos tarda 0,25 s. Recalcular entero evita el
     // error de arrastrar tramos viejos cuando alguien mueve un anclaje del medio.
     useEffect(() => {
+        // los anclajes de una pieza guardada que se vuelve a abrir: su margen ya está en el Motor y confirmado; trazarlo
+        // de nuevo lo desconfirmaría y volvería a colocar la corona encima de la que se guardó
+        if (clicsRestaurados.current !== null && clicsRestaurados.current === clics) { clicsRestaurados.current = null; return; }
         desconfirmarDesde('margen');
         const delProyecto = !!malla && clics.length < 3 && !!margenProyecto && abierta?.archivo === margenProyecto.archivo;
         if (!malla || (clics.length < 3 && !delProyecto)) { setMargen(null); return; }
@@ -1823,6 +1848,66 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
         setArmando(true);
         try { await medirCascara(s); } finally { setArmando(false); }
     };
+    // ── VARIAS CORONAS A LA VEZ ──────────────────────────────────────────────────────────────────────────────────
+    const hechas = useMemo(() => new Set((piezasArcada?.guardadas ?? []).map((g) => g.fdi)), [piezasArcada]);
+    const fotoDeAhora = (vistas: Partial<Record<'corona' | 'oclusion' | 'solido', string>>): FotoPieza => ({
+        margen, clics, forma, cuspides, giro, contactos: contactosMano,
+        corona: corona && vistas.corona ? { ...corona, archivo: vistas.corona } : corona,
+        oclusion: oclusion && vistas.oclusion ? { ...oclusion, archivo: vistas.oclusion } : oclusion,
+        solido: solido && vistas.solido ? { ...solido, archivo: vistas.solido } : solido,
+        listos: [...listos],
+    });
+    const pedirPiezas = async (args: Record<string, unknown>) => {
+        if (!malla) return null;
+        setErrorPiezas(null); setCambiandoPieza(true);
+        const antes = new Set(fotos.current.keys());
+        const r = await pedir<PiezasArcada>('piezas', { malla: malla.malla, ...args });
+        setCambiandoPieza(false);
+        if (!r.ok) { setErrorPiezas(r.error); return null; }
+        if (!r.resultado.aprueba) { setErrorPiezas(r.resultado.avisos.join(' ')); return null; }
+        // la que el Motor acaba de guardar (la de ahora): su foto, con los archivos que copió
+        const nueva = r.resultado.guardadas?.find((g) => !antes.has(g.fdi));
+        if (nueva) fotos.current.set(nueva.fdi, fotoDeAhora(nueva.vistas));
+        setPiezasArcada(r.resultado);
+        return { r: r.resultado, nueva: nueva?.fdi ?? null };
+    };
+    const soltarPieza = () => {
+        descartarEsculpido(); cascara.current?.free(); cascara.current = null;
+        setClics([]); setMargen(null); setCorona(null); setOclusion(null); setSolido(null);
+        setErrorOclusion(null); setErrorSolido(null); setEnvio(null); setMapa(null);
+    };
+    const otraPieza = async () => {
+        const x = await pedirPiezas({ accion: 'guardar' });
+        if (!x || x.nueva === null) return;
+        soltarPieza();
+        // la siguiente: la de al lado, en el mismo cuadrante, que la biblioteca traiga y no esté hecha
+        const ya = new Set([...(x.r.guardadas ?? []).map((g) => g.fdi)]);
+        const hay = new Set((biblioteca?.coronas ?? []).map((c) => c.fdi));
+        const q = Math.floor(x.nueva / 10), u = x.nueva % 10;
+        const sig = [u - 1, u + 1, u - 2, u + 2].filter((k) => k >= 1 && k <= 8).map((k) => q * 10 + k).find((f) => !ya.has(f) && hay.has(f));
+        if (sig) setFdi(sig);
+        setListos((l) => new Set([...l].filter((p) => p === 'caso')));
+        setActivo('margen');
+    };
+    const abrirPieza = async (f: number) => {
+        const x = await pedirPiezas({ accion: 'abrir', fdi: f });
+        const foto = fotos.current.get(f);
+        if (!x || !foto) return;
+        fotos.current.delete(f);
+        descartarEsculpido(); cascara.current?.free(); cascara.current = null;
+        restaurado.current = { giro: foto.giro, contactos: foto.contactos };
+        clicsRestaurados.current = foto.clics;
+        setClics(foto.clics); setMargen(foto.margen); setCorona(foto.corona); setOclusion(foto.oclusion); setSolido(foto.solido);
+        setForma(foto.forma); setCuspides(foto.cuspides); setFdi(f); setEnvio(null); setMapa(null);
+        setListos(new Set(foto.listos));
+        // al paso más avanzado que tenía: volver a «Corona» la coloca de nuevo (y descarta la oclusión y el sólido)
+        setActivo(foto.solido ? 'solido' : foto.oclusion ? 'oclusion' : 'corona');
+    };
+    const borrarPieza = async (f: number) => {
+        if (!window.confirm(`¿Descartar el ${f}? Deja de estar en el caso y de contar como vecino del ajuste.`)) return;
+        if (await pedirPiezas({ accion: 'borrar', fdi: f })) fotos.current.delete(f);
+    };
+
     const descartarEsculpido = () => { esculpidor.current?.free(); esculpidor.current = null; setModoEsculpir(null); setVivo(null); setTransf(TRANSF0); setZonas(ZONAS0); setFijados(null); };
 
     const paso = PASOS.find((p) => p.id === activo)!;
@@ -2071,6 +2156,8 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                             : margen?.anclajes?.length ? margen.anclajes : clics}
                         rechazado={margen?.clic_rechazado}
                         piezaViva={activo === 'solido' && !(verEnciaRosa && enciaRosaHecha?.archivo) ? vivo : piezaDelMapa ? mapa?.vivo ?? null : null}
+                        otras={tipo === 'corona' && piezasArcada?.guardadas?.length
+                            ? piezasArcada.guardadas.flatMap((g) => (g.ver ? [archivoDelMotor(g.ver)] : [])) : null}
                         onEsculpir={activo === 'solido' && vivo && modoEsculpir !== null && modoEsculpir !== 'mover' && modoEsculpir !== 'zonas' ? { tocar: tocarEsculpido, soltar: soltarEsculpido, rueda: ruedaEsculpido } : null}
                         onClic={midiendo ? (p) => setMedida((m) => (m.length >= 3 ? [p] : [...m, p]))
                             : editando && modoSeleccion === 'pedazo' ? (p) => setSeleccion({ punto: p })
@@ -2250,13 +2337,20 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                     {/* LOS CONTROLES DE LA CORONA. Los dos datos que el margen NO puede dar:
                         qué pieza es, y hacia dónde mira. Van sobre el lienzo porque se
                         eligen MIRANDO el resultado. */}
+                    {tipo === 'corona' && malla && (corona?.archivo || hechas.size > 0)
+                      && (activo === 'margen' || activo === 'corona' || activo === 'oclusion' || activo === 'solido') && (
+                        <PiezasDeLaArcada r={piezasArcada} activa={corona?.archivo ? corona.fdi ?? fdi : null}
+                                          puedeOtra={!!corona?.archivo && !colocando && !ajustando} ocupado={cambiandoPieza}
+                                          error={errorPiezas} onOtra={() => void otraPieza()} onAbrir={(f) => void abrirPieza(f)}
+                                          onBorrar={(f) => void borrarPieza(f)} />
+                    )}
                     {piezaDelMapa && malla && (
                         <LeyendaMapa prendido={verMapa} onCambiar={() => setVerMapa((v) => !v)} r={mapa?.r ?? null}
                                      cargando={midiendoMapa} error={errorMapa} />
                     )}
                     {activo === 'corona' && malla && (
                         <OpcionesCorona
-                            biblioteca={biblioteca} fdi={fdi} onFdi={setFdi} forma={forma} onForma={setForma}
+                            biblioteca={biblioteca} fdi={fdi} onFdi={setFdi} hechas={hechas} forma={forma} onForma={setForma}
                             cuspides={cuspides} onCuspides={setCuspides} giro={giro} onGiro={setGiro}
                             corona={corona} colocando={colocando}
                             contactos={{
