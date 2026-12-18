@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { Biblioteca, Corona } from '../../motor';
+import type { Biblioteca, Corona, MapaDistancias } from '../../motor';
 import { miniatura } from './miniaturas';
 
 /**
@@ -101,6 +101,20 @@ const CeldaForma: React.FC<{ carpeta: string; fdi: number; nombre: string; detal
         </button>
     );
 };
+
+/** Degradé continuo para los mapas: 0 rojo → amarillo → verde → 1 azul (recortado). Sin cortes: un corte sería un umbral. */
+export function gradiente(t: number): [number, number, number] {
+    const x = Math.min(1, Math.max(0, t));
+    return x < 0.33 ? [0.95, 0.25 + 1.8 * x, 0.2] : x < 0.66 ? [0.95 - 2.2 * (x - 0.33), 0.85, 0.2 + 0.3 * (x - 0.33)] : [0.22, 0.85 - 1.0 * (x - 0.66), 0.3 + 2.0 * (x - 0.66)];
+}
+
+/** El color de una distancia CON SIGNO (mm): magenta si la corona se mete; desde el contacto, el degradé de los demás
+ *  mapas (rojo tocando → azul a 1 mm o más). El mismo en el modelo, en la leyenda y en los deslizadores de «Oclusión». */
+export const colorDistancia = (v: number): [number, number, number] => (v < 0 ? [0.85, 0.15, 0.75] : gradiente(v / 1.0));
+const css = (c: [number, number, number]) => `rgb(${c.map((x) => Math.round(x * 255)).join(' ')})`;
+/** Los cortes CSS del degradé entre `desde` y `hasta` mm, en porcentajes de `p0` a `p1` de la pista. */
+const cortes = (desde: number, hasta: number, p0: number, p1: number) =>
+    Array.from({ length: 7 }, (_, k) => { const t = k / 6; return `${css(colorDistancia(desde + t * (hasta - desde)))} ${(p0 + t * (p1 - p0)).toFixed(1)}%`; }).join(', ');
 
 /** El dibujo de la cúspide: profunda (picos altos) o plana. */
 const IconoCuspides: React.FC<{ plana?: boolean }> = ({ plana }) => (
@@ -289,10 +303,12 @@ export const DistanciaConEscala: React.FC<{
     id: string; etiqueta: string; valor: number; min: number; max: number; onCambio: (v: number) => void; soloPositiva?: boolean;
 }> = ({ id, etiqueta, valor, min, max, onCambio, soloPositiva }) => {
     const cero = ((0 - min) / (max - min)) * 100;
+    // la pista se pinta con los colores con que el mapa pintará la corona a esa distancia: lo que se elige acá es lo que
+    // se va a ver ahí
     const fondo = soloPositiva
         ? 'linear-gradient(90deg, rgb(16 185 129) 0%, rgb(245 158 11) 100%)'
-        : `linear-gradient(90deg, rgb(225 29 72) 0%, rgb(251 146 60) ${cero * 0.7}%, rgb(16 185 129) ${cero}%, rgb(56 189 248) ${cero + (100 - cero) * 0.5}%, rgb(37 99 235) 100%)`;
-    const color = soloPositiva ? 'text-body' : valor < 0 ? 'text-riesgo' : valor === 0 ? 'text-ok' : 'text-acento';
+        : `linear-gradient(90deg, ${css(colorDistancia(-1))} 0%, ${css(colorDistancia(-1))} ${cero.toFixed(1)}%, ${cortes(0, max / 1000, cero, 100)})`;
+    const color = soloPositiva ? 'text-body' : valor < 0 ? 'text-[rgb(217_38_191)]' : valor === 0 ? 'text-riesgo' : 'text-ok';
     return (
         <div>
             <label className="flex items-center justify-between gap-2">
@@ -315,6 +331,63 @@ export const DistanciaConEscala: React.FC<{
                     <span className="absolute left-0">se mete</span>
                     <span className="absolute -translate-x-1/2" style={{ left: `${cero}%` }}>contacto</span>
                     <span className="absolute right-0">luz</span>
+                </div>
+            )}
+        </div>
+    );
+};
+
+/**
+ * EL MAPA DE DISTANCIAS: el botón para prenderlo y, prendido, la leyenda (abajo al centro del lienzo). Los números y
+ * los avisos son los del Motor, tal cual; la escala es la de `colorDistancia`.
+ */
+export const LeyendaMapa: React.FC<{
+    prendido: boolean; onCambiar: () => void; r: MapaDistancias | null; cargando: boolean; error: string | null;
+}> = ({ prendido, onCambiar, r, cargando, error }) => {
+    const mm = (x: number | null | undefined) => {
+        if (x == null) return '—';
+        const r = Math.round(x * 100) / 100;           // primero se redondea: −0,0004 es «0,00», no «−0,00»
+        return `${r < 0 ? '−' : ''}${Math.abs(r).toFixed(2).replace('.', ',')} mm`;
+    };
+    if (!prendido) {
+        return (
+            <button id="mapa-distancias" onClick={onCambiar} title="Pintar la corona según su distancia al antagonista y a los vecinos"
+                    className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 h-[34px] px-3 rounded-xl vidrio text-[12px] font-bold hover:text-acento">
+                <span className="w-4 h-4 rounded-full" style={{ background: `conic-gradient(${cortes(0, 1, 0, 100)})` }} />
+                Mapa de distancias
+            </button>
+        );
+    }
+    const dud = r?.dudoso?.length ?? 0;
+    return (
+        <div id="mapa-leyenda" className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 w-[320px] rounded-2xl vidrio px-3 pt-2.5 pb-3 text-[11.5px]">
+            <div className="flex items-center gap-2 pb-2">
+                <span className="font-extrabold text-[12.5px]">Mapa de distancias</span>
+                {cargando && <span className="text-muted">midiendo…</span>}
+                <span className="flex-1" />
+                <button id="mapa-cerrar" onClick={onCambiar} title="Apagar el mapa" className="grid place-items-center w-6 h-6 rounded-md text-muted hover:text-body hover:bg-surface-muted">
+                    <span className="material-symbols-outlined text-[16px]">close</span>
+                </button>
+            </div>
+            <div className="h-[10px] rounded-full" style={{ background: `linear-gradient(90deg, ${css(colorDistancia(-1))} 0%, ${css(colorDistancia(-1))} 14%, ${cortes(0, 1, 14, 100)})` }} />
+            <div className="relative h-[14px] mt-0.5 text-[9.5px] text-faint tabular-nums">
+                <span className="absolute left-0">se mete</span>
+                <span className="absolute -translate-x-1/2" style={{ left: '14%' }}>0</span>
+                <span className="absolute -translate-x-1/2" style={{ left: '57%' }}>0,5</span>
+                <span className="absolute right-0">≥ 1 mm</span>
+            </div>
+            {error ? <p className="pt-1 text-riesgo">{error}</p> : r && (
+                <div className="pt-1.5 space-y-0.5">
+                    <div className="flex justify-between"><span className="text-muted">Al antagonista, lo más cerca</span>
+                        <b className="tabular-nums">{mm(r.minimo_mm?.antagonista)}</b></div>
+                    <div className="flex justify-between"><span className="text-muted">A los vecinos, lo más cerca</span>
+                        <b className="tabular-nums">{mm(r.minimo_mm?.vecino)}</b></div>
+                    {dud > 0 && <div className="flex items-center gap-1.5 text-muted"><span className="w-2.5 h-2.5 rounded-full bg-[rgb(140_140_140)]" />
+                        {dud} puntos en gris: el escaneo no deja decidir de qué lado están</div>}
+                    {r.avisos.map((a) => <p key={a} className="text-aviso leading-snug">{a}</p>)}
+                    <p className="text-faint leading-snug" title={r.metodo}>
+                        La misma medida del ajuste de contactos. Más allá de {String(r.exacta_hasta_mm ?? 1.5).replace('.', ',')} mm es aproximada.
+                    </p>
                 </div>
             )}
         </div>

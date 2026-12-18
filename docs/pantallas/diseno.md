@@ -66,6 +66,20 @@ la **zona libre** —el hueco entre los paneles—, donde van los controles que 
   no tiene la animación de entrada).
 - Las otras pantallas siguen con el lienzo en su tarjeta.
 
+## El mapa de distancias
+
+En «Corona» y «Oclusión», abajo al centro del lienzo, «Mapa de distancias» pinta la corona que se está mirando según
+su distancia **con signo** al antagonista y a los vecinos (el menor de los dos por vértice). Lo mide el Motor
+(`mapa_distancias`) con las mismas medidas del ajuste de contactos, así que el color dice lo mismo que el ajuste: tras
+«Ajustar contactos» con 0 µm, el mapa da 0,00 al antagonista y a los vecinos (caso 011). Contra el vecino crudo no se
+mide: en la tronera el bolsillo abierto del escaneo da «adentro» a casi 2 mm donde no hay nada; se mide contra su pared
+bloqueada en retenciones, como el ajuste.
+
+Una sola escala para la aplicación (`colorDistancia`, en `OpcionesCorona.tsx`): **magenta** si se mete, y desde el
+contacto el degradé de los demás mapas —rojo tocando, verde, azul a 1 mm o más—. Los deslizadores de «Oclusión» pintan
+su pista con esos mismos colores: lo que se elige ahí es el color que va a tener la corona. Gris: el signo no se pudo
+decidir. La leyenda muestra lo más cerca de cada uno y los avisos del Motor tal cual. Prendido o no, se recuerda.
+
 ## El portón
 
 Los cuatro números que deciden si la pieza sirve, **siempre visibles, en todos los pasos**:
@@ -135,8 +149,8 @@ está sobre el lienzo porque todo se elige **mirando el resultado**:
 - **Los contactos**, a cada lado de un diente dibujado: naranja el que no se encontró, en el color de acento el
   encontrado o marcado; clic en Mesial o Distal y después clic sobre el vecino.
 
-La tarjeta se pliega a su título. En «Oclusión», las tres distancias van con un deslizador sobre una escala de color —
-rojo si la corona se mete, verde en el contacto justo, azul si queda luz— y el número exacto se escribe al lado.
+La tarjeta se pliega a su título. En «Oclusión», las tres distancias van con un deslizador sobre la escala del mapa de distancias (abajo) y el número
+exacto se escribe al lado.
 
 El antagonista —de donde sale la dirección oclusal— se elige solo del catálogo, porque la arcada
 de enfrente ya está identificada, pero **se dice cuál se usó**: con la equivocada la corona queda

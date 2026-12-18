@@ -766,6 +766,22 @@ export interface BarraDisenada {
     } | null;
 }
 
+/** El mapa de distancias de la corona que se mira (`mapa_distancias`): con signo, negativo = se mete. */
+export interface MapaDistancias {
+    aprueba: boolean;
+    avisos: string[];
+    pieza?: 'corona' | 'oclusion';
+    posiciones?: number[];
+    indices?: number[];
+    antagonista_mm?: number[] | null;
+    vecino_mm?: number[] | null;
+    /** Vértices a distancia de contacto donde el signo no se pudo decidir (se informan del lado de afuera). */
+    dudoso?: number[];
+    minimo_mm?: { antagonista: number | null; vecino: number | null };
+    exacta_hasta_mm?: number;
+    metodo?: string;
+}
+
 export interface Biblioteca {
     origen: string;
     convencion: string;

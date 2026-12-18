@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { CasoCAD } from './CasoCAD';
 import { LienzoCAD } from './LienzoCAD';
 import { PanelPasoCAD } from './PanelPasoCAD';
-import { DistanciaConEscala, OpcionesCorona } from './OpcionesCorona';
+import { colorDistancia, DistanciaConEscala, gradiente, LeyendaMapa, OpcionesCorona } from './OpcionesCorona';
 import { BienvenidaCAD, GuiaPaso, RecorridoCAD, TOUR_VISTO } from '../tour/TourCAD';
 import { ReportarCAD } from '../comunidad/ReportarCAD';
 import { avisarCasoAbierto, EnlaceDentalCore } from '../comunidad/PasateADentalCore';
@@ -22,7 +22,7 @@ import * as THREE from 'three';
 import { MATERIALES_FABRICANTE, type MaterialFabricante } from '../solido/materialesFabricante';
 import { montajeYRecorridos, PanelArticulador } from '../solido/PanelArticulador';
 import type {
-    AnclajeDisenado, Articulador, EnciaPuente, Biblioteca, Capacidades, CasoEnviado, EstructuraReducida, PernoMunon, Tallada, Telescopica, Catalogo, TroquelCortado, Corona, MallaAbierta, Margen, Oclusion, ModeloImprimible, PiezaCaso, PlanUnidades, PreopRegistrado, PuenteMedido, SolidoMedido,
+    AnclajeDisenado, Articulador, EnciaPuente, Biblioteca, Capacidades, CasoEnviado, EstructuraReducida, PernoMunon, Tallada, Telescopica, Catalogo, TroquelCortado, Corona, MallaAbierta, MapaDistancias, Margen, Oclusion, ModeloImprimible, PiezaCaso, PlanUnidades, PreopRegistrado, PuenteMedido, SolidoMedido,
 } from '../../motor';
 
 /** Los dientes de cada arcada en orden (los de `Motor/unidades.py`): el póntico es el que queda entre los dos pilares. */
@@ -133,11 +133,6 @@ function resultadoDeLaOclusion(o: Oclusion | null, hayCorona: boolean, calculand
     };
 }
 
-/** Degradé continuo para los mapas: 0 rojo → amarillo → verde → 1 azul (recortado). Sin cortes: un corte sería un umbral. */
-function gradiente(t: number): [number, number, number] {
-    const x = Math.min(1, Math.max(0, t));
-    return x < 0.33 ? [0.95, 0.25 + 1.8 * x, 0.2] : x < 0.66 ? [0.95 - 2.2 * (x - 0.33), 0.85, 0.2 + 0.3 * (x - 0.33)] : [0.22, 0.85 - 1.0 * (x - 0.66), 0.3 + 2.0 * (x - 0.66)];
-}
 
 /** Las cotas del material para la cáscara. Cada una sale del fabricante o de la literatura: va con su fuente. */
 // Dos fuentes: el espesor mínimo lo da el fabricante del material; el espaciador, el margen, la rampa y la fresa no
@@ -673,6 +668,13 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
     });
     useEffect(() => { try { localStorage.setItem('cad.oclusion', JSON.stringify(distancias)); } catch { /* sin almacenamiento */ } }, [distancias]);
     const [oclusion, setOclusion] = useState<Oclusion | null>(null);
+    // EL MAPA DE DISTANCIAS en «Corona» y «Oclusión»: lo mide el Motor (`mapa_distancias`, la misma distancia con signo
+    // del ajuste de contactos) sobre la corona que se está mirando; acá sólo se pinta. Prendido o no, se recuerda.
+    const [verMapa, setVerMapa] = useState(() => localStorage.getItem('cad.mapa-distancias') === '1');
+    useEffect(() => { try { localStorage.setItem('cad.mapa-distancias', verMapa ? '1' : '0'); } catch { /* sin almacenamiento */ } }, [verMapa]);
+    const [mapa, setMapa] = useState<{ r: MapaDistancias; vivo: { posiciones: Float32Array; indices: Uint32Array; version: number; colores: Float32Array } } | null>(null);
+    const [midiendoMapa, setMidiendoMapa] = useState(false);
+    const [errorMapa, setErrorMapa] = useState<string | null>(null);
     const [ajustando, setAjustando] = useState(false);
     // ajustar también contra los movimientos del articulador (los valores son los del panel «Articulador virtual»)
     const [conMovimientos, setConMovimientos] = useState(false);
@@ -1119,6 +1121,31 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
         setAjustando(false);
         if (r.ok) setOclusion(r.resultado); else setErrorOclusion(r.error);
     };
+
+    // la pieza que se mira en este paso: la ajustada si ya hay oclusión, si no la colocada (como el lienzo)
+    const piezaDelMapa = activo === 'oclusion' && oclusion?.archivo ? 'oclusion'
+        : (activo === 'corona' || activo === 'oclusion') && corona?.archivo ? 'corona' : null;
+    useEffect(() => {
+        setErrorMapa(null);
+        if (!verMapa || !malla || !piezaDelMapa || colocando || ajustando) { setMapa(null); return; }
+        let sigue = true;
+        setMidiendoMapa(true);
+        void pedir<MapaDistancias>('mapa_distancias', { malla: malla.malla, pieza: piezaDelMapa }).then((r) => {
+            if (!sigue) return;
+            setMidiendoMapa(false);
+            const m = r.ok ? r.resultado : null;
+            if (!m?.posiciones || !m.indices) { setErrorMapa(r.ok ? r.resultado.avisos.join(' ') : r.error); setMapa(null); return; }
+            const n = m.posiciones.length / 3, col = new Float32Array(3 * n);
+            const dudoso = new Set(m.dudoso ?? []);
+            for (let i = 0; i < n; i++) {
+                const a = m.antagonista_mm?.[i], v = m.vecino_mm?.[i];
+                const d = Math.min(a ?? Infinity, v ?? Infinity);
+                col.set(dudoso.has(i) ? [0.55, 0.55, 0.55] : colorDistancia(d), 3 * i);
+            }
+            setMapa({ r: m, vivo: { posiciones: new Float32Array(m.posiciones), indices: new Uint32Array(m.indices), version: Date.now(), colores: col } });
+        });
+        return () => { sigue = false; setMidiendoMapa(false); };
+    }, [verMapa, malla, piezaDelMapa, corona, oclusion, colocando, ajustando]); // eslint-disable-line react-hooks/exhaustive-deps
 
     /** Lleva la cáscara al Motor para medirla (cemento real, espesor, antagonista, estanca) y la deja como la actual. */
     const medirCascara = async (s: Solido) => {
@@ -2043,7 +2070,7 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                                 contactosMano.distal ?? corona?.contactos?.distal?.punto].filter((p): p is number[] => !!p)
                             : margen?.anclajes?.length ? margen.anclajes : clics}
                         rechazado={margen?.clic_rechazado}
-                        piezaViva={activo === 'solido' && !(verEnciaRosa && enciaRosaHecha?.archivo) ? vivo : null}
+                        piezaViva={activo === 'solido' && !(verEnciaRosa && enciaRosaHecha?.archivo) ? vivo : piezaDelMapa ? mapa?.vivo ?? null : null}
                         onEsculpir={activo === 'solido' && vivo && modoEsculpir !== null && modoEsculpir !== 'mover' && modoEsculpir !== 'zonas' ? { tocar: tocarEsculpido, soltar: soltarEsculpido, rueda: ruedaEsculpido } : null}
                         onClic={midiendo ? (p) => setMedida((m) => (m.length >= 3 ? [p] : [...m, p]))
                             : editando && modoSeleccion === 'pedazo' ? (p) => setSeleccion({ punto: p })
@@ -2223,6 +2250,10 @@ export const PantallaCAD: React.FC<Props> = ({ onCerrar }) => {
                     {/* LOS CONTROLES DE LA CORONA. Los dos datos que el margen NO puede dar:
                         qué pieza es, y hacia dónde mira. Van sobre el lienzo porque se
                         eligen MIRANDO el resultado. */}
+                    {piezaDelMapa && malla && (
+                        <LeyendaMapa prendido={verMapa} onCambiar={() => setVerMapa((v) => !v)} r={mapa?.r ?? null}
+                                     cargando={midiendoMapa} error={errorMapa} />
+                    )}
                     {activo === 'corona' && malla && (
                         <OpcionesCorona
                             biblioteca={biblioteca} fdi={fdi} onFdi={setFdi} forma={forma} onForma={setForma}

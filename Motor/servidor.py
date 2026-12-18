@@ -1383,6 +1383,98 @@ def _oclusion(estado, a):
     }
 
 
+@operacion("mapa_distancias", "la distancia con signo de cada vértice de la corona al antagonista y a los vecinos, para pintarla")
+def _mapa_distancias(estado, a):
+    """El mapa de distancias de la corona que se está mirando: `pieza` «corona» (la que dejó el paso «Corona») u
+    «oclusion» (la ajustada). Son LAS MISMAS medidas que usa el ajuste de contactos, así que el color dice lo mismo que
+    él: negativo = se mete. Antagonista: `contactos.DistanciaAbierta` (signo por número de giro sobre el escaneo
+    abierto), la de la contraprueba. Vecinos: la pared BLOQUEADA (`bloquear_retenciones` + `distancia_al_muro`): lo que
+    queda en la sombra del vecino respecto del eje de inserción cuenta como adentro, porque al bajar choca. Contra el
+    vecino crudo no: en la tronera el bolsillo abierto del escaneo da «adentro» a ~1,4 mm (en el caso 011 pintaba
+    −2,05 mm junto al margen de una corona que el ajuste dejaba en contacto).
+
+    Devuelve los vértices y caras de esa corona (la copia para ver es Draco, que reordena vértices: el mapa no puede
+    ir por índice sobre ella), y por vértice `antagonista_mm` y `vecino_mm` (el menor de los dos lados; null sin
+    vecinos), redondeados al µm. `dudoso`: vértices a menos del alcance de contacto donde el número de giro no decide
+    el signo (se informan del lado de afuera, como en `contactos.medir`). Más allá de `exacta_hasta_mm` la distancia
+    es la cota del vértice más cercano, no la exacta: el mapa satura antes.
+    """
+    from ajustar_contactos import bloquear_retenciones, distancia_al_muro, vecinos_en_arcada
+    from contactos import ALCANCE_MM, CONTACTO_MM, GIRO_DEBIL, DistanciaAbierta
+
+    nombre = a["malla"]
+    pieza = str(a.get("pieza", "corona"))
+    if pieza not in ("corona", "oclusion"):
+        raise ValueError("`pieza` es «corona» u «oclusion».")
+    fuente = estado.get("coronas" if pieza == "corona" else "oclusiones", {})
+    mc = estado.get("marcos_corona", {}).get(nombre)
+    if nombre not in fuente or mc is None:
+        return {"aprueba": False, "avisos": [f"todavía no hay {'corona' if pieza == 'corona' else 'oclusión ajustada'} "
+                                             f"sobre esta malla."]}
+    W, F = fuente[nombre]
+    W = np.asarray(W, float); F = np.asarray(F, np.int64)
+    avisos = []
+
+    def medir_contra(V, Fo):
+        r = DistanciaAbierta(V, Fo)(W)
+        dud = (np.abs(r["giro"]) <= GIRO_DEBIL) & (np.abs(r["d"]) <= CONTACTO_MM)
+        return r["d"], dud
+
+    d_ant = None
+    dud = np.zeros(len(W), bool)
+    if mc["antagonista"] in estado["mallas"]:
+        N, FN = estado["mallas"][mc["antagonista"]]
+        d_ant, dd = medir_contra(np.asarray(N, float), np.asarray(FN))
+        dud |= dd
+    else:
+        avisos.append("el antagonista ya no está abierto en el Motor: el mapa no lo incluye.")
+    d_vec = None
+    if mc["mesial"] is None:
+        avisos.append("sin eje mesiodistal (no hubo vecinos en la colocación): el mapa no incluye los vecinos.")
+    else:
+        # en el marco de la pieza (Z = eje de inserción), como el ajuste: la sombra se mira a lo largo de Z
+        R, c, M = mc["R"], mc["c"], mc["margen"]
+        A, FA = estado["mallas"][nombre]
+        A_loc = (np.asarray(A, float) - c) @ R
+        Wl = (W - c) @ R
+        try:
+            vec = vecinos_en_arcada(A_loc, np.asarray(FA), M, mc["mesial"])
+        except ValueError as e:
+            vec = {}
+            avisos.append(f"no se pudieron separar los vecinos: {e}")
+        origen = np.r_[np.asarray(M, float).mean(0)[:2], 0.0]
+        for lado, (Fv, hacia) in sorted(vec.items()):
+            h = np.asarray(hacia, float).copy(); h[2] = 0.0; h /= np.linalg.norm(h)
+            xc = (Wl - origen) @ np.cross(h, [0.0, 0.0, 1.0])
+            try:
+                muro = bloquear_retenciones(A_loc, Fv, origen, h, (float(xc.min()) - 0.5, float(xc.max()) + 0.5),
+                                            (float(Wl[:, 2].min()), float(Wl[:, 2].max())))
+            except ValueError as e:
+                avisos.append(f"el vecino {lado} no se pudo bloquear en retenciones: {e}")
+                continue
+            d = distancia_al_muro(muro, Wl)(Wl)
+            d_vec = d if d_vec is None else np.minimum(d_vec, d)
+        if not vec:
+            avisos.append("no se encontró ningún vecino al lado del margen: el mapa no incluye los vecinos.")
+    redondo = lambda x: None if x is None else np.round(x, 3).tolist()  # noqa: E731
+    resumen = lambda x: None if x is None else round(float(np.min(x)), 3)  # noqa: E731
+    return {
+        "aprueba": True,
+        "avisos": avisos,
+        "pieza": pieza,
+        "posiciones": np.round(W, 4).ravel().tolist(),
+        "indices": F.ravel().tolist(),
+        "antagonista_mm": redondo(d_ant),
+        "vecino_mm": redondo(d_vec),
+        "dudoso": np.nonzero(dud)[0].tolist(),
+        "minimo_mm": {"antagonista": resumen(d_ant), "vecino": resumen(d_vec)},
+        "exacta_hasta_mm": ALCANCE_MM,
+        "metodo": "las del ajuste de contactos. Antagonista: distancia exacta al escaneo con signo por número de giro "
+                  "generalizado (Jacobson, Kavan y Sorkine-Hornung 2013) sobre un parche. Vecinos: a la pared del vecino "
+                  "bloqueada en retenciones a lo largo del eje de inserción (la sombra cuenta como adentro)",
+    }
+
+
 def _plana(x, cols=3):
     return np.asarray(x, float).reshape(-1, cols)
 
