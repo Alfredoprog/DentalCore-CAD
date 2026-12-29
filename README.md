@@ -66,13 +66,19 @@ capas (escaneo, antagonista, corona, otras piezas) en un solo menú.
 
 ## Instalarlo (odontólogos y técnicos)
 
-Los instaladores están en [Releases](https://github.com/Alfredoprog/DentalCore-CAD/releases): `.exe` (o `.msi`)
-para Windows 10/11 y `.dmg` para Mac. Todavía **no están firmados**:
+- **[Descargar para Windows](https://github.com/Alfredoprog/DentalCore-CAD/releases/latest/download/DentalCore-CAD-Windows.exe)**
+  (10 u 11, 64 bits)
+- **[Descargar para Mac](https://github.com/Alfredoprog/DentalCore-CAD/releases/latest/download/DentalCore-CAD-Mac.dmg)**
+  (sólo con chip Apple: M1 o posterior)
+
+Todas las versiones están en [Releases](https://github.com/Alfredoprog/DentalCore-CAD/releases). Los instaladores
+todavía **no tienen firma paga**, así que el sistema avisa la primera vez:
 
 - **Windows**: SmartScreen avisa «Windows protegió su PC» → «Más información» → «Ejecutar de todos modos». Se instala
   en tu usuario, sin permisos de administrador. Si falta WebView2, el instalador lo baja.
-- **Mac**: la primera vez, clic derecho sobre la app → «Abrir» → «Abrir». Si dice que está dañada:
-  `xattr -cr "/Applications/DentalCore CAD.app"`.
+- **Mac**: arrastrala a Aplicaciones y abrila; cuando avise que no la pudo verificar, cerrá el aviso y andá a Ajustes del
+  Sistema → Privacidad y seguridad → «Abrir igualmente». Es una sola vez. Si aun así no abre:
+  `xattr -cr "/Applications/DentalCore CAD.app"` en la Terminal.
 
 Los casos se guardan en `Documentos/DentalCore CAD`. Si algo falla, el botón **Reportar / sugerir** arma el reporte.
 Cuando sale una versión nueva, la app la ofrece al abrirse («Actualizar»): baja el paquete firmado, lo verifica, lo

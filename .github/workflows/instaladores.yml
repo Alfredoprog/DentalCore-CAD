@@ -4,7 +4,8 @@
 # publica un release BORRADOR con los instaladores, para revisarlo antes de hacerlo público.
 #
 # Sin firma de código todavía (decisión del 11/12/2026: no se paga por ahora). Windows muestra SmartScreen
-# («Más información → Ejecutar de todas formas») y Mac pide clic derecho → Abrir la primera vez.
+# («Más información → Ejecutar de todas formas») y Mac pide autorizarla en Ajustes → Privacidad y seguridad. La de Mac
+# lleva firma *ad hoc* (`signingIdentity: "-"`, gratis): sin ella el paquete queda inválido y macOS dice «está dañada».
 #
 # Actualizaciones (16/12): con el secreto TAURI_SIGNING_PRIVATE_KEY cargado en el repositorio, además se arman los
 # paquetes de actualización firmados (Mac `.app.tar.gz`, Windows el mismo `-setup.exe`) y el release lleva
@@ -167,6 +168,7 @@ jobs:
           { yes || true; } | hdiutil attach -nobrowse -readonly -noverify -mountpoint "$vol" "$dmg" > /dev/null
           cp -R "$vol/DentalCore CAD.app" "$RUNNER_TEMP/"
           hdiutil detach "$vol"
+          codesign --verify --deep --strict "$RUNNER_TEMP/DentalCore CAD.app"   # inválida = «está dañada» al bajarla
           echo "instalada en $RUNNER_TEMP/DentalCore CAD.app"
           "$RUNNER_TEMP/DentalCore CAD.app/Contents/MacOS/dentalcore-cad" & pid=$!
           log=~/Library/Logs/app.dentalcore.cad/registro.txt
@@ -200,10 +202,13 @@ jobs:
           find . -mindepth 2 -type f -exec mv -t . {} +
           # GitHub cambia los espacios de los nombres al subir: se cambian antes, para que `latest.json` apunte bien
           for f in *' '*; do [ -e "$f" ] && mv "$f" "${f// /_}"; done
+          # nombre fijo en todas las versiones: la página enlaza a `releases/latest/download/<nombre>`
+          mv *-setup.exe DentalCore-CAD-Windows.exe; mv *-setup.exe.sig DentalCore-CAD-Windows.exe.sig || true
+          mv *.dmg DentalCore-CAD-Mac.dmg
           ls -l
           base="https://github.com/$REPO/releases/download/$ETIQUETA"
           mac=$(ls *.app.tar.gz 2>/dev/null | head -1)
-          win=$(ls *-setup.exe | head -1)
+          win=DentalCore-CAD-Windows.exe
           if [ -n "$mac" ] && [ -f "$mac.sig" ] && [ -f "$win.sig" ]; then
             jq -n --arg v "${ETIQUETA#v}" --arg fecha "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
               --arg mac "$base/$mac" --rawfile mac_firma "$mac.sig" \

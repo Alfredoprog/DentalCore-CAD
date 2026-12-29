@@ -5,6 +5,14 @@
 # Relevadas el 15/12/2026 contra osv.dev sobre los 661 paquetes del CAD (npm, PyPI y crates.io). Las de npm (vite 5 y
 # su servidor de desarrollo) se resolvieron el mismo día pasando a vite 7.3.8; las de serde_json, con 1.0.157.
 
+# ── PyPI
+# pillow llega indirecto por matplotlib; el Motor no lo importa (sólo una prueba abre un PNG). La falla es de ImageMath,
+# que el CAD no usa, y al 30/12/2026 no tiene versión corregida.
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+effectiveUntil = 2027-02-15
+reason = "pillow por matplotlib: ImageMath (división y módulo de enteros), que el CAD no usa; sin versión corregida"
+
 # ── crates de Rust
 # heapless 0.8.0 llega indirecto por rstar (el índice espacial de Geometria y de los conectores), que sólo usa su Vec.
 # Cada aviso es de una función concreta que el CAD no llama. Se arregla cuando rstar suba a heapless 0.9.4 o más.

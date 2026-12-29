@@ -23,7 +23,7 @@ colaborativamente por la comunidad dental y tecnológica mundial.*
 
 ## Datos de Alfredo (11/12)
 
-- Repositorio: `Alfredoprog/DentalCore-CAD` (privado hasta el lanzamiento). Se sube con
+- Repositorio: `Alfredoprog/DentalCore-CAD` (público desde el 30/12/2026). Se sube con
   `_subir-github/subir.sh cad "mensaje"`: espejo con historia propia, sin nombres de otros programas.
 - Correo del equipo: `hola@dentalcore.app` (código de conducta y botón «Reportar / sugerir»).
 - Sin firma de código por ahora (ni Apple ni Windows): se avisa en la landing cómo abrir la app.
@@ -90,18 +90,25 @@ Para armar en local (Mac):
 cd Frontend && npm run build && cd ../Desktop && ../Frontend/node_modules/.bin/tauri build --bundles app
 ```
 
-Pendiente: firma de código (Apple Developer ID US$ 99/año; certificado de Windows). Sin ella, Mac pide clic derecho →
-Abrir la primera vez y Windows muestra SmartScreen; las actualizaciones automáticas no la necesitan (usan su propia
+Pendiente: firma de código (Apple Developer ID US$ 99/año; certificado de Windows). Sin ella, Mac pide autorizarla en
+Ajustes → Privacidad y seguridad la primera vez y Windows muestra SmartScreen; las actualizaciones automáticas no la necesitan (usan su propia
 clave).
 
-## Antes de abrir el repositorio
+## Publicado (30/12/2026)
 
-1. ~~Cargar el secreto `TAURI_SIGNING_PRIVATE_KEY`~~ hecho el 17/12 (el contenido de
-   `datasets/secretos/dentalcore-cad-actualizaciones.key`, con `gh secret set`).
-2. ~~Subir la etiqueta~~ `v0.9.1` subida el 18/12: el release borrador tiene el `.exe`, los dos `.msi`, el `.dmg`,
-   el paquete de actualización de Mac y `latest.json` con las dos firmas (las dos plataformas pasaron «la app
-   instalada arranca el Motor»; la `.app` de esa corrida, abierta en esta Mac, arranca el Motor 0.9.1 y `capacidades`
-   vuelve bien). Falta revisarlo y publicarlo: recién publicado lo ven las apps instaladas.
-3. La página `/cad` de la landing (rama `propuesta-cad-abierto` de `DentalCoreWeb`), revisada por Alfredo.
-4. Hacer público el repositorio.
-5. Una persona usándola en una PC con Windows (abrir un caso real con el mouse).
+Repositorio público: `Alfredoprog/DentalCore-CAD`. Página: https://dentalcore.app/cad-dental. El viejo
+(`Alfredoditullio/DentalCore-CAD`, archivado) quedó privado: no enlazarlo.
+
+**Sacar una versión**: subir el número en `tauri.conf.json`, `Cargo.toml` y `Cargo.lock` de `Desktop/src-tauri` y en
+`VERSION_CAD` (`ReportarCAD.tsx`); subir con `subir.sh cad`; etiqueta `vX.Y.Z` en el espejo. Sale un release borrador;
+se escriben las notas, se prueba el `.dmg` y se publica. Los nombres de los instaladores no cambian entre versiones
+(`DentalCore-CAD-Windows.exe`, `DentalCore-CAD-Mac.dmg`), así que los enlaces de la página y del README
+(`releases/latest/download/…`) sirven siempre.
+
+La 0.9.1 no se publicó: su `.app` tenía la firma inválida («code has no resources but signature indicates they must be
+present») y macOS la iba a dar por dañada. Desde la 0.9.2 va con firma *ad hoc* y el armado la verifica.
+
+Falta:
+
+1. Una persona usándola en una PC con Windows (abrir un caso real con el mouse).
+2. Una actualización de punta a punta: recién se puede con la versión siguiente a la primera publicada.
