@@ -105,6 +105,12 @@ se escriben las notas, se prueba el `.dmg` y se publica. Los nombres de los inst
 (`DentalCore-CAD-Windows.exe`, `DentalCore-CAD-Mac.dmg`), así que los enlaces de la página y del README
 (`releases/latest/download/…`) sirven siempre.
 
+**Si GitHub no tiene Macs libres** (pasó con la 0.9.2: «The job was not acquired by Runner»), la mitad de Mac se arma en
+una Mac con chip Apple: clon del espejo en la etiqueta, `Frontend/biblioteca-libre` copiada como `Frontend/public/coronas`,
+`vite build`, el Motor en `Desktop/motor-dist/motor` y `tauri build --bundles dmg,app` con `createUpdaterArtifacts` y la
+clave de actualizaciones en el entorno. La de Windows se baja del mismo flujo (`gh run download`) y `latest.json` se arma
+con las dos firmas. En la 0.9.2 el Motor de Mac es el congelado por GitHub para la 0.9.1: sus fuentes no cambiaron.
+
 La 0.9.1 no se publicó: su `.app` tenía la firma inválida («code has no resources but signature indicates they must be
 present») y macOS la iba a dar por dañada. Desde la 0.9.2 va con firma *ad hoc* y el armado la verifica.
 
